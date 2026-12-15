@@ -180,123 +180,130 @@ export async function consumeSubscriptionUsage(
   periodKey: string;
 }> {
   const now = new Date();
-  // A missing row is a self-healing condition, not a 500 for the merchant.
-  await ensureSubscription(workspaceId);
-
-  const outcome = await db.transaction(async (transaction) => {
-    const [subscription] = await transaction
-      .select()
-      .from(workspaceSubscriptions)
-      .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
-      .for("update")
-      .limit(1);
-    if (!subscription) throw new Error("WORKSPACE_SUBSCRIPTION_MISSING");
-
-    const entitlements = resolveEntitlements(
-      {
-        planId: subscription.planId,
-        status: subscription.status as SubscriptionStatus,
-        trialEndsAt: subscription.trialEndsAt,
-        currentPeriodStart: subscription.currentPeriodStart,
-        currentPeriodEnd: subscription.currentPeriodEnd,
-      },
-      now,
-    );
-    const periodKey = entitlements.periodKey;
-    const planLimit = entitlements.plan.limits[meter];
-    const purpose = options?.purpose ?? "content";
-    const counter = purposeCounters[purpose];
-    const vision = meter === "aiGenerations" && purpose === "vision_grouping";
-    // The workspace subscription row is locked above; the optional UTC
-    // day counter and the normal billing reservation commit together.
-    const day = vision ? visionDailyBudget(now) : null;
-    if (day) {
-      const [today] = await transaction.select({used: workspaceSubscriptionUsage.aiVisionGrouping})
-        .from(workspaceSubscriptionUsage).where(and(
-          eq(workspaceSubscriptionUsage.workspaceId,workspaceId),
-          eq(workspaceSubscriptionUsage.periodKey,day.periodKey),
-        )).limit(1);
-      const used = today?.used ?? 0;
-      if (used >= day.limit) return { allowed:false, used, limit:day.limit, planLimit, periodKey, daily:true };
-    }
-    const limit = vision
-      ? resolveMeteredShareLimit(planLimit, resolveVisionGroupingMaxQuotaShare())
-      : planLimit;
-
-    await transaction
-      .insert(workspaceSubscriptionUsage)
-      .values({ workspaceId, periodKey })
-      .onConflictDoNothing();
-
-    const [usage] =
-      meter === "aiGenerations"
-        ? await transaction
-            .update(workspaceSubscriptionUsage)
-            .set({
-              aiGenerations: sql`${workspaceSubscriptionUsage.aiGenerations} + 1`,
-              [counter]: sql`${workspaceSubscriptionUsage[counter]} + 1`,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
-                eq(workspaceSubscriptionUsage.periodKey, periodKey),
-                lt(workspaceSubscriptionUsage.aiGenerations, planLimit),
-                vision ? lt(workspaceSubscriptionUsage.aiVisionGrouping, limit) : undefined,
-              ),
-            )
-            .returning({ used: workspaceSubscriptionUsage.aiGenerations })
-        : await transaction
-            .update(workspaceSubscriptionUsage)
-            .set({
-              postsCreated: sql`${workspaceSubscriptionUsage.postsCreated} + 1`,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
-                eq(workspaceSubscriptionUsage.periodKey, periodKey),
-                lt(workspaceSubscriptionUsage.postsCreated, limit),
-              ),
-            )
-            .returning({ used: workspaceSubscriptionUsage.postsCreated });
-
-    if (!usage) {
-      const [current] = await transaction
-        .select({
-          aiGenerations: workspaceSubscriptionUsage.aiGenerations,
-          aiVisionGrouping: workspaceSubscriptionUsage.aiVisionGrouping,
-          postsCreated: workspaceSubscriptionUsage.postsCreated,
-        })
-        .from(workspaceSubscriptionUsage)
-        .where(
-          and(
-            eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
-            eq(workspaceSubscriptionUsage.periodKey, periodKey),
-          ),
-        )
+  const runConsumeTx = () =>
+    db.transaction(async (transaction) => {
+      const [subscription] = await transaction
+        .select()
+        .from(workspaceSubscriptions)
+        .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
+        .for("update")
         .limit(1);
-      const total = current?.[meter] ?? 0;
-      const shareOnly = vision && total < planLimit;
-      return {
-        allowed: false,
-        used: shareOnly ? current?.aiVisionGrouping ?? 0 : total,
-        limit: shareOnly ? limit : planLimit,
-        planLimit,
-        periodKey,
-      };
-    }
+      if (!subscription) return null;
 
-    if (day) {
-      await transaction.insert(workspaceSubscriptionUsage)
-        .values({workspaceId,periodKey:day.periodKey,aiGenerations:1,aiVisionGrouping:1})
-        .onConflictDoUpdate({target:[workspaceSubscriptionUsage.workspaceId, workspaceSubscriptionUsage.periodKey],
-          set:{aiGenerations:sql`${workspaceSubscriptionUsage.aiGenerations} + 1`,
-            aiVisionGrouping:sql`${workspaceSubscriptionUsage.aiVisionGrouping} + 1`,updatedAt:now}});
-    }
-    // Successful calls drive plan-wide alerts, so both values are plan-wide.
-    return { allowed: true, used: usage.used, limit: planLimit, planLimit, periodKey };
-  });
+      const entitlements = resolveEntitlements(
+        {
+          planId: subscription.planId,
+          status: subscription.status as SubscriptionStatus,
+          trialEndsAt: subscription.trialEndsAt,
+          currentPeriodStart: subscription.currentPeriodStart,
+          currentPeriodEnd: subscription.currentPeriodEnd,
+        },
+        now,
+      );
+      const periodKey = entitlements.periodKey;
+      const planLimit = entitlements.plan.limits[meter];
+      const purpose = options?.purpose ?? "content";
+      const counter = purposeCounters[purpose];
+      const vision = meter === "aiGenerations" && purpose === "vision_grouping";
+      // The workspace subscription row is locked above; the optional UTC
+      // day counter and the normal billing reservation commit together.
+      const day = vision ? visionDailyBudget(now) : null;
+      if (day) {
+        const [today] = await transaction.select({used: workspaceSubscriptionUsage.aiVisionGrouping})
+          .from(workspaceSubscriptionUsage).where(and(
+            eq(workspaceSubscriptionUsage.workspaceId,workspaceId),
+            eq(workspaceSubscriptionUsage.periodKey,day.periodKey),
+          )).limit(1);
+        const used = today?.used ?? 0;
+        if (used >= day.limit) return { allowed:false, used, limit:day.limit, planLimit, periodKey, daily:true };
+      }
+      const limit = vision
+        ? resolveMeteredShareLimit(planLimit, resolveVisionGroupingMaxQuotaShare())
+        : planLimit;
+
+      await transaction
+        .insert(workspaceSubscriptionUsage)
+        .values({ workspaceId, periodKey })
+        .onConflictDoNothing();
+
+      const [usage] =
+        meter === "aiGenerations"
+          ? await transaction
+              .update(workspaceSubscriptionUsage)
+              .set({
+                aiGenerations: sql`${workspaceSubscriptionUsage.aiGenerations} + 1`,
+                [counter]: sql`${workspaceSubscriptionUsage[counter]} + 1`,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
+                  eq(workspaceSubscriptionUsage.periodKey, periodKey),
+                  lt(workspaceSubscriptionUsage.aiGenerations, planLimit),
+                  vision ? lt(workspaceSubscriptionUsage.aiVisionGrouping, limit) : undefined,
+                ),
+              )
+              .returning({ used: workspaceSubscriptionUsage.aiGenerations })
+          : await transaction
+              .update(workspaceSubscriptionUsage)
+              .set({
+                postsCreated: sql`${workspaceSubscriptionUsage.postsCreated} + 1`,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
+                  eq(workspaceSubscriptionUsage.periodKey, periodKey),
+                  lt(workspaceSubscriptionUsage.postsCreated, limit),
+                ),
+              )
+              .returning({ used: workspaceSubscriptionUsage.postsCreated });
+
+      if (!usage) {
+        const [current] = await transaction
+          .select({
+            aiGenerations: workspaceSubscriptionUsage.aiGenerations,
+            aiVisionGrouping: workspaceSubscriptionUsage.aiVisionGrouping,
+            postsCreated: workspaceSubscriptionUsage.postsCreated,
+          })
+          .from(workspaceSubscriptionUsage)
+          .where(
+            and(
+              eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
+              eq(workspaceSubscriptionUsage.periodKey, periodKey),
+            ),
+          )
+          .limit(1);
+        const total = current?.[meter] ?? 0;
+        const shareOnly = vision && total < planLimit;
+        return {
+          allowed: false,
+          used: shareOnly ? current?.aiVisionGrouping ?? 0 : total,
+          limit: shareOnly ? limit : planLimit,
+          planLimit,
+          periodKey,
+        };
+      }
+
+      if (day) {
+        await transaction.insert(workspaceSubscriptionUsage)
+          .values({workspaceId,periodKey:day.periodKey,aiGenerations:1,aiVisionGrouping:1})
+          .onConflictDoUpdate({target:[workspaceSubscriptionUsage.workspaceId, workspaceSubscriptionUsage.periodKey],
+            set:{aiGenerations:sql`${workspaceSubscriptionUsage.aiGenerations} + 1`,
+              aiVisionGrouping:sql`${workspaceSubscriptionUsage.aiVisionGrouping} + 1`,updatedAt:now}});
+      }
+      // Successful calls drive plan-wide alerts, so both values are plan-wide.
+      return { allowed: true, used: usage.used, limit: planLimit, planLimit, periodKey };
+    });
+
+  // Skip the extra pre-transaction ensureSubscription round-trip on the warm
+  // path; self-heal only when the workspace row is actually missing.
+  let outcome = await runConsumeTx();
+  if (!outcome) {
+    await ensureSubscription(workspaceId);
+    outcome = await runConsumeTx();
+    if (!outcome) throw new Error("WORKSPACE_SUBSCRIPTION_MISSING");
+  }
 
   if (!outcome.allowed && !outcome.daily) {
     // Enqueued after the transaction commits, not inside it: the insert goes

@@ -26,10 +26,13 @@
  * nobody is watching spends nothing.
  */
 
-import { sql } from "drizzle-orm";
+import { inArray, or, sql } from "drizzle-orm";
 import { db, posts } from "@workspace/db";
 import { logger } from "./logger.ts";
-import { notifyPostsChanged } from "./post-events.ts";
+import {
+  activePostChangeListenerKeys,
+  notifyPostsChanged,
+} from "./post-events.ts";
 
 export const POST_CHANGE_POLL_INTERVAL_MS = 5_000;
 
@@ -82,16 +85,28 @@ export function diffPostChangeSnapshots(
   return [...changed];
 }
 
-export async function readPostChangeSnapshots(): Promise<PostChangeSnapshot[]> {
-  const rows = await db
+export async function readPostChangeSnapshots(
+  watchedKeys?: readonly string[],
+): Promise<PostChangeSnapshot[]> {
+  if (watchedKeys !== undefined && watchedKeys.length === 0) return [];
+  const baseQuery = db
     .select({
       ownerId: posts.ownerId,
       workspaceId: posts.workspaceId,
       total: sql<number>`count(*)::int`,
       latest: sql<Date | null>`max(${posts.updatedAt})`,
     })
-    .from(posts)
-    .groupBy(posts.ownerId, posts.workspaceId);
+    .from(posts);
+  const filteredQuery =
+    watchedKeys !== undefined
+      ? baseQuery.where(
+          or(
+            inArray(posts.workspaceId, [...watchedKeys]),
+            inArray(posts.ownerId, [...watchedKeys]),
+          ),
+        )
+      : baseQuery;
+  const rows = await filteredQuery.groupBy(posts.ownerId, posts.workspaceId);
   return rows.map((row) => ({
     ownerId: row.ownerId,
     workspaceId: row.workspaceId,
@@ -114,14 +129,19 @@ export type PostChangePoller = { stop: () => void };
 export function startPostChangePoller(
   options: {
     intervalMs?: number;
-    read?: () => Promise<PostChangeSnapshot[]>;
+    read?: (watchedKeys?: readonly string[]) => Promise<PostChangeSnapshot[]>;
     notify?: (key: string) => void;
+    getWatchedKeys?: () => readonly string[];
   } = {},
 ): PostChangePoller {
   const intervalMs = options.intervalMs ?? POST_CHANGE_POLL_INTERVAL_MS;
   const read = options.read ?? readPostChangeSnapshots;
   const notify = options.notify ?? notifyPostsChanged;
+  const getWatchedKeys =
+    options.getWatchedKeys ??
+    (options.read ? undefined : activePostChangeListenerKeys);
   let previous: Map<string, PostChangeSnapshot> | null = null;
+  let previousWatched: Set<string> | null = null;
   let running = false;
   let stopped = false;
 
@@ -130,9 +150,45 @@ export function startPostChangePoller(
     if (running || stopped) return;
     running = true;
     try {
-      const snapshots = await read();
-      const changed = diffPostChangeSnapshots(previous, snapshots);
-      previous = new Map(snapshots.map((snapshot) => [groupKey(snapshot), snapshot]));
+      const currentWatched = getWatchedKeys
+        ? [...new Set(getWatchedKeys())]
+        : null;
+      if (currentWatched !== null && currentWatched.length === 0) {
+        previous = null;
+        previousWatched = null;
+        return;
+      }
+      const snapshots =
+        currentWatched !== null ? await read(currentWatched) : await read();
+      const watchedSet = currentWatched !== null ? new Set(currentWatched) : null;
+      let changed: string[] = [];
+      if (previous !== null) {
+        if (watchedSet !== null && previousWatched !== null) {
+          // Only compare groups watched across both ticks so newly opened or
+          // recently closed streams establish/drop baselines silently.
+          const comparablePrevious = new Map<string, PostChangeSnapshot>();
+          for (const [key, entry] of previous.entries()) {
+            if (watchedSet.has(entry.ownerId) || watchedSet.has(entry.workspaceId)) {
+              comparablePrevious.set(key, entry);
+            }
+          }
+          const comparableSnapshots = snapshots.filter(
+            (entry) =>
+              previousWatched!.has(entry.ownerId) ||
+              previousWatched!.has(entry.workspaceId),
+          );
+          changed = diffPostChangeSnapshots(
+            comparablePrevious,
+            comparableSnapshots,
+          );
+        } else {
+          changed = diffPostChangeSnapshots(previous, snapshots);
+        }
+      }
+      previous = new Map(
+        snapshots.map((snapshot) => [groupKey(snapshot), snapshot]),
+      );
+      previousWatched = watchedSet;
       for (const key of changed) notify(key);
     } catch (error) {
       // A failed read changes nothing: the next tick compares against the last

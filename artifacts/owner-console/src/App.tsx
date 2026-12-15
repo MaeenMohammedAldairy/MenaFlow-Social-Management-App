@@ -1,12 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { apiGet, ApiError, onUnauthorized, readToken, writeToken } from "./lib/api";
 import type { SessionResponse } from "./lib/types";
-import { Overview } from "./pages/Overview";
-import { AutoReplies } from "./pages/AutoReplies";
-import { Workers } from "./pages/Workers";
-import { Workspaces } from "./pages/Workspaces";
 import { Badge } from "./components/ui";
 import { AlertBanner } from "./components/AlertBanner";
+
+const Overview = lazy(() =>
+  import("./pages/Overview").then((mod) => ({ default: mod.Overview })),
+);
+const AutoReplies = lazy(() =>
+  import("./pages/AutoReplies").then((mod) => ({ default: mod.AutoReplies })),
+);
+const Workers = lazy(() =>
+  import("./pages/Workers").then((mod) => ({ default: mod.Workers })),
+);
+const Workspaces = lazy(() =>
+  import("./pages/Workspaces").then((mod) => ({ default: mod.Workspaces })),
+);
 
 const tabs = [
   { key: "overview", label: "نظرة عامة" },
@@ -192,10 +201,16 @@ export function App() {
       <AlertBanner token={token} />
 
       <main className="flex-1 pb-8">
-        {tab === "overview" ? <Overview token={token} /> : null}
-        {tab === "auto-replies" ? <AutoReplies token={token} /> : null}
-        {tab === "workers" ? <Workers token={token} /> : null}
-        {tab === "workspaces" ? <Workspaces token={token} /> : null}
+        <Suspense
+          fallback={
+            <p className="py-8 text-center text-sm text-slate-400">جارٍ التحميل…</p>
+          }
+        >
+          {tab === "overview" ? <Overview token={token} /> : null}
+          {tab === "auto-replies" ? <AutoReplies token={token} /> : null}
+          {tab === "workers" ? <Workers token={token} /> : null}
+          {tab === "workspaces" ? <Workspaces token={token} /> : null}
+        </Suspense>
       </main>
 
       <footer className="border-t border-white/5 pt-4 text-center text-[11px] text-slate-400">

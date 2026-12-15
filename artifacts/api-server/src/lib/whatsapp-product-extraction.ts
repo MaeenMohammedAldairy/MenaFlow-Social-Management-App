@@ -2958,8 +2958,8 @@ export async function releaseJobsWaitingOnTerminalMedia(
 
 let productQueueRunning = false;
 
-export async function processWhatsAppProductExtractionQueue(): Promise<void> {
-  if (productQueueRunning) return;
+export async function processWhatsAppProductExtractionQueue(): Promise<number> {
+  if (productQueueRunning) return 0;
   productQueueRunning = true;
   try {
     try {
@@ -3130,6 +3130,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
         }
       }),
     );
+    return jobs.length;
   } finally {
     productQueueRunning = false;
   }
@@ -3162,6 +3163,9 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
       and(
         isNotNull(productExtractionSuggestions.productId),
         ne(productExtractionSuggestions.status, "dismissed"),
+        // Matches partial index `mena_product_extraction_relink_consent_idx` so
+        // idle passes avoid scanning and deserializing every approved suggestion.
+        sql`${productExtractionSuggestions.extractedData}->>'media_relink_consent' = 'true'`,
         ...(relinkCursorId
           ? [gt(productExtractionSuggestions.id, relinkCursorId)]
           : []),
@@ -3186,6 +3190,7 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
           and(
             isNotNull(productExtractionSuggestions.productId),
             ne(productExtractionSuggestions.status, "dismissed"),
+            sql`${productExtractionSuggestions.extractedData}->>'media_relink_consent' = 'true'`,
           ),
         )
         .orderBy(asc(productExtractionSuggestions.id))

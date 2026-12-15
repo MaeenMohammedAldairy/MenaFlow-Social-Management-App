@@ -195,3 +195,43 @@ test("signed media verification accepts signatures from ENCRYPTION_KEY_PREVIOUS 
     if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
   }
 });
+
+test("signed media URLs stay identical inside a 30-minute bucket and keep at least a 60-minute TTL", () => {
+  const original = {
+    key: process.env.ENCRYPTION_KEY,
+    base: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
+    nodeEnv: process.env.NODE_ENV,
+    now: Date.now,
+  };
+  try {
+    process.env.ENCRYPTION_KEY = "bucket-test-key";
+    process.env.MENA_PUBLIC_MEDIA_BASE_URL = "https://media.example.com";
+    delete process.env.NODE_ENV;
+
+    const baseSec = 1_800_000_000;
+    Date.now = () => (baseSec + 10) * 1000;
+    const first = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
+    const firstExpires = Number(new URL(first).searchParams.get("expires"));
+    assert.ok(firstExpires - (baseSec + 10) >= 3600);
+    assert.ok(firstExpires - (baseSec + 10) <= 5400);
+
+    Date.now = () => (baseSec + 1700) * 1000;
+    const second = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
+    assert.equal(second, first);
+
+    Date.now = () => (baseSec + 1810) * 1000;
+    const third = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
+    assert.notEqual(third, first);
+    assert.equal(
+      Number(new URL(third).searchParams.get("expires")),
+      firstExpires + 1800,
+    );
+  } finally {
+    Date.now = original.now;
+    if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = original.key;
+    if (original.base === undefined) delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    else process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
+    if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
+  }
+});

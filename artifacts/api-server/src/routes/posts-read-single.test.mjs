@@ -70,3 +70,15 @@ test("generated api client exposes getPost()", () => {
   assert.match(client, /export const getPost = async \(id: string/);
   assert.match(client, /export function useGetPost/);
 });
+
+test("GET /posts applies bounded limit/offset pagination and truncation headers", () => {
+  const listStart = route.indexOf('router.get("/posts", requireWorkspace');
+  const nextRoute = route.indexOf('router.post("/posts/known-ids"');
+  assert.ok(listStart > -1 && nextRoute > listStart);
+  const listRoute = route.slice(listStart, nextRoute);
+  assert.match(listRoute, /\.limit\(limit \+ 1\)/);
+  assert.match(listRoute, /\.offset\(offset\)/);
+  assert.match(listRoute, /X-Posts-Limit/);
+  assert.match(listRoute, /X-Posts-Truncated/);
+  assert.match(route, /POSTS_LIST_MAX_LIMIT = 500/);
+});

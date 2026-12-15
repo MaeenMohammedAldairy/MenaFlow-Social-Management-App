@@ -56,12 +56,14 @@ async function claimWhatsAppWebhookDelivery(claimToken: string) {
   });
 }
 
-export async function processWhatsAppWebhookInbox(): Promise<void> {
+export async function processWhatsAppWebhookInbox(): Promise<number> {
+  let processed = 0;
   const deadline = Date.now() + 3_000;
   for (let i = 0; i < 20 && Date.now() < deadline; i += 1) {
     const token = randomUUID();
     const delivery = await claimWhatsAppWebhookDelivery(token);
-    if (!delivery?.encryptedPayload) return;
+    if (!delivery?.encryptedPayload) return processed;
+    processed += 1;
     const ownsClaim = and(eq(inbox.deliveryKey, delivery.deliveryKey), eq(inbox.claimToken, token));
     try {
       const payload: unknown = JSON.parse(decryptSensitiveValue(delivery.encryptedPayload));
@@ -110,6 +112,7 @@ export async function processWhatsAppWebhookInbox(): Promise<void> {
       lastError: null,
     }).where(ownsClaim);
   }
+  return processed;
 }
 
 export async function purgeExpiredWhatsAppWebhookDeliveries(): Promise<void> {

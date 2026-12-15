@@ -10,8 +10,6 @@ import {
 } from 'react-native';
 
 const fontByWeight: Record<string, string> = {
-  '200': 'Cairo_200ExtraLight',
-  '300': 'Cairo_300Light',
   '400': 'Cairo_400Regular',
   '500': 'Cairo_500Medium',
   '600': 'Cairo_600SemiBold',

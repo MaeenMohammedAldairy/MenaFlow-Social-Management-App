@@ -36,6 +36,8 @@ export interface WorkspaceTransaction {
 }
 
 export interface WorkspaceRepository {
+  /** Optional fast-path read used before opening a provisioning transaction. */
+  listMemberships?(userId: string): Promise<WorkspaceMembership[]>;
   transaction<T>(
     operation: (transaction: WorkspaceTransaction) => Promise<T>,
   ): Promise<T>;
@@ -55,6 +57,33 @@ export class WorkspaceContextError extends Error {
   }
 }
 
+function selectWorkspaceContext(
+  memberships: WorkspaceMembership[],
+  userId: string,
+  requestedWorkspaceId?: string,
+): WorkspaceContext {
+  const membership = requestedWorkspaceId
+    ? memberships.find((item) => item.workspaceId === requestedWorkspaceId)
+    : memberships.length === 1
+      ? memberships[0]
+      : undefined;
+  if (!membership) {
+    throw new WorkspaceContextError(
+      requestedWorkspaceId ? 403 : 409,
+      requestedWorkspaceId
+        ? "WORKSPACE_ACCESS_DENIED"
+        : "WORKSPACE_SELECTION_REQUIRED",
+    );
+  }
+
+  return {
+    userId,
+    workspaceId: membership.workspaceId,
+    workspaceName: membership.workspaceName,
+    role: membership.role,
+  };
+}
+
 export async function resolveWorkspaceContext(
   repository: WorkspaceRepository,
   userId: string,
@@ -62,6 +91,12 @@ export async function resolveWorkspaceContext(
 ): Promise<WorkspaceContext> {
   if (!userId.trim()) {
     throw new WorkspaceContextError(401, "WORKSPACE_ACCESS_DENIED");
+  }
+  if (repository.listMemberships) {
+    const existing = await repository.listMemberships(userId);
+    if (existing.length > 0) {
+      return selectWorkspaceContext(existing, userId, requestedWorkspaceId);
+    }
   }
   return repository.transaction(async (transaction) => {
     let memberships = await transaction.listMemberships(userId);
@@ -97,25 +132,6 @@ export async function resolveWorkspaceContext(
       memberships = await transaction.listMemberships(userId);
     }
 
-    const membership = requestedWorkspaceId
-      ? memberships.find((item) => item.workspaceId === requestedWorkspaceId)
-      : memberships.length === 1
-        ? memberships[0]
-        : undefined;
-    if (!membership) {
-      throw new WorkspaceContextError(
-        requestedWorkspaceId ? 403 : 409,
-        requestedWorkspaceId
-          ? "WORKSPACE_ACCESS_DENIED"
-          : "WORKSPACE_SELECTION_REQUIRED",
-      );
-    }
-
-    return {
-      userId,
-      workspaceId: membership.workspaceId,
-      workspaceName: membership.workspaceName,
-      role: membership.role,
-    };
+    return selectWorkspaceContext(memberships, userId, requestedWorkspaceId);
   });
 }

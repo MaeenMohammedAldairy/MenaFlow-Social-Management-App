@@ -8,6 +8,7 @@ import {
   resolveRateLimitStoreMode,
 } from "./lib/postgres-rate-limit-store";
 import cors from "cors";
+import compression from "compression";
 import helmet from "helmet";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import pinoHttp from "pino-http";
@@ -163,6 +164,24 @@ const configuredCorsOrigins = new Set(
 );
 
 app.use(helmet());
+app.use(
+  compression({
+    // Never buffer or compress Server-Sent Events (/api/posts/events): flush
+    // frames immediately as emitted by the route handler.
+    filter(req, res) {
+      if (req.headers["x-no-compression"]) return false;
+      const accept = req.headers.accept ?? "";
+      if (accept.includes("text/event-stream")) return false;
+      const contentType = String(res.getHeader("Content-Type") ?? "");
+      if (contentType.includes("text/event-stream")) return false;
+      const reqPath = (req.originalUrl ?? req.url ?? "").split("?")[0];
+      if (reqPath === "/api/posts/events" || reqPath === "/posts/events") {
+        return false;
+      }
+      return compression.filter(req, res);
+    },
+  }),
+);
 app.use(
   pinoHttp({
     logger,

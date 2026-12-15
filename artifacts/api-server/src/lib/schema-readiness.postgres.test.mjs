@@ -235,8 +235,10 @@ test(
       "mena_workspace_subscription_usage.ai_auto_reply",
       "mena_workspace_subscription_usage.ai_content",
       "function:mena_enforce_post_subscription_limit(billing-period)",
+      "function:mena_enforce_post_subscription_limit(unlimited-free)",
       "function:mena_post_publications_keep_published_at",
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
+      "constraint:mena_operator_audit_events_action_check(plan.self_change)",
       "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
     ]) {
       assert.ok(

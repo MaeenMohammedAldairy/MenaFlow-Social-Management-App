@@ -547,51 +547,62 @@ async function markJob(
  * Exported because `journey-hardening.postgres.test.mjs` reproduces that ordering
  * against real DDL; it is not called from anywhere else in the server.
  */
+const META_STALE_SWEEP_INTERVAL_MS = 30_000;
+let lastMetaStaleSweepAt: number | null = null;
+
 export async function claimNextMetaAutoReplyJob() {
   const now = new Date();
-  await db
-    .update(menaMetaInboxItems)
-    .set({ replyStatus: "unknown", replyAttemptStartedAt: null })
-    .where(
-      and(
-        eq(menaMetaInboxItems.replyStatus, "sending"),
-        lt(
-          menaMetaInboxItems.replyAttemptStartedAt,
-          new Date(now.getTime() - leaseMs),
+  const nowMs = now.getTime();
+  if (
+    lastMetaStaleSweepAt === null ||
+    nowMs < lastMetaStaleSweepAt ||
+    nowMs - lastMetaStaleSweepAt >= META_STALE_SWEEP_INTERVAL_MS
+  ) {
+    lastMetaStaleSweepAt = nowMs;
+    await db
+      .update(menaMetaInboxItems)
+      .set({ replyStatus: "unknown", replyAttemptStartedAt: null })
+      .where(
+        and(
+          eq(menaMetaInboxItems.replyStatus, "sending"),
+          lt(
+            menaMetaInboxItems.replyAttemptStartedAt,
+            new Date(nowMs - leaseMs),
+          ),
         ),
-      ),
-    );
-  await db
-    .update(menaMetaAutoReplyJobs)
-    .set({
-      status: "unknown",
-      errorCode: "WORKER_INTERRUPTED_DURING_SEND",
-      leaseExpiresAt: null,
-      updatedAt: now,
-      completedAt: now,
-    })
-    .where(
-      and(
-        eq(menaMetaAutoReplyJobs.status, "sending"),
-        lt(menaMetaAutoReplyJobs.leaseExpiresAt, now),
-      ),
-    );
-  await db
-    .update(menaMetaAutoReplyJobs)
-    .set({
-      status: "failed",
-      errorCode: "WORKER_RETRY_LIMIT_REACHED",
-      leaseExpiresAt: null,
-      updatedAt: now,
-      completedAt: now,
-    })
-    .where(
-      and(
-        eq(menaMetaAutoReplyJobs.status, "processing"),
-        lt(menaMetaAutoReplyJobs.leaseExpiresAt, now),
-        sql`${menaMetaAutoReplyJobs.attempts} >= ${maxAttempts}`,
-      ),
-    );
+      );
+    await db
+      .update(menaMetaAutoReplyJobs)
+      .set({
+        status: "unknown",
+        errorCode: "WORKER_INTERRUPTED_DURING_SEND",
+        leaseExpiresAt: null,
+        updatedAt: now,
+        completedAt: now,
+      })
+      .where(
+        and(
+          eq(menaMetaAutoReplyJobs.status, "sending"),
+          lt(menaMetaAutoReplyJobs.leaseExpiresAt, now),
+        ),
+      );
+    await db
+      .update(menaMetaAutoReplyJobs)
+      .set({
+        status: "failed",
+        errorCode: "WORKER_RETRY_LIMIT_REACHED",
+        leaseExpiresAt: null,
+        updatedAt: now,
+        completedAt: now,
+      })
+      .where(
+        and(
+          eq(menaMetaAutoReplyJobs.status, "processing"),
+          lt(menaMetaAutoReplyJobs.leaseExpiresAt, now),
+          sql`${menaMetaAutoReplyJobs.attempts} >= ${maxAttempts}`,
+        ),
+      );
+  }
 
   return db.transaction(async (transaction) => {
     const [candidate] = await transaction
@@ -1384,14 +1395,16 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
   }
 }
 
-export async function processMetaAutoReplyQueue(limit = 5): Promise<void> {
+export async function processMetaAutoReplyQueue(limit = 5): Promise<number> {
   await recoverMetaInboundScheduling();
-  if (processing) return;
+  if (processing) return 0;
   processing = true;
+  let processed = 0;
   try {
     for (let count = 0; count < limit; count += 1) {
       const job = await claimNextMetaAutoReplyJob();
       if (!job) break;
+      processed += 1;
       try {
         await processJob(job);
       } catch (error) {
@@ -1407,6 +1420,7 @@ export async function processMetaAutoReplyQueue(limit = 5): Promise<void> {
         );
       }
     }
+    return processed;
   } finally {
     processing = false;
   }

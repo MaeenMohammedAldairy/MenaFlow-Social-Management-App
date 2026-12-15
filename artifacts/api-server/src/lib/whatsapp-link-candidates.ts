@@ -358,6 +358,20 @@ async function reviewHistory(scope: { workspaceId: string; groupId: string; inst
   return counts;
 }
 
+const LINK_CANDIDATE_UPSERT_BATCH_SIZE = 50;
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+}
+
 export async function persistWhatsAppLinkCandidates(input: {
   workspaceId: string;
   instanceName: string;
@@ -401,7 +415,8 @@ export async function persistWhatsAppLinkCandidates(input: {
           inArray(menaWhatsAppMessages.id, sourceIds),
         )),
       // Check existing non-superseded rows in this group so we never write a
-      // mirrored (B -> A) twin alongside an already-stored (A -> B) row.
+      // mirrored (B -> A) twin alongside an already-stored (A -> B) row, and
+      // so unchanged/decided rows can be skipped before taking row locks.
       db
         .select({
           id: menaWhatsAppLinkCandidates.id,
@@ -410,6 +425,7 @@ export async function persistWhatsAppLinkCandidates(input: {
           candidateMessageId: menaWhatsAppLinkCandidates.candidateMessageId,
           candidateGroupKey: menaWhatsAppLinkCandidates.candidateGroupKey,
           status: menaWhatsAppLinkCandidates.status,
+          evidence: menaWhatsAppLinkCandidates.evidence,
         })
         .from(menaWhatsAppLinkCandidates)
         .where(and(
@@ -428,6 +444,7 @@ export async function persistWhatsAppLinkCandidates(input: {
     if (!ownerId) return { upserted: 0 };
 
     const existingDirectedByGroupPair = new Map<string, string>();
+    const existingByDirectedKey = new Map<string, (typeof existingRows)[number]>();
     for (const existing of existingRows) {
       const srcMsg = input.messagesById.get(existing.sourceMessageId);
       const srcGroupKey = srcMsg
@@ -437,14 +454,13 @@ export async function persistWhatsAppLinkCandidates(input: {
         existing.candidateGroupKey,
       );
       const undirected = whatsappAssociationPairKey(srcGroupKey, normalizedCandKey);
-      existingDirectedByGroupPair.set(
-        undirected,
-        `${existing.sourceMessageId}\u0000${existing.candidateGroupKey}`,
-      );
+      const directed = `${existing.sourceMessageId}\u0000${existing.candidateGroupKey}`;
+      existingDirectedByGroupPair.set(undirected, directed);
+      existingByDirectedKey.set(directed, existing);
     }
 
     const now = new Date();
-    let upserted = 0;
+    const rowsToUpsert: Array<typeof menaWhatsAppLinkCandidates.$inferInsert> = [];
     const bursts = new Map<string, Set<string>>();
     for (const { suggestion, undirectedGroupPairKey, row, sourceMessage, candidateMessage } of eligible) {
       const directedKey = `${suggestion.sourceMessageId}\u0000${row.candidateGroupKey}`;
@@ -453,9 +469,15 @@ export async function persistWhatsAppLinkCandidates(input: {
         // The same undirected pair/album link is already persisted in the opposite direction.
         continue;
       }
-      await db
-        .insert(menaWhatsAppLinkCandidates)
-        .values({
+      const existing = existingByDirectedKey.get(directedKey);
+      const unchangedOrDecided =
+        existing !== undefined &&
+        (existing.status !== "pending" ||
+          (existing.candidateMessageId === row.candidateMessageId &&
+            existing.reason === row.reason &&
+            canonicalJson(existing.evidence) === canonicalJson(row.evidence)));
+      if (!unchangedOrDecided) {
+        rowsToUpsert.push({
           id: randomUUID(),
           ownerId,
           workspaceId: input.workspaceId,
@@ -473,7 +495,23 @@ export async function persistWhatsAppLinkCandidates(input: {
           status: "pending",
           engineVersion: WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION,
           updatedAt: now,
-        })
+        });
+      }
+      existingDirectedByGroupPair.set(undirectedGroupPairKey, directedKey);
+      if (suggestion.sourceText && !suggestion.candidateText && !row.candidateMediaGroupId &&
+          (row.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia ||
+           row.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct)) {
+        const photos = bursts.get(sourceMessage.id) ?? new Set<string>();
+        photos.add(candidateMessage.id);
+        bursts.set(sourceMessage.id, photos);
+      }
+    }
+    let upserted = 0;
+    for (let i = 0; i < rowsToUpsert.length; i += LINK_CANDIDATE_UPSERT_BATCH_SIZE) {
+      const batch = rowsToUpsert.slice(i, i + LINK_CANDIDATE_UPSERT_BATCH_SIZE);
+      await db
+        .insert(menaWhatsAppLinkCandidates)
+        .values(batch)
         .onConflictDoUpdate({
           target: [
             menaWhatsAppLinkCandidates.workspaceId,
@@ -491,26 +529,18 @@ export async function persistWhatsAppLinkCandidates(input: {
             ${menaWhatsAppLinkCandidates.reason} is distinct from excluded.reason or
             ${menaWhatsAppLinkCandidates.evidence} is distinct from excluded.evidence)`,
           set: {
-            candidateMessageId: row.candidateMessageId,
-            candidateMediaGroupId: row.candidateMediaGroupId,
-            reason: row.reason,
-            rule: row.rule,
-            confidence: row.confidence,
-            autoAcceptable: row.autoAcceptable,
-            evidence: row.evidence,
+            candidateMessageId: sql`excluded.candidate_message_id`,
+            candidateMediaGroupId: sql`excluded.candidate_media_group_id`,
+            reason: sql`excluded.reason`,
+            rule: sql`excluded.rule`,
+            confidence: sql`excluded.confidence`,
+            autoAcceptable: sql`excluded.auto_acceptable`,
+            evidence: sql`excluded.evidence`,
             status: sql`case when ${menaWhatsAppLinkCandidates.status} = 'superseded' then 'pending' else ${menaWhatsAppLinkCandidates.status} end`,
             updatedAt: now,
           },
         });
-      existingDirectedByGroupPair.set(undirectedGroupPairKey, directedKey);
-      upserted += 1;
-      if (suggestion.sourceText && !suggestion.candidateText && !row.candidateMediaGroupId &&
-          (row.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia ||
-           row.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct)) {
-        const photos = bursts.get(sourceMessage.id) ?? new Set<string>();
-        photos.add(candidateMessage.id);
-        bursts.set(sourceMessage.id, photos);
-      }
+      upserted += batch.length;
     }
     // A previous pass may have seen just the photos. Retire the tentative
     // photo → photo pair only after both text → photo replacements exist.

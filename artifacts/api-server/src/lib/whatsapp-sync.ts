@@ -2604,17 +2604,33 @@ export async function processAcceptedWhatsAppWebhookEvent(
   }
   // Shared-instance model: one Evolution instance may serve multiple
   // workspaces simultaneously.  Deliver the event to every active connection
-  // so each workspace's inbox, groups, and auto-reply see the message.
+  // independently so one workspace's failure cannot starve the others.
+  const fanoutFailures: Array<{ workspaceId: string; error: unknown }> = [];
   for (const connection of activeConnections) {
-    await processWhatsAppWebhookForConnection({
-      payload,
-      eventName,
-      payloadData,
-      key,
-      remoteJid: remoteJid!,
-      instanceName: instanceName!,
-      connection,
-    });
+    try {
+      await processWhatsAppWebhookForConnection({
+        payload,
+        eventName,
+        payloadData,
+        key,
+        remoteJid: remoteJid!,
+        instanceName: instanceName!,
+        connection,
+      });
+    } catch (error) {
+      fanoutFailures.push({ workspaceId: connection.workspaceId, error });
+      logger.error(
+        {
+          workspaceId: connection.workspaceId,
+          instanceName,
+          eventName,
+        },
+        "WHATSAPP_WEBHOOK_FANOUT_CONNECTION_FAILED",
+      );
+    }
+  }
+  if (fanoutFailures.length > 0) {
+    throw fanoutFailures[0].error;
   }
 }
 

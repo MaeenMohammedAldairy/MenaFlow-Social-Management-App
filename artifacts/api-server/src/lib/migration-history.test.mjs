@@ -131,6 +131,8 @@ const LIVE_MIGRATION_HISTORY = [
   "20261214003601:whatsapp_group_fk_on_update_cascade",
   "20261214120000:unlimited_free_plan",
   "20261214164500:plan_self_change_audit",
+  "20261215001800:search_and_sort_indexes",
+  "20261215002654:queue_index_and_dedupe_cleanup",
 ];
 
 /**

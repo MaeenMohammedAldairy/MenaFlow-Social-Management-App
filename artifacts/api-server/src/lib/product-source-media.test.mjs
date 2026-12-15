@@ -125,6 +125,12 @@ test("9b - create-draft replay returns the existing product and relink shares th
   const worker = readFileSync("artifacts/api-server/src/lib/whatsapp-product-extraction.ts", "utf8");
   assert.ok(draft.includes('suggestion.status === "draft_created" && suggestion.productId'));
   assert.ok(worker.includes("relinkCompletedExtractionMedia"));
+  const relinkSection = worker.slice(worker.indexOf("export async function relinkCompletedExtractionMedia"));
+  assert.equal(
+    (relinkSection.match(/extractedData\}->>'media_relink_consent' = 'true'/g) ?? []).length,
+    2,
+    "both relinkCompletedExtractionMedia queries must match partial index mena_product_extraction_relink_consent_idx",
+  );
 });
 
 test("10 - manual product creation is unchanged (no WhatsApp source requirement)", () => {

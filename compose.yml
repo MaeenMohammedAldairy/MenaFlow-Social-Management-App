@@ -72,7 +72,9 @@ services:
     # break a working number.
     image: ${EVOLUTION_IMAGE:-atendai/evolution-api:v2.2.3}
     restart: unless-stopped
-    env_file: .env
+    # Do NOT add `env_file: .env` here: Compose still interpolates the explicit
+    # variables below from `.env` without injecting MenaFlow's DB, encryption,
+    # Clerk, Meta, AI, or owner-console secrets into this third-party container.
     environment:
       # Evolution keeps its own store (instances, session keys, message cache) in
       # SQLite on the mounted volume. It is a replaceable bridge; its data is not

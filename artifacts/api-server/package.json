@@ -16,6 +16,8 @@
     "@clerk/shared": "4.48.3",
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
+    "@workspace/legal": "workspace:*",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "drizzle-orm": "catalog:",
     "express": "^5.3.0",
@@ -25,10 +27,10 @@
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
-    "sharp": "^0.35.5",
-    "@workspace/legal": "workspace:*"
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "catalog:",

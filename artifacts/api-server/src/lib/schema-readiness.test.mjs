@@ -6,6 +6,8 @@ import test from "node:test";
 import "./test-support/ts-extension-hooks.mjs";
 import {
   REQUIRED_SCHEMA_COLUMNS,
+  REQUIRED_SCHEMA_CONSTRAINTS,
+  REQUIRED_SCHEMA_FUNCTIONS,
   createSchemaGate,
   flattenRequiredSchemaColumns,
   isMissingSchemaError,
@@ -89,6 +91,24 @@ test("sentinel map covers every table and column added since the 0000 baseline s
   ]) {
     assert.ok(actual.has(key), `regression sentinel ${key} must be present`);
   }
+
+  assert.ok(
+    REQUIRED_SCHEMA_FUNCTIONS.some(
+      (fn) =>
+        fn.signature === "public.mena_enforce_post_subscription_limit()" &&
+        fn.marker === "2000000000",
+    ),
+    "unlimited-free trigger sentinel must be present",
+  );
+  assert.ok(
+    REQUIRED_SCHEMA_CONSTRAINTS.some(
+      (item) =>
+        item.table === "mena_operator_audit_events" &&
+        item.name === "mena_operator_audit_events_action_check" &&
+        item.marker === "plan.self_change",
+    ),
+    "plan.self_change audit constraint sentinel must be present",
+  );
 });
 
 test("readiness probe, worker loops and cron pass all delegate to the shared schema gate", () => {

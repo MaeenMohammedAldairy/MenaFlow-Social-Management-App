@@ -106,12 +106,25 @@ async function sweepStaleConfirmations(
  * take a different row; a row locked by a worker that died is picked up again
  * once its lease expires.
  */
+const STALE_SWEEP_INTERVAL_MS = 30_000;
+const lastSweepAtByQueue = new WeakMap<OrderConfirmationQueue, number>();
+
 export async function claimNextOrderConfirmation(
   queue: OrderConfirmationQueue,
   now = new Date(),
 ): Promise<OrderRow | null> {
-  for (const sweep of queue.staleSweeps ?? []) {
-    await sweepStaleConfirmations(queue, now, sweep);
+  const nowMs = now.getTime();
+  const lastSweepAt = lastSweepAtByQueue.get(queue);
+  if (
+    queue.staleSweeps?.length &&
+    (lastSweepAt === undefined ||
+      nowMs < lastSweepAt ||
+      nowMs - lastSweepAt >= STALE_SWEEP_INTERVAL_MS)
+  ) {
+    lastSweepAtByQueue.set(queue, nowMs);
+    for (const sweep of queue.staleSweeps) {
+      await sweepStaleConfirmations(queue, now, sweep);
+    }
   }
   const { status, attempts, leaseExpiresAt, nextRunAt } = queue.columns;
   return db.transaction(async (transaction) => {

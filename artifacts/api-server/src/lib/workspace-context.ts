@@ -28,7 +28,24 @@ export type {
   WorkspaceTransaction,
 } from "./workspace-resolution";
 
+function selectMemberships(
+  executor: Pick<typeof db, "select">,
+  userId: string,
+) {
+  return executor
+    .select({
+      workspaceId: workspaceMembers.workspaceId,
+      workspaceName: workspaces.name,
+      role: workspaceMembers.role,
+    })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+    .where(eq(workspaceMembers.userId, userId));
+}
+
 const databaseRepository: WorkspaceRepository = {
+  // Warm path: avoid opening BEGIN/COMMIT on every authenticated API request.
+  listMemberships: (userId) => selectMemberships(db, userId),
   transaction: (operation) =>
     db.transaction((transaction) =>
       operation({
@@ -38,19 +55,7 @@ const databaseRepository: WorkspaceRepository = {
             sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
           );
         },
-        listMemberships: async (userId) =>
-          transaction
-            .select({
-              workspaceId: workspaceMembers.workspaceId,
-              workspaceName: workspaces.name,
-              role: workspaceMembers.role,
-            })
-            .from(workspaceMembers)
-            .innerJoin(
-              workspaces,
-              eq(workspaceMembers.workspaceId, workspaces.id),
-            )
-            .where(eq(workspaceMembers.userId, userId)),
+        listMemberships: (userId) => selectMemberships(transaction, userId),
         createWorkspace: async (input) => {
           await transaction.insert(workspaces).values(input);
           const now = new Date();

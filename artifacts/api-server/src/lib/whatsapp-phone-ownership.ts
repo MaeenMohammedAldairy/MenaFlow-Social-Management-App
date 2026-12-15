@@ -78,7 +78,8 @@ export function decideWhatsAppPhoneOwnership(input: {
     if (!isActiveWhatsAppConnectionStatus(row.status)) continue;
     if (row.workspaceId !== input.currentWorkspaceId) {
       // Another workspace already holds an active connection for this number.
-      // Reuse its instance rather than creating a new one.
+      // Reuse its instance rather than creating a new one (caller must verify
+      // the requesting user is authorized to share it).
       return {
         status: "shared_elsewhere",
         instanceName: row.instanceName ?? "",
@@ -87,4 +88,32 @@ export function decideWhatsAppPhoneOwnership(input: {
     sameWorkspace = true;
   }
   return sameWorkspace ? { status: "same_workspace" } : { status: "available" };
+}
+
+/**
+ * Authorization gate for joining an active WhatsApp instance owned by another
+ * workspace. A phone number alone is not proof of ownership; without this
+ * check, any signed-in user could claim another tenant's live WhatsApp session
+ * and receive its inbound messages via webhook fan-out.
+ *
+ * A caller may share an existing active instance only when they already hold
+ * the `owner` role on at least one other workspace currently claiming that
+ * number.
+ */
+export function canJoinSharedWhatsAppInstance(input: {
+  currentWorkspaceId: string;
+  existingRows: readonly WhatsAppPhoneOwnershipRow[];
+  callerOwnedWorkspaceIds: ReadonlySet<string>;
+}): boolean {
+  const otherActiveWorkspaceIds = input.existingRows
+    .filter(
+      (row) =>
+        isActiveWhatsAppConnectionStatus(row.status) &&
+        row.workspaceId !== input.currentWorkspaceId,
+    )
+    .map((row) => row.workspaceId);
+  if (otherActiveWorkspaceIds.length === 0) return false;
+  return otherActiveWorkspaceIds.some((workspaceId) =>
+    input.callerOwnedWorkspaceIds.has(workspaceId),
+  );
 }

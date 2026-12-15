@@ -64,3 +64,57 @@ test("prefix deletion rejects empty and traversal prefixes before any I/O", asyn
     );
   }
 });
+
+test("prefix deletion sends HTTP DELETE with JSON prefixes to Supabase Storage", async (t) => {
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const prevBucket = process.env.SUPABASE_STORAGE_BUCKET;
+  const prevFetch = globalThis.fetch;
+
+  const calls = [];
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+  process.env.SUPABASE_STORAGE_BUCKET = "whatsapp-media";
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response("[]", {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  t.after(() => {
+    globalThis.fetch = prevFetch;
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    if (prevBucket === undefined) delete process.env.SUPABASE_STORAGE_BUCKET;
+    else process.env.SUPABASE_STORAGE_BUCKET = prevBucket;
+  });
+
+  const provider = await deleteMediaObjectsByPrefixes([
+    "workspace:abc123/",
+    "product-media/key123",
+  ]);
+  assert.equal(provider, "supabase");
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0].url,
+    "https://example.supabase.co/storage/v1/object/whatsapp-media",
+  );
+  assert.equal(calls[0].init?.method, "DELETE");
+  assert.equal(
+    calls[0].init?.headers?.Authorization,
+    "Bearer test-service-role-key",
+  );
+  assert.equal(calls[0].init?.headers?.["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(calls[0].init?.body), {
+    prefixes: ["workspace:abc123", "product-media/key123"],
+  });
+
+  globalThis.fetch = async () => new Response("boom", { status: 500 });
+  await assert.rejects(
+    () => deleteMediaObjectsByPrefixes(["workspace:abc123"]),
+    /SUPABASE_STORAGE_DELETE_HTTP_500/,
+  );
+});

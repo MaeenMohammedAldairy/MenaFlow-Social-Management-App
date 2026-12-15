@@ -46,22 +46,45 @@ import {
   responseForRow,
 } from "./posts-domain.ts";
 
+const POSTS_LIST_DEFAULT_LIMIT = 200;
+const POSTS_LIST_MAX_LIMIT = 500;
+
+function parseBoundedPostsLimit(raw: unknown): number {
+  if (typeof raw !== "string" && typeof raw !== "number") {
+    return POSTS_LIST_DEFAULT_LIMIT;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) return POSTS_LIST_DEFAULT_LIMIT;
+  return Math.min(value, POSTS_LIST_MAX_LIMIT);
+}
+
+function parsePostsOffset(raw: unknown): number {
+  if (typeof raw !== "string" && typeof raw !== "number") return 0;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) return 0;
+  return value;
+}
+
 router.get("/posts", requireWorkspace, async (req, res) => {
   const ownerId = requireOwnerId(req, res);
   const workspaceId = requestWorkspaceId(req);
   if (!ownerId) return;
 
   try {
+    const limit = parseBoundedPostsLimit(req.query.limit);
+    const offset = parsePostsOffset(req.query.offset);
     const requestHost = req.get("host");
     const requestOrigin = requestHost
       ? `${req.protocol}://${requestHost}`
       : undefined;
-    const [list, groupSelections] = await Promise.all([
+    const [fetched, groupSelections] = await Promise.all([
       db
         .select()
         .from(posts)
         .where(eq(posts.workspaceId, workspaceId))
-        .orderBy(desc(posts.createdAt)),
+        .orderBy(desc(posts.createdAt))
+        .limit(limit + 1)
+        .offset(offset),
       db
         .select({
           groupJid: menaWhatsAppGroupSelections.groupJid,
@@ -70,6 +93,11 @@ router.get("/posts", requireWorkspace, async (req, res) => {
         .from(menaWhatsAppGroupSelections)
         .where(eq(menaWhatsAppGroupSelections.workspaceId, workspaceId)),
     ]);
+    const truncated = fetched.length > limit;
+    const list = truncated ? fetched.slice(0, limit) : fetched;
+    res.setHeader("X-Posts-Limit", String(limit));
+    res.setHeader("X-Posts-Offset", String(offset));
+    if (truncated) res.setHeader("X-Posts-Truncated", "true");
     const groupNames = new Map(
       groupSelections.map(({ groupJid, groupName }) => [groupJid, groupName]),
     );

@@ -22,3 +22,7 @@ export function subscribeToPostChanges(
 export function notifyPostsChanged(ownerId: string): void {
   for (const listener of listenersByOwner.get(ownerId) ?? []) listener();
 }
+
+export function activePostChangeListenerKeys(): string[] {
+  return [...listenersByOwner.keys()];
+}

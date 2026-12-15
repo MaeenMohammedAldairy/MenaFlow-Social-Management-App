@@ -86,11 +86,25 @@ test("a caption stays metadata and never becomes the attachment", () => {
   assert.equal("caption" in planned.row, false);
 });
 
-test("inline base64 is stripped from stored metadata", () => {
-  const planned = plan(imageMessage(null, { base64: "SECRET-BYTES" }))[0];
+test("inline base64 and jpegThumbnail are stripped from stored metadata", () => {
+  const planned = plan(
+    imageMessage("صورة", {
+      base64: "SECRET-BYTES",
+      jpegThumbnail: "THUMB-BYTES",
+    }),
+  )[0];
   const serialized = JSON.stringify(planned.row.sourceMetadata);
   assert.equal(serialized.includes("SECRET-BYTES"), false);
-  assert.deepEqual(stripInlineMediaData({ base64: "x", data: "y" }), {});
+  assert.equal(serialized.includes("THUMB-BYTES"), false);
+  assert.equal(
+    serialized.includes("/v/t42/967777187184/image.jpg"),
+    true,
+    "media reference fields required for download must remain intact",
+  );
+  assert.deepEqual(
+    stripInlineMediaData({ base64: "x", data: "y", buffer: "z", jpegThumbnail: "t" }),
+    {},
+  );
 });
 
 test("video, audio and document messages are each detected", () => {

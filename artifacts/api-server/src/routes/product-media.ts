@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 
 import express, { Router } from "express";
 
@@ -13,9 +12,11 @@ import {
 } from "../lib/public-media-url";
 import {
   createMediaJpeg,
+  createSignedMediaUrl,
+  instagramJpegObjectPath,
   readMediaObject,
   resolveWhatsAppMediaStorageRoot,
-  streamMediaObject,
+  storeMediaObject,
   thumbnailObjectPath,
 } from "../lib/whatsapp-media-storage";
 import { requireOwnerId } from "../lib/owner-access";
@@ -80,19 +81,42 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
   if (process.env.SUPABASE_URL || process.env.SUPABASE_SERVICE_ROLE_KEY) {
     try {
       if (variant === "instagram-jpeg") {
+        const cachedPath = instagramJpegObjectPath(storagePath);
+        try {
+          const signedUrl = await createSignedMediaUrl(cachedPath);
+          res.setHeader("Cache-Control", "private, max-age=300");
+          res.setHeader("Location", signedUrl);
+          res.status(302).end();
+          return;
+        } catch (cacheError) {
+          if (
+            !(
+              cacheError instanceof Error &&
+              (cacheError.message === "SUPABASE_STORAGE_READ_HTTP_404" ||
+                cacheError.message === "SUPABASE_STORAGE_READ_HTTP_400")
+            )
+          ) {
+            throw cacheError;
+          }
+        }
         const jpeg = await createMediaJpeg(await readMediaObject(storagePath));
+        void storeMediaObject(cachedPath, jpeg, "image/jpeg").catch(
+          (storeError) => {
+            logger.warn(
+              { err: storeError, mediaId },
+              "Failed to cache derived instagram-jpeg product image",
+            );
+          },
+        );
         res.setHeader("Content-Type", mimeType);
         res.setHeader("Cache-Control", "private, max-age=300");
         res.send(jpeg);
         return;
       }
-      const storedObject = await streamMediaObject(storagePath);
-      res.setHeader("Content-Type", mimeType);
+      const signedUrl = await createSignedMediaUrl(storagePath);
       res.setHeader("Cache-Control", "private, max-age=300");
-      if (storedObject.contentLength) {
-        res.setHeader("Content-Length", storedObject.contentLength);
-      }
-      await pipeline(storedObject.stream, res);
+      res.setHeader("Location", signedUrl);
+      res.status(302).end();
       return;
     } catch (error) {
       if (
@@ -108,7 +132,7 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
       if (!res.headersSent) {
         throw error;
       }
-      logger.error({ error, mediaId }, "Error streaming public product media");
+      logger.error({ error, mediaId }, "Error redirecting public product media");
       res.destroy(error instanceof Error ? error : undefined);
       return;
     }
@@ -120,9 +144,43 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
     throw new Error("INVALID_PRODUCT_MEDIA_PATH");
   }
   try {
-    const source = await readFile(resolvedPath);
-    const file =
-      variant === "instagram-jpeg" ? await createMediaJpeg(source) : source;
+    if (variant === "instagram-jpeg") {
+      const cachedPath = path.resolve(root, instagramJpegObjectPath(storagePath));
+      if (!cachedPath.startsWith(`${root}${path.sep}`)) {
+        throw new Error("INVALID_PRODUCT_MEDIA_PATH");
+      }
+      try {
+        const cached = await readFile(cachedPath);
+        res.setHeader("Content-Type", mimeType);
+        res.setHeader("Cache-Control", "private, max-age=300");
+        res.send(cached);
+        return;
+      } catch (cacheError) {
+        if (
+          !(
+            cacheError &&
+            typeof cacheError === "object" &&
+            "code" in cacheError &&
+            cacheError.code === "ENOENT"
+          )
+        ) {
+          throw cacheError;
+        }
+      }
+      const source = await readFile(resolvedPath);
+      const jpeg = await createMediaJpeg(source);
+      void writeFile(cachedPath, jpeg).catch((writeError) => {
+        logger.warn(
+          { err: writeError, mediaId },
+          "Failed to cache local instagram-jpeg product image",
+        );
+      });
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.send(jpeg);
+      return;
+    }
+    const file = await readFile(resolvedPath);
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Cache-Control", "private, max-age=300");
     res.send(file);

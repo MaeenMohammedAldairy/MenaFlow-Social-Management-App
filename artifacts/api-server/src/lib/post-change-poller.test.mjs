@@ -418,3 +418,49 @@ test("a stream that connects later starts from a fresh baseline", async () => {
     mock.timers.reset();
   }
 });
+
+test("poller scopes queries to watched listener keys and baselines newly joined streams silently", async () => {
+  mock.timers.enable({ apis: ["setInterval"] });
+  assert.deepEqual(await readPostChangeSnapshots([]), []);
+
+  let watched = ["workspace-1"];
+  const seenWatched = [];
+  const notified = [];
+  const poller = startPostChangePoller({
+    getWatchedKeys: () => watched,
+    read: async (keys) => {
+      seenWatched.push([...keys]);
+      const rows = [
+        snapshot("o1", "workspace-1", 1, "t1"),
+        snapshot("o2", "workspace-2", 5, "t1"),
+      ];
+      return rows.filter(
+        (r) => keys.includes(r.workspaceId) || keys.includes(r.ownerId),
+      );
+    },
+    notify: (key) => notified.push(key),
+  });
+
+  try {
+    await flush();
+    assert.deepEqual(seenWatched, [["workspace-1"]]);
+    assert.deepEqual(notified, []);
+
+    // A second stream connects: it gets a silent baseline, not a false change.
+    watched = ["workspace-1", "workspace-2"];
+    mock.timers.tick(POST_CHANGE_POLL_INTERVAL_MS);
+    await flush();
+    assert.deepEqual(seenWatched[1], ["workspace-1", "workspace-2"]);
+    assert.deepEqual(notified, []);
+
+    // Closing workspace-2 drops it silently without spurious notifications.
+    watched = ["workspace-1"];
+    mock.timers.tick(POST_CHANGE_POLL_INTERVAL_MS);
+    await flush();
+    assert.deepEqual(seenWatched[2], ["workspace-1"]);
+    assert.deepEqual(notified, []);
+  } finally {
+    poller.stop();
+    mock.timers.reset();
+  }
+});

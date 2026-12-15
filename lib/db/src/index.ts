@@ -42,9 +42,10 @@ function envPositiveInt(name: string): number | undefined {
 
 export const pool = new Pool({
   connectionString: databaseUrl.toString(),
-  // Bounded pool: default to five connections per replica, leaving headroom
-  // for overlapping deploys and other clients under Supabase's session ceiling.
-  max: envPositiveInt("DB_POOL_MAX") ?? 5,
+  // Bounded pool: default to eight connections per replica so short advisory
+  // locks or background worker passes do not starve HTTP requests, while still
+  // leaving headroom for overlapping deploys under Supabase's session ceiling.
+  max: envPositiveInt("DB_POOL_MAX") ?? 8,
   connectionTimeoutMillis: envPositiveInt("DB_CONNECTION_TIMEOUT_MS") ?? 10_000,
   idleTimeoutMillis: envPositiveInt("DB_IDLE_TIMEOUT_MS") ?? 30_000,
   statement_timeout: envPositiveInt("DB_STATEMENT_TIMEOUT_MS") ?? 30_000,

@@ -133,7 +133,7 @@ const mockSources = {
   "owner-access": `export const requestOwnerId=()=>"owner";`,
   "workspace-context": `export const requestWorkspaceId=(req)=>req.get("x-workspace"); export const requireWorkspace=(req,res,next)=>req.get("x-workspace") ? next() : res.status(401).json({error:"workspace required"});`,
   "public-media-url": `export class PublicMediaUrlError extends Error {} export const signedWhatsAppMediaUrl=(id)=>"https://media.example/"+id; export const hasReadyWhatsAppThumbnail=(p)=>Boolean(p && p!=="failed" && p!=="unavailable"); export const resolveSignedWhatsAppMediaUrl=(id)=>({url:"https://media.example/"+id,accessError:null}); export const verifySignedMediaRequest=()=>true;`,
-  "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=(...args)=>globalThis.__whatsappRouteTest.streamMediaObject(...args);`,
+  "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=(b)=>globalThis.__whatsappRouteTest.createMediaJpeg?globalThis.__whatsappRouteTest.createMediaJpeg(b):b; export const createSignedMediaUrl=(...args)=>globalThis.__whatsappRouteTest.createSignedMediaUrl(...args); export const instagramJpegObjectPath=(p)=>p.replace(/\\.[^/.]+$/,"")+".ig.jpg"; export const hasMediaObject=()=>{}; export const readMediaObject=(...args)=>globalThis.__whatsappRouteTest.readMediaObject?globalThis.__whatsappRouteTest.readMediaObject(...args):undefined; export const storeMediaObject=(...args)=>globalThis.__whatsappRouteTest.storeMediaObject?globalThis.__whatsappRouteTest.storeMediaObject(...args):Promise.resolve("supabase");`,
   "whatsapp-direct-media-serving": `export const findStoredDirectAttachmentForServing=()=>null;`,
   "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
   "logger": `export const logger={error:(context,message)=>globalThis.__whatsappRouteTest.errors.push([context.error?.stack ?? context,message]),warn:()=>{},info:()=>{}};`,
@@ -1209,8 +1209,10 @@ test("cursor pages keep confirmed card context separate and survive insertions a
     rows.menaWhatsAppMessages.push({...b, id:"new", messageTimestamp:new Date(+b.messageTimestamp+1000), mediaGroupId:null});
     const second = await (await get(first.nextCursor)).json();
     assert.deepEqual(second.messages.map(m=>m.id),[a.id]);
+    assert.equal(second.totalCount, 2);
     const last = await (await get(second.nextCursor)).json();
     assert.deepEqual(last.messages.map(m=>m.id),[caption.id]);
+    assert.equal(last.totalCount, 1);
     assert.equal(last.nextCursor, null);
     assert.equal(last.hasNextPage, false);
     assert.equal((await get(first.nextCursor,"&senderId=seller")).status, 400);
@@ -1224,9 +1226,8 @@ test("cursor pages keep confirmed card context separate and survive insertions a
   });
 });
 
-test('cancelled media stops the upstream request; genuine storage errors still surface', {timeout:10000}, async () => {
+test('cancelled media stops the upstream signing request; 404 and storage errors map accurately', {timeout:10000}, async () => {
   const { get } = await import('node:http');
-  const { PassThrough } = await import('node:stream');
   await withRoute(rowsForScenario(), async (url, db) => {
     const record = {id:'img',storageProvider:'supabase',storagePath:'objects/img',mimeType:'image/jpeg',mediaType:'image'};
     db.select = () => ({from(){return this},innerJoin(){return this},where(){return this},limit:async()=>[{media:record}]});
@@ -1235,7 +1236,7 @@ test('cancelled media stops the upstream request; genuine storage errors still s
     const pending = new Promise(resolve => { started = resolve; });
     let stopped;
     const aborted = new Promise(resolve => { stopped = resolve; });
-    fixture.streamMediaObject = (_path, _range, signal) => new Promise((_,reject) => {
+    fixture.createSignedMediaUrl = (_path, _ttl, signal) => new Promise((_,reject) => {
       signal.addEventListener('abort', () => { stopped(); reject(signal.reason); }, {once:true});
       started();
     });
@@ -1244,20 +1245,67 @@ test('cancelled media stops the upstream request; genuine storage errors still s
     await pending;
     request.destroy();
     await aborted;
-    const stream = new PassThrough();
-    fixture.streamMediaObject = async () => ({stream});
-    const closed = new Promise(resolve => { stream.once('close',resolve); });
-    stream.write('first chunk');
-    const response = await fetch(endpoint);
-    assert.equal(response.status,200);
-    await response.body.cancel();
-    await closed;
-    await new Promise(resolve => { setImmediate(resolve); });
-    assert.deepEqual(fixture.errors,[]);
-    fixture.streamMediaObject = async () => { throw new Error('STORAGE_DOWN'); };
-    assert.equal((await fetch(endpoint)).status,500);
-    assert.equal(fixture.errors.length,1);
-    assert.match(fixture.errors[0][0],/STORAGE_DOWN/);
-    delete fixture.streamMediaObject;
+
+    const signedUrl = 'https://example.supabase.co/storage/v1/object/sign/whatsapp-media/objects/img?token=t1';
+    fixture.createSignedMediaUrl = async () => signedUrl;
+    const redirectRes = await fetch(endpoint, { redirect: 'manual' });
+    assert.equal(redirectRes.status, 302);
+    assert.equal(redirectRes.headers.get('location'), signedUrl);
+    assert.equal(redirectRes.headers.get('cache-control'), 'private, max-age=300');
+    assert.equal(redirectRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+
+    fixture.createSignedMediaUrl = async () => { throw new Error('SUPABASE_STORAGE_READ_HTTP_404'); };
+    assert.equal((await fetch(endpoint, { redirect: 'manual' })).status, 404);
+    assert.deepEqual(fixture.errors, []);
+
+    fixture.createSignedMediaUrl = async () => { throw new Error('STORAGE_DOWN'); };
+    assert.equal((await fetch(endpoint, { redirect: 'manual' })).status, 500);
+    assert.equal(fixture.errors.length, 1);
+    assert.match(fixture.errors[0][0], /STORAGE_DOWN/);
+    delete fixture.createSignedMediaUrl;
+  });
+});
+
+test("WhatsApp public-media caches derived instagram-jpeg objects and redirects cache hits", async () => {
+  await withRoute(rowsForScenario(), async (url, db) => {
+    const record = { id: "img-ig", storageProvider: "supabase", storagePath: "objects/img.png", mimeType: "image/png", mediaType: "image" };
+    db.select = () => ({ from() { return this; }, innerJoin() { return this; }, where() { return this; }, limit: async () => [{ media: record }] });
+    const endpoint = new URL("/api/social/whatsapp/public-media/img-ig?variant=instagram-jpeg", url);
+
+    const requestedPaths = [];
+    const stored = [];
+    let origReads = 0;
+    fixture.createSignedMediaUrl = async (p) => {
+      requestedPaths.push(p);
+      throw new Error("SUPABASE_STORAGE_READ_HTTP_404");
+    };
+    fixture.readMediaObject = async () => { origReads += 1; return Buffer.from("png"); };
+    fixture.createMediaJpeg = async () => Buffer.from("ig-jpeg");
+    fixture.storeMediaObject = async (p, b, ct) => { stored.push({ p, body: b.toString("utf8"), ct }); return "supabase"; };
+    try {
+      const miss = await fetch(endpoint, { redirect: "manual" });
+      assert.equal(miss.status, 200);
+      assert.equal(miss.headers.get("content-type"), "image/jpeg");
+      assert.equal(await miss.text(), "ig-jpeg");
+      assert.deepEqual(requestedPaths, ["objects/img.ig.jpg"]);
+      assert.equal(origReads, 1);
+      assert.deepEqual(stored, [{ p: "objects/img.ig.jpg", body: "ig-jpeg", ct: "image/jpeg" }]);
+
+      // Second request hits cache and 302 redirects without calling readMediaObject or sharp
+      const igSignedUrl = "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/objects/img.ig.jpg?token=ig";
+      fixture.createSignedMediaUrl = async (p) => {
+        assert.equal(p, "objects/img.ig.jpg");
+        return igSignedUrl;
+      };
+      const hit = await fetch(endpoint, { redirect: "manual" });
+      assert.equal(hit.status, 302);
+      assert.equal(hit.headers.get("location"), igSignedUrl);
+      assert.equal(origReads, 1);
+    } finally {
+      delete fixture.createSignedMediaUrl;
+      delete fixture.readMediaObject;
+      delete fixture.createMediaJpeg;
+      delete fixture.storeMediaObject;
+    }
   });
 });

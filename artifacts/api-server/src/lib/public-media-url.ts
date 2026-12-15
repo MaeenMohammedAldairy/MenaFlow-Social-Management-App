@@ -111,6 +111,9 @@ export function resolvePublicMediaBaseUrl(input: {
   }
 }
 
+const SIGNED_MEDIA_URL_TTL_SECONDS = 3600;
+const SIGNED_MEDIA_URL_BUCKET_SECONDS = 1800;
+
 export function signedWhatsAppMediaUrl(
   mediaId: string,
   allowLocalHttp = false,
@@ -134,7 +137,14 @@ export function signedWhatsAppMediaUrl(
       ? `${/^https?:\/\//i.test(localBase) ? "" : "http://"}${localBase}`
       : "");
   if (!base) throw new PublicMediaUrlError("PUBLIC_MEDIA_BASE_URL_REQUIRED");
-  const expires = Math.floor(Date.now() / 1000) + 3600;
+  // Quantize expiry into 30-minute buckets so repeated refetches emit identical
+  // signed URLs for disk and HTTP caches while guaranteeing a 60–90 minute TTL.
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const expires =
+    Math.ceil(
+      (nowSeconds + SIGNED_MEDIA_URL_TTL_SECONDS) /
+        SIGNED_MEDIA_URL_BUCKET_SECONDS,
+    ) * SIGNED_MEDIA_URL_BUCKET_SECONDS;
   const signature = createHmac("sha256", metaTokenEncryptionKey())
     .update(`${mediaId}:${expires}:${variant}`)
     .digest("hex");
