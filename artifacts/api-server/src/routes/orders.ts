@@ -38,6 +38,7 @@ import {
   type CreateOrderError,
 } from "../lib/order-service";
 import { normalizeArabicDigits } from "../lib/arabic-digits";
+import { capturePostHogEvent, MenaFlowEvent } from "../lib/posthog.ts";
 
 const router = Router();
 const orderPageSize = 50;
@@ -349,6 +350,11 @@ router.post("/social/orders", requireWorkspace, async (req, res) => {
     res.status(statusCode).json({ error });
     return;
   }
+  // PostHog funnel event (opt-in, fire-and-forget, counts only — no PII).
+  void capturePostHogEvent(MenaFlowEvent.ORDER_CREATED, ownerId, {
+    workspace_id: workspaceId,
+    item_count: created.items.length,
+  });
   res.status(201).json({
     order: orderResponse(created.order, created.items, created.events),
   });

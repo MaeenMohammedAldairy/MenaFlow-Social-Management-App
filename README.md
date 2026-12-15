@@ -97,6 +97,7 @@ pnpm --filter @workspace/db run generate         # فحص انحراف لقطة 
 | [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) | حدود الحزم، نقاط الدخول، سياسة البيئة، وأوامر البناء والاختبار |
 | [`docs/SUPABASE_DATABASE_SETUP.md`](docs/SUPABASE_DATABASE_SETUP.md) | تهيئة Supabase والترحيلات ونقل وسائط واتساب (`--apply`) |
 | [`docs/PRODUCTION_DEPLOYMENT.md`](docs/PRODUCTION_DEPLOYMENT.md) | تشغيل الإنتاج، Docker Compose، العمال، Clerk proxy، النسخ الاحتياطي |
+| [`docs/POSTHOG_ANALYTICS.md`](docs/POSTHOG_ANALYTICS.md) | تحليلات المنتج PostHog (اختيارية ومعطّلة افتراضياً): الإعداد والأحداث والخصوصية |
 | [`docs/audit/STATUS.md`](docs/audit/STATUS.md) | الحالة الحيّة للتدقيق وبوابات التحقق |
 | [`docs/audit/post-and-product-publishing-audit-2026-12-04.md`](docs/audit/post-and-product-publishing-audit-2026-12-04.md) | تدقيق مساري نشر المنشورات والمنتجات (P1–P20) وسِجل ما نُفِّذ |
 | [`docs/archive/`](docs/archive/README.md) | تقارير تاريخية مؤرشفة — للمرجعية فقط وليست حالة حالية |

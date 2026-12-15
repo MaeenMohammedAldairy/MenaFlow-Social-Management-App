@@ -86,6 +86,8 @@ import {
   resolveApiErrorNoticeOnSuccess,
   type ApiErrorNotice,
 } from "@/lib/api-error-notice";
+import { trackScreenView } from "@/lib/analytics-client";
+import { WebAnalyticsConsent } from "@/components/WebAnalyticsConsent";
 
 if (Platform.OS === "web" && typeof document !== "undefined") {
   // Safari throws when a style array reaches a DOM node; install the guard
@@ -638,6 +640,13 @@ function SessionAppNavigator({
     };
   }, [userId]);
 
+  // PostHog analytics (opt-in, disabled without EXPO_PUBLIC_POSTHOG_KEY).
+  // Best-effort: record only known screens for signed-in merchants.
+  useEffect(() => {
+    if (!userId) return;
+    void trackScreenView(pathname, userId);
+  }, [pathname, userId]);
+
   useEffect(() => {
     apiErrorListener = setApiErrorNotice;
     return () => {
@@ -863,6 +872,7 @@ export default function RootLayout() {
                   </ClerkLoaded>
                 </ClerkProvider>
               )}
+              <WebAnalyticsConsent />
             </KeyboardProvider>
           </GestureHandlerRootView>
         </QueryClientProvider>
