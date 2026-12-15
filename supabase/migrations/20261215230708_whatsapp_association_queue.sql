@@ -19,7 +19,8 @@ CREATE TABLE public.mena_whatsapp_association_queue (
   CHECK (status NOT IN ('pending','waiting') OR available_at IS NOT NULL)
 );
 ALTER TABLE public.mena_whatsapp_association_queue ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.mena_whatsapp_association_queue FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.mena_whatsapp_association_queue FROM anon, authenticated;
+REVOKE ALL ON public.mena_whatsapp_association_queue FROM PUBLIC;
 CREATE INDEX mena_wa_assoc_due ON public.mena_whatsapp_association_queue (available_at, message_id)
   WHERE status IN ('pending','waiting','failed') AND available_at IS NOT NULL;
 CREATE INDEX mena_wa_assoc_expired ON public.mena_whatsapp_association_queue (lease_until)
