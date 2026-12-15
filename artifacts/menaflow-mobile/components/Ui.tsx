@@ -402,7 +402,7 @@ function BrandHeaderContent({
             </Pressable>
           ) : (
             <Image
-              source={require("../assets/images/icon.png")}
+              source={require("../assets/images/brand-mark.png")}
               style={styles.brandMarkSmall}
             />
           )}

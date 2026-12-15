@@ -478,6 +478,22 @@ export async function runAppWorkersOnce(
   });
 }
 
+const WORKER_IDLE_BACKOFF_MAX_MS: Partial<Record<WorkerName, number>> = {
+  // High-frequency queues back off gently while empty and snap straight back to
+  // their base interval the moment a pass processes work. All listed workers
+  // return a numeric processed count (`> 0` when busy, `0` when idle).
+  "whatsapp-webhook-inbox": 5_000,
+  "whatsapp-auto-replies": 4_000,
+  "whatsapp-order-confirmations": 4_000,
+  "meta-auto-replies": 12_000,
+  "meta-order-confirmations": 12_000,
+  "product-publication": 12_000,
+  "product-extraction": 12_000,
+  "media-download": 12_000,
+  "media-thumbnails": 15_000,
+  "push-notifications": 12_000,
+};
+
 export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
   if (
     selectedName !== "all" &&
@@ -498,15 +514,14 @@ export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
       continue;
     }
 
+    const maxIdleIntervalMs = WORKER_IDLE_BACKOFF_MAX_MS[worker.name];
     logger.info({ worker: worker.name }, "Background worker started");
     handles.push(
       startBackgroundWorkerLoop(
         worker.name,
         async () => {
           const processed = await worker.run();
-          // A full successful media batch merits another poll now. Empty,
-          // deferred and failed passes still sleep; AI loops never hot-drain.
-          return worker.name === "media-download" && typeof processed === "number" && processed >= 24 ? 1 : 0;
+          return typeof processed === "number" && processed > 0 ? processed : 0;
         },
         (error, context) => {
           logger.error(
@@ -526,6 +541,11 @@ export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
         {
           beforeRun: () => processSchemaGate.shouldRun(),
           suppressErrorLog: (error) => processSchemaGate.noteError(error),
+          maxIdleIntervalMs,
+          // A full successful media batch merits another poll now. Empty,
+          // partial, deferred and failed passes still sleep; AI loops never hot-drain.
+          shouldDrainImmediately: (processed) =>
+            worker.name === "media-download" && processed >= 24,
         },
       ),
     );

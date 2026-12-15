@@ -53,6 +53,7 @@ import type {
   GetPostReportSummaryParams,
   GetPostsPage200,
   GetPostsPageParams,
+  GetPostsParams,
   GetProductMediaUrlParams,
   GetProductPublicMediaParams,
   GetProductPublicationJobsParams,
@@ -3763,20 +3764,27 @@ export const useActivateMetaWebhookSubscriptions = <TError = ErrorType<ApiError 
       return useMutation(getActivateMetaWebhookSubscriptionsMutationOptions(options), queryClient);
     }
 
-export const getGetPostsUrl = () => {
+export const getGetPostsUrl = (params?: GetPostsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/posts`
+  return stringifiedParams.length > 0 ? `/api/posts?${stringifiedParams}` : `/api/posts`
 }
 
 /**
- * @summary Get all posts for the current owner
+ * @summary Get posts for the current workspace (bounded pagination)
  */
-export const getPosts = async ( options?: Parameters<typeof customFetch>[1]): Promise<PostItem[]> => {
+export const getPosts = async (params?: GetPostsParams, options?: Parameters<typeof customFetch>[1]): Promise<PostItem[]> => {
 
-  return customFetch<PostItem[]>(getGetPostsUrl(),
+  return customFetch<PostItem[]>(getGetPostsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -3789,23 +3797,23 @@ export const getPosts = async ( options?: Parameters<typeof customFetch>[1]): Pr
 
 
 
-export const getGetPostsQueryKey = () => {
+export const getGetPostsQueryKey = (params?: GetPostsParams,) => {
     return [
-    `/api/posts`
+    `/api/posts`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetPostsQueryOptions = <TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+export const getGetPostsQueryOptions = <TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(params?: GetPostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetPostsQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetPostsQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPosts>>> = ({ signal }) => getPosts({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPosts>>> = ({ signal }) => getPosts(params, { signal, ...requestOptions });
 
 
 
@@ -3818,9 +3826,9 @@ export type GetPostsQueryResult = NonNullable<Awaited<ReturnType<typeof getPosts
 export type GetPostsQueryError = ErrorType<ApiError>
 
 
-/** @summary Get all posts for the current owner */
+/** @summary Get posts for the current workspace (bounded pagination) */
 export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>> & Pick<
+ params: undefined |  GetPostsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getPosts>>,
           TError,
@@ -3829,9 +3837,9 @@ export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get all posts for the current owner */
+/** @summary Get posts for the current workspace (bounded pagination) */
 export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>> & Pick<
+ params?: GetPostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getPosts>>,
           TError,
@@ -3840,18 +3848,18 @@ export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get all posts for the current owner */
+/** @summary Get posts for the current workspace (bounded pagination) */
 export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ params?: GetPostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get all posts for the current owner */
+/** @summary Get posts for the current workspace (bounded pagination) */
 export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ params?: GetPostsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetPostsQueryOptions(options)
+  const queryOptions = getGetPostsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

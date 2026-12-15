@@ -31,14 +31,21 @@ export const WHATSAPP_DIRECT_MEDIA_STATUSES = [
 export type WhatsAppDirectMediaStatus =
   (typeof WHATSAPP_DIRECT_MEDIA_STATUSES)[number];
 
-/** Inline base64 belongs in storage, not in a diagnostics row in PostgreSQL. */
+/** Inline base64/thumbnails belong in storage, not in a JSONB row in PostgreSQL. */
+const STRIPPED_INLINE_MEDIA_KEYS = new Set([
+  "base64",
+  "data",
+  "buffer",
+  "jpegthumbnail",
+]);
+
 export function stripInlineMediaData(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripInlineMediaData);
   const record = asRecord(value);
   if (!record) return value;
   return Object.fromEntries(
     Object.entries(record)
-      .filter(([key]) => !["base64", "data", "buffer"].includes(key.toLowerCase()))
+      .filter(([key]) => !STRIPPED_INLINE_MEDIA_KEYS.has(key.toLowerCase()))
       .map(([key, nested]) => [key, stripInlineMediaData(nested)]),
   );
 }

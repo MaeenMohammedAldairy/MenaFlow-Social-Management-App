@@ -30,10 +30,12 @@ async function loadProductMediaRouter(
     "public-media-url": `const __pm = globalThis.__productMediaTest; export const verifySignedMediaRequest = (...a) => __pm.verify(...a); export const signedProductMediaUrl = (...a) => __pm.signedProductMediaUrl(...a);`,
     "whatsapp-media-storage": `
       const __pm = globalThis.__productMediaTest;
-      export const createMediaJpeg = async (b) => b;
+      export const createMediaJpeg = async (b) => (__pm.createMediaJpeg ? __pm.createMediaJpeg(b) : b);
+      export const createSignedMediaUrl = (...a) => __pm.createSignedMediaUrl(...a);
+      export const instagramJpegObjectPath = (p) => p.replace(/\\.[^/.]+$/, "") + ".ig.jpg";
       export const readMediaObject = (...a) => __pm.readMediaObject(...a);
       export const resolveWhatsAppMediaStorageRoot = () => "/tmp/nonexistent-product-media-root";
-      export const streamMediaObject = (...a) => __pm.streamMediaObject(...a);
+      export const storeMediaObject = (...a) => (__pm.storeMediaObject ? __pm.storeMediaObject(...a) : Promise.resolve("supabase"));
       export const thumbnailObjectPath = (p) => p + ".thumb";
     `,
     "owner-access": `export const requireOwnerId = () => "u1";`,
@@ -193,8 +195,8 @@ test("public product media streams via pipeline and maps Supabase 404 to 404 JSO
   // 1. Forbidden when signature fails
   const badSigHandler = await loadProductMediaRouter({
     verify: () => false,
-    streamMediaObject: async () => {
-      throw new Error("should-not-read");
+    createSignedMediaUrl: async () => {
+      throw new Error("should-not-sign");
     },
     readMediaObject: async () => Buffer.alloc(0),
     errors: [],
@@ -209,7 +211,7 @@ test("public product media streams via pipeline and maps Supabase 404 to 404 JSO
   // 2. Maps SUPABASE_STORAGE_READ_HTTP_404 cleanly to 404 JSON
   const notFoundHandler = await loadProductMediaRouter({
     verify: () => true,
-    streamMediaObject: async () => {
+    createSignedMediaUrl: async () => {
       throw new Error("SUPABASE_STORAGE_READ_HTTP_404");
     },
     readMediaObject: async () => Buffer.alloc(0),
@@ -223,46 +225,98 @@ test("public product media streams via pipeline and maps Supabase 404 to 404 JSO
   assert.equal(notFoundRes.statusCode, 404);
   assert.equal(notFoundRes.body?.error, "ملف الوسائط غير متاح.");
 
-  // 3. Streams body cleanly via pipeline with expected headers
-  const streamHandler = await loadProductMediaRouter({
+  // 3. Redirects (302) directly to the Supabase signed URL with cache headers
+  const redirectHandler = await loadProductMediaRouter({
     verify: () => true,
-    streamMediaObject: async () => ({
-      contentLength: 5,
-      stream: Readable.from([Buffer.from("hello")]),
-    }),
+    createSignedMediaUrl: async (objectPath) => {
+      assert.equal(objectPath, "product-media/ws/valid.jpg");
+      return "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/product-media/ws/valid.jpg?token=abc";
+    },
     readMediaObject: async () => Buffer.alloc(0),
     errors: [],
   });
   const okRes = makeMockStreamRes();
-  await streamHandler(
+  await redirectHandler(
     { params: { mediaId: "valid-img" }, query: {} },
     okRes,
   );
-  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.statusCode, 302);
   assert.equal(okRes.headers["cross-origin-resource-policy"], "cross-origin");
-  assert.equal(okRes.headers["content-length"], 5);
-  assert.equal(Buffer.concat(okRes.chunks).toString("utf8"), "hello");
-
-  // 4. Mid-stream error after headersSent destroys response cleanly instead of throwing
-  const errors = [];
-  const brokenStreamHandler = await loadProductMediaRouter({
-    verify: () => true,
-    streamMediaObject: async () => ({
-      stream: new Readable({
-        read() {
-          this.push(Buffer.from("partial"));
-          this.destroy(new Error("UPSTREAM_RESET"));
-        },
-      }),
-    }),
-    readMediaObject: async () => Buffer.alloc(0),
-    errors,
-  });
-  const brokenRes = makeMockStreamRes();
-  await brokenStreamHandler(
-    { params: { mediaId: "valid-img" }, query: {} },
-    brokenRes,
+  assert.equal(okRes.headers["cache-control"], "private, max-age=300");
+  assert.equal(
+    okRes.headers.location,
+    "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/product-media/ws/valid.jpg?token=abc",
   );
-  assert.ok(brokenRes.destroyedWith instanceof Error);
-  assert.equal(errors.length, 1);
+  assert.equal(okRes.writableEnded, true);
+});
+
+test("public product media caches derived instagram-jpeg objects and redirects cache hits", async () => {
+  const prevUrl = process.env.SUPABASE_URL;
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  try {
+    // Cache hit: 302 redirects to .ig.jpg without reading original or invoking sharp
+    let originalReads = 0;
+    let conversions = 0;
+    const hitHandler = await loadProductMediaRouter({
+      verify: () => true,
+      createSignedMediaUrl: async (objectPath) => {
+        assert.equal(objectPath, "product-media/ws/valid.ig.jpg");
+        return "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/product-media/ws/valid.ig.jpg?token=ig";
+      },
+      readMediaObject: async () => {
+        originalReads += 1;
+        return Buffer.from("orig");
+      },
+      createMediaJpeg: async (b) => {
+        conversions += 1;
+        return b;
+      },
+      errors: [],
+    });
+    const hitRes = makeMockStreamRes();
+    await hitHandler(
+      { params: { mediaId: "valid-img" }, query: { variant: "instagram-jpeg" } },
+      hitRes,
+    );
+    assert.equal(hitRes.statusCode, 302);
+    assert.equal(
+      hitRes.headers.location,
+      "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/product-media/ws/valid.ig.jpg?token=ig",
+    );
+    assert.equal(originalReads, 0);
+    assert.equal(conversions, 0);
+
+    // Cache miss: converts original, serves JPEG bytes, and writes .ig.jpg asynchronously
+    const stored = [];
+    const missHandler = await loadProductMediaRouter({
+      verify: () => true,
+      createSignedMediaUrl: async () => {
+        throw new Error("SUPABASE_STORAGE_READ_HTTP_404");
+      },
+      readMediaObject: async () => Buffer.from("orig"),
+      createMediaJpeg: async () => Buffer.from("converted"),
+      storeMediaObject: async (p, b, ct) => {
+        stored.push({ p, body: b.toString("utf8"), ct });
+        return "supabase";
+      },
+      errors: [],
+    });
+    const missRes = makeMockStreamRes();
+    await missHandler(
+      { params: { mediaId: "valid-img" }, query: { variant: "instagram-jpeg" } },
+      missRes,
+    );
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    assert.equal(missRes.statusCode, 200);
+    assert.equal(missRes.headers["content-type"], "image/jpeg");
+    assert.deepEqual(missRes.body, Buffer.from("converted"));
+    assert.deepEqual(stored, [
+      { p: "product-media/ws/valid.ig.jpg", body: "converted", ct: "image/jpeg" },
+    ]);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+  }
 });

@@ -222,7 +222,7 @@ export function MarketingLandingPage() {
             </View>
             <View style={styles.brand}>
               <Image
-                source={require("../assets/images/icon.png")}
+                source={require("../assets/images/brand-mark.png")}
                 style={styles.brandIcon}
                 accessibilityLabel="شعار MenaFlow"
               />
@@ -254,7 +254,7 @@ export function MarketingLandingPage() {
           <View style={[styles.hero, wide && styles.heroWide]}>
             <View style={[styles.heroArt, wide ? styles.heroArtWide : null]}>
               <Image
-                source={require("../assets/images/landing-mascot.png")}
+                source={require("../assets/images/landing-mascot.webp")}
                 style={[
                   styles.mascot,
                   narrow ? styles.mascotNarrow : null,
@@ -393,7 +393,7 @@ export function MarketingLandingPage() {
                 <View style={styles.phoneHeader}>
                   <View style={styles.phoneBrandGroup}>
                     <Image
-                      source={require("../assets/images/icon.png")}
+                      source={require("../assets/images/brand-mark.png")}
                       style={styles.phoneBrandIcon}
                       accessibilityLabel="شعار MenaFlow داخل لوحة التحكم"
                     />
@@ -650,7 +650,7 @@ export function MarketingLandingPage() {
           <View style={styles.footer}>
             <View style={styles.footerBrand}>
               <Image
-                source={require("../assets/images/icon.png")}
+                source={require("../assets/images/brand-mark.png")}
                 style={styles.footerIcon}
                 accessibilityLabel="شعار MenaFlow"
               />

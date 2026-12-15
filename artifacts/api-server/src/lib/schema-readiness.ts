@@ -463,6 +463,11 @@ export const REQUIRED_SCHEMA_FUNCTIONS: ReadonlyArray<{
     label: "function:mena_enforce_post_subscription_limit(billing-period)",
   },
   {
+    signature: "public.mena_enforce_post_subscription_limit()",
+    marker: "2000000000",
+    label: "function:mena_enforce_post_subscription_limit(unlimited-free)",
+  },
+  {
     signature: "public.mena_post_publications_keep_published_at()",
     marker: "OLD.published_at",
     label: "function:mena_post_publications_keep_published_at",
@@ -478,6 +483,14 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     marker: "subscription_warning",
     label:
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
+  },
+  {
+    kind: "check",
+    table: "mena_operator_audit_events",
+    name: "mena_operator_audit_events_action_check",
+    marker: "plan.self_change",
+    label:
+      "constraint:mena_operator_audit_events_action_check(plan.self_change)",
   },
   {
     kind: "deferred_fk",

@@ -120,7 +120,7 @@ function SideNavigationBodyContent({
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={styles.brandGroup}>
           <Image
-            source={require("../assets/images/icon.png")}
+            source={require("../assets/images/brand-mark.png")}
             style={styles.brandMark}
           />
           <View style={styles.brandCopy}>

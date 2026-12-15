@@ -175,6 +175,12 @@ test(
         // Widens the operator-audit CHECK so the self-service plan switch can
         // append `plan.self_change` rows.
         "20261214164500_plan_self_change_audit.sql",
+        // Trigram search indexes and message group sort index (applied live on
+        // Supabase as 20261215001800).
+        "20261215001800_search_and_sort_indexes.sql",
+        // Media-worker due-queue partial index and duplicate auto-reply index
+        // cleanup (applied live on Supabase as 20261215002654).
+        "20261215002654_queue_index_and_dedupe_cleanup.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -235,8 +241,10 @@ test(
       "mena_workspace_subscription_usage.ai_auto_reply",
       "mena_workspace_subscription_usage.ai_content",
       "function:mena_enforce_post_subscription_limit(billing-period)",
+      "function:mena_enforce_post_subscription_limit(unlimited-free)",
       "function:mena_post_publications_keep_published_at",
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
+      "constraint:mena_operator_audit_events_action_check(plan.self_change)",
       "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
     ]) {
       assert.ok(

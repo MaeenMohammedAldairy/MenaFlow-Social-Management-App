@@ -112,11 +112,55 @@ test("a brand-new workspace starts the funnel at step 0, unfinished", async () =
     "the row points at the new workspace"
   );
   assert.equal(calls.progress[0].userId, "user-1");
-  assert.match(
+    assert.match(
     calls.progress[0].id,
     /[0-9a-f-]{8}/,
     "the row gets a generated id"
   );
+});
+
+test("existing memberships resolve on the fast path without opening a transaction", async () => {
+  let transactions = 0;
+  let fastReads = 0;
+  const repository = {
+    listMemberships: async () => {
+      fastReads += 1;
+      return [{ workspaceId: "ws-1", workspaceName: "المتجر", role: "owner" }];
+    },
+    transaction: async () => {
+      transactions += 1;
+      throw new Error("should not open a transaction");
+    },
+  };
+
+  const context = await resolveWorkspaceContext(repository, "user-existing");
+  assert.equal(fastReads, 1);
+  assert.equal(transactions, 0);
+  assert.deepEqual(context, {
+    userId: "user-existing",
+    workspaceId: "ws-1",
+    workspaceName: "المتجر",
+    role: "owner",
+  });
+});
+
+test("empty fast-path lookup falls back to the locked provisioning transaction", async () => {
+  const { repository, calls } = fakeRepository();
+  let fastReads = 0;
+  repository.listMemberships = async () => {
+    fastReads += 1;
+    return [];
+  };
+
+  await assert.rejects(
+    resolveWorkspaceContext(repository, "user-new", undefined),
+    (error) =>
+      error instanceof WorkspaceContextError &&
+      error.code === "WORKSPACE_SELECTION_REQUIRED",
+  );
+  assert.equal(fastReads, 1);
+  assert.deepEqual(calls.locked, ["user-new"]);
+  assert.equal(calls.created.length, 1);
 });
 
 test("an empty user id is rejected before any write", async () => {

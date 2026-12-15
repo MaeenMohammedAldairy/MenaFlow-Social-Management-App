@@ -23,6 +23,18 @@ export type BackgroundWorkerLoopOptions = {
    * an operator actually needs. The counters in `/readyz` keep counting.
    */
   errorLogIntervalMs?: number;
+  /**
+   * Optional ceiling for adaptive idle backoff. When a pass returns `0`, the
+   * next delay doubles from `idleIntervalMs` up to this cap; any pass returning
+   * `> 0` resets immediately to `idleIntervalMs`. Staleness checks use this cap
+   * so an idle backed-off loop is never falsely flagged as stale.
+   */
+  maxIdleIntervalMs?: number;
+  /**
+   * Optional predicate controlling when a busy pass drains immediately (`0ms`)
+   * instead of sleeping for `idleIntervalMs`. Defaults to `processed > 0`.
+   */
+  shouldDrainImmediately?: (processed: number) => boolean;
 };
 
 /**
@@ -50,6 +62,7 @@ export type BackgroundWorkerSnapshot = {
 
 type BackgroundWorkerState = {
   intervalMs: number;
+  maxIntervalMs: number;
   startedAt: number;
   running: boolean;
   lastRunStartedAt: number | null;
@@ -99,7 +112,7 @@ export function backgroundWorkerSnapshots(
         state.lastErrorAt === null
           ? null
           : new Date(state.lastErrorAt).toISOString(),
-      stale: now - lastActivity > staleAfterMs(state.intervalMs),
+      stale: now - lastActivity > staleAfterMs(state.maxIntervalMs),
     };
   });
 }
@@ -139,9 +152,18 @@ export function startBackgroundWorkerLoop(
   let lastErrorSignature: string | null = null;
   let lastErrorLoggedAt = 0;
   const errorLogIntervalMs = options.errorLogIntervalMs ?? 5 * 60_000;
+  const maxIdleIntervalMs = Math.max(
+    idleIntervalMs,
+    options.maxIdleIntervalMs ?? idleIntervalMs,
+  );
+  const shouldDrainImmediately =
+    options.shouldDrainImmediately ??
+    ((processed: number) => drainImmediately && processed > 0);
+  let currentIdleDelayMs = idleIntervalMs;
 
   const state: BackgroundWorkerState = {
     intervalMs: idleIntervalMs,
+    maxIntervalMs: maxIdleIntervalMs,
     startedAt: Date.now(),
     running: false,
     lastRunStartedAt: null,
@@ -182,12 +204,25 @@ export function startBackgroundWorkerLoop(
         // A streak that ended is a streak that ended: the next failure is a new
         // fault to an operator reading the log, and is reported in full.
         lastErrorSignature = null;
-        schedule(drainImmediately && processed > 0 ? 0 : idleIntervalMs);
+        if (processed > 0) {
+          currentIdleDelayMs = idleIntervalMs;
+          schedule(shouldDrainImmediately(processed) ? 0 : idleIntervalMs);
+        } else {
+          const delayMs = currentIdleDelayMs;
+          if (maxIdleIntervalMs > idleIntervalMs) {
+            currentIdleDelayMs = Math.min(
+              currentIdleDelayMs * 2,
+              maxIdleIntervalMs,
+            );
+          }
+          schedule(delayMs);
+        }
       })
       .catch((error: unknown) => {
         state.consecutiveErrors += 1;
         state.lastError = describeError(error);
         state.lastErrorAt = Date.now();
+        currentIdleDelayMs = idleIntervalMs;
         if (!options.suppressErrorLog?.(error)) {
           const signature = state.lastError;
           const changed = signature !== lastErrorSignature;

@@ -338,13 +338,13 @@ async function processOrder(order: typeof menaOrders.$inferSelect) {
 
 export async function processMetaOrderConfirmationsQueue(
   limit = 5,
-): Promise<void> {
-  if (processing) return;
+): Promise<number> {
+  if (processing) return 0;
   processing = true;
   try {
     // One failing order does not hold up the rest: the failure is logged with
     // its order and the loop claims the next one.
-    await runOrderConfirmationQueue(metaOrderConfirmationQueue, {
+    return await runOrderConfirmationQueue(metaOrderConfirmationQueue, {
       limit,
       onError: (error, order) => {
         logger.error(

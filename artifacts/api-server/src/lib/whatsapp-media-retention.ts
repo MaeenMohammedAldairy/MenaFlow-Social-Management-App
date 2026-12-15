@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppDirectMessageMedia,
@@ -14,6 +14,7 @@ import {
 import { logger } from "./logger.ts";
 import {
   deleteMediaObject,
+  instagramJpegObjectPath,
   resolveWhatsAppMediaStorageRoot,
   thumbnailObjectPath,
 } from "./whatsapp-media-storage.ts";
@@ -93,7 +94,14 @@ export async function deleteUnreferencedMediaObjects(
       provider === "supabase"
         ? thumbnailObjectPath(storagePath)
         : path.join(path.dirname(storagePath), path.basename(thumbnailObjectPath(storagePath)));
-    for (const target of [storagePath, thumb]) {
+    const igJpeg =
+      provider === "supabase"
+        ? instagramJpegObjectPath(storagePath)
+        : path.join(
+            path.dirname(storagePath),
+            path.basename(instagramJpegObjectPath(storagePath)),
+          );
+    for (const target of [storagePath, thumb, igJpeg]) {
       try {
         await deleteOneStoredFile(provider, target);
         deleted += 1;
@@ -351,6 +359,14 @@ export async function purgeOrphanLocalMediaFiles(now = new Date()): Promise<numb
           ),
         ),
       );
+      referenced.add(
+        path.resolve(
+          path.join(
+            path.dirname(row.storagePath),
+            path.basename(instagramJpegObjectPath(row.storagePath)),
+          ),
+        ),
+      );
     }
   }
 
@@ -369,8 +385,65 @@ export async function purgeOrphanLocalMediaFiles(now = new Date()): Promise<numb
   return removed;
 }
 
+const UNSELECTED_MEDIA_PAYLOAD_RETENTION_DAYS = 30;
+const UNSELECTED_MEDIA_PAYLOAD_BATCH_SIZE = 500;
+const UNSELECTED_MEDIA_PAYLOAD_MAX_BATCHES = 20;
+
+/**
+ * Clears `source_media_payload` on unselected (`not_required`) messages past
+ * the 21-day group-selection backfill window (`whatsapp-group-selection-save.ts`).
+ * Keeps a 9-day safety margin so late group selections can still fetch media.
+ */
+export async function purgeExpiredUnselectedMediaPayloads(
+  now = new Date(),
+  retentionDays = UNSELECTED_MEDIA_PAYLOAD_RETENTION_DAYS,
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
+  let cleared = 0;
+
+  for (let batch = 0; batch < UNSELECTED_MEDIA_PAYLOAD_MAX_BATCHES; batch += 1) {
+    const count = await db.transaction(async (tx) => {
+      const candidates = await tx
+        .select({ id: menaWhatsAppMessages.id })
+        .from(menaWhatsAppMessages)
+        .where(
+          and(
+            eq(menaWhatsAppMessages.mediaDownloadStatus, "not_required"),
+            isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+            sql`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt}) < ${cutoff}`,
+          ),
+        )
+        .limit(UNSELECTED_MEDIA_PAYLOAD_BATCH_SIZE)
+        .for("update", { skipLocked: true });
+      if (candidates.length === 0) return 0;
+
+      await tx
+        .update(menaWhatsAppMessages)
+        .set({ sourceMediaPayload: null, updatedAt: now })
+        .where(
+          inArray(
+            menaWhatsAppMessages.id,
+            candidates.map((row) => row.id),
+          ),
+        );
+      return candidates.length;
+    });
+    cleared += count;
+    if (count < UNSELECTED_MEDIA_PAYLOAD_BATCH_SIZE) break;
+  }
+
+  if (cleared > 0) {
+    logger.info(
+      { cleared, retentionDays },
+      "Cleared stale unselected WhatsApp media payloads",
+    );
+  }
+  return cleared;
+}
+
 export async function runWhatsAppMediaRetention(): Promise<number> {
   const groupPurged = await purgeExpiredWhatsAppGroupMedia();
+  const payloadsCleared = await purgeExpiredUnselectedMediaPayloads();
   const orphansRemoved = await purgeOrphanLocalMediaFiles();
-  return groupPurged + orphansRemoved;
+  return groupPurged + payloadsCleared + orphansRemoved;
 }

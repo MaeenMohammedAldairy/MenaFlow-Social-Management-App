@@ -8,6 +8,7 @@ async function loadMediaDownloadWorker({
   connectionRow,
   evolutionImpl,
   filterResult,
+  thumbnailError,
 }) {
   const ops = { stored: [], updates: [] };
   const table = (name) =>
@@ -70,7 +71,14 @@ async function loadMediaDownloadWorker({
     }),
   };
 
-  globalThis.__waMediaTest = { db, tables, ops, evolutionImpl, filterResult };
+  globalThis.__waMediaTest = {
+    db,
+    tables,
+    ops,
+    evolutionImpl,
+    filterResult,
+    thumbnailError,
+  };
   const stubs = {
     "drizzle-orm": `const op=(...a)=>a; export const and=op,eq=op,isNull=op,isNotNull=op,like=op,asc=op,gt=op,lte=op,ne=op,notExists=op,notLike=op,or=op,sql=op;`,
     "@workspace/db": `
@@ -97,7 +105,10 @@ async function loadMediaDownloadWorker({
     `,
     "whatsapp-media-storage": `
       const __wm = globalThis.__waMediaTest;
-      export const createMediaThumbnail = async (b) => b;
+      export const createMediaThumbnail = async (b) => {
+        if (__wm.thumbnailError) throw __wm.thumbnailError;
+        return b;
+      };
       export const hasMediaObject = async () => false;
       export const readMediaObject = async () => Buffer.alloc(0);
       export const resolveWhatsAppMediaStorageRoot = () => "/tmp/wa-media-test";
@@ -187,12 +198,39 @@ test("whatsapp-media-download stores valid direct media and schedules retry on t
   });
   const okCount = await okWorker.mod.processWhatsAppDirectMediaDownloadQueue();
   assert.equal(okCount, 1);
-  assert.equal(okWorker.ops.stored.length, 1);
+  assert.equal(okWorker.ops.stored.length, 2);
+  assert.equal(okWorker.ops.stored[0].ct, "image/jpeg");
+  assert.equal(okWorker.ops.stored[1].ct, "image/webp");
+  assert.equal(okWorker.ops.stored[1].p, `${okWorker.ops.stored[0].p}.thumb`);
   assert.ok(
     okWorker.ops.updates.some(
       (u) =>
         u.table === "menaWhatsAppDirectMessageMedia" &&
-        u.values.downloadStatus === "stored",
+        u.values.downloadStatus === "stored" &&
+        u.values.thumbnailPath === `${okWorker.ops.stored[0].p}.thumb`,
+    ),
+  );
+
+  // 1b. Inline thumbnail failure does not fail the original media download
+  const thumbFailWorker = await loadMediaDownloadWorker({
+    pendingDirectMedia: [directMedia],
+    thumbnailError: new Error("SHARP_CORRUPT"),
+    evolutionImpl: async () => ({
+      base64: Buffer.from("jpeg-bytes").toString("base64"),
+      mimetype: "image/jpeg",
+    }),
+  });
+  assert.equal(
+    await thumbFailWorker.mod.processWhatsAppDirectMediaDownloadQueue(),
+    1,
+  );
+  assert.equal(thumbFailWorker.ops.stored.length, 1);
+  assert.ok(
+    thumbFailWorker.ops.updates.some(
+      (u) =>
+        u.table === "menaWhatsAppDirectMessageMedia" &&
+        u.values.downloadStatus === "stored" &&
+        u.values.thumbnailPath === null,
     ),
   );
 

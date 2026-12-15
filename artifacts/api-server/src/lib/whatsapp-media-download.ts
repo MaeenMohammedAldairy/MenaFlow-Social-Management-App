@@ -241,6 +241,7 @@ type AcquiredMedia =
       hash: string;
       storageKey: string;
       storagePath: string;
+      thumbnailPath: string | null;
       provider: "supabase" | "local";
       fileName: string;
       sizeBytes: number;
@@ -355,12 +356,43 @@ async function acquireAndStoreMediaBuffer(input: {
     await writeFile(storagePath, downloaded.buffer);
     localWriteMs = Math.round(performance.now() - localWriteStartedAt);
   }
+  let thumbnailPath: string | null = null;
+  if (mimeType && mimeType.startsWith("image/") && !mimeType.includes("svg")) {
+    try {
+      const thumbnail = await createMediaThumbnail(downloaded.buffer);
+      const thumbObjectPath = thumbnailObjectPath(objectPath);
+      if (provider === "supabase") {
+        await storeMediaObject(thumbObjectPath, thumbnail, "image/webp");
+        thumbnailPath = thumbObjectPath;
+      } else {
+        const localThumbPath = path.join(
+          path.dirname(storagePath),
+          path.basename(thumbObjectPath),
+        );
+        await mkdir(path.dirname(localThumbPath), { recursive: true });
+        await writeFile(localThumbPath, thumbnail);
+        thumbnailPath = localThumbPath;
+      }
+    } catch (error) {
+      // Never fail or re-download the original media just because thumbnailing failed;
+      // the background thumbnail worker will retry rows with thumbnailPath = null.
+      logger.warn(
+        {
+          workspaceId: input.workspaceId,
+          provider,
+          reason: thumbnailErrorCode(error),
+        },
+        "Inline WhatsApp thumbnail generation skipped",
+      );
+    }
+  }
   return {
     kind: "downloaded",
     mimeType,
     hash,
     storageKey,
     storagePath,
+    thumbnailPath,
     provider,
     fileName,
     sizeBytes: input.details.sizeBytes ?? bytes,
@@ -574,7 +606,7 @@ async function storeMedia(
         storageKey: acquired.storageKey,
         storagePath: acquired.storagePath,
         storageProvider: acquired.provider,
-        thumbnailPath: null,
+        thumbnailPath: acquired.thumbnailPath,
         sha256: acquired.hash,
         downloadStatus: "stored",
         failureReason: null,
@@ -820,7 +852,7 @@ async function storeDirectMedia(
             storageKey: acquired.storageKey,
             storagePath: acquired.storagePath,
             storageProvider: acquired.provider,
-            thumbnailPath: null,
+            thumbnailPath: acquired.thumbnailPath,
             sha256: acquired.hash,
             fileName: acquired.fileName,
             sizeBytes: acquired.sizeBytes,

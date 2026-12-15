@@ -48,6 +48,7 @@ import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
 import { bulkApprovableProductSuggestions } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
 import {
+  FlatList,
   Linking,
   Pressable,
   Platform,
@@ -1544,53 +1545,62 @@ function ProductCatalogContent({
     );
   };
 
+  const catalogRefreshControl = (
+    <RefreshControl
+      refreshing={
+        catalog.isRefetching ||
+        candidateFetchCount > 0 ||
+        extractions.isRefetching ||
+        targetedExtraction.isRefetching
+      }
+      onRefresh={() => void refresh()}
+      tintColor={colors.primary}
+    />
+  );
+
+  const pageHeader = (
+    <>
+      <BrandHeader
+        title={reviewScreen ? "مراجعة المنتجات" : "المنتجات"}
+        back={
+          reviewScreen
+            ? {
+                href: "/(tabs)/products",
+                label: "العودة إلى الكتالوج",
+                onPress: () => router.replace("/(tabs)/products"),
+              }
+            : returnTo === "settings"
+              ? {
+                  href: "/(tabs)/more/settings",
+                  label: "العودة إلى الإعدادات",
+                }
+              : undefined
+        }
+      />
+
+      {error ? (
+        <Panel
+          style={[styles.errorPanel, { borderColor: colors.destructive }]}
+        >
+          <Text
+            accessibilityRole="alert"
+            style={{ color: colors.destructive }}
+          >
+            {error}
+          </Text>
+        </Panel>
+      ) : null}
+    </>
+  );
+
   return (
     <View style={styles.screen}>
+      {activeTab === "extractions" ? (
       <Page
         bottomPadding={selectedProducts.length ? 184 : undefined}
-        refreshControl={
-          <RefreshControl
-            refreshing={
-              catalog.isRefetching ||
-              candidateFetchCount > 0 ||
-              extractions.isRefetching ||
-              targetedExtraction.isRefetching
-            }
-            onRefresh={() => void refresh()}
-            tintColor={colors.primary}
-          />
-        }
+        refreshControl={catalogRefreshControl}
       >
-        <BrandHeader
-          title={reviewScreen ? "مراجعة المنتجات" : "المنتجات"}
-          back={
-            reviewScreen
-              ? {
-                  href: "/(tabs)/products",
-                  label: "العودة إلى الكتالوج",
-                  onPress: () => router.replace("/(tabs)/products"),
-                }
-              : returnTo === "settings"
-                ? {
-                    href: "/(tabs)/more/settings",
-                    label: "العودة إلى الإعدادات",
-                  }
-                : undefined
-          }
-        />
-
-        {error ? (
-          <Panel
-            style={[styles.errorPanel, { borderColor: colors.destructive }]}
-          >
-            <Text
-              accessibilityRole="alert"
-              style={{ color: colors.destructive }}
-            >
-              {error}
-            </Text>
-          </Panel>
-        ) : null}
+        {pageHeader}
 
         {activeTab === "extractions" ? (
           <View style={styles.section}>
@@ -2706,8 +2716,39 @@ function ProductCatalogContent({
           </View>
         ) : null}
 
-        {activeTab !== "extractions" ? (
+        <ProductCandidatePostsPanel
+          visible={activeTab === "extractions"}
+          userId={userId}
+          importing={importPost.isPending}
+          pendingPostId={importPost.variables ?? null}
+          onImport={(postId) => importPost.mutate(postId)}
+        />
+      </Page>
+      ) : (
+      <Page scroll={false} bottomPadding={0}>
+        <FlatList
+          style={{ flex: 1 }}
+          data={
+            !catalog.isError && !catalog.isPending ? visibleProducts : []
+          }
+          keyExtractor={(product) => product.id}
+          refreshControl={catalogRefreshControl}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS !== "web"}
+          contentContainerStyle={{
+            gap: 10,
+            paddingBottom: selectedProducts.length
+              ? 184 + insets.bottom
+              : 112 + insets.bottom,
+          }}
+          ListHeaderComponent={
           <View style={styles.section}>
+            {pageHeader}
             <Panel style={styles.catalogToolbar}>
               <View
                 style={[
@@ -3114,51 +3155,54 @@ function ProductCatalogContent({
                   </Panel>
                 ))}
               </View>
-            ) : visibleProducts.length ? (
-              visibleProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  selected={selectedProductIds.has(product.id)}
-                  showSelection={productSelectionMode}
-                  selectionDisabledReason={productPublicationDisabledReason(
-                    product,
-                  )}
-                  onToggleSelection={() => toggleProductSelection(product.id)}
-                  onOpen={() =>
-                    router.push({
-                      pathname: "/product/[id]",
-                      params: { id: product.id },
-                    })
-                  }
-                  onShare={() => {
-                    const text = formatProductShareText(product);
-                    void shareTextContent(text, product.name.trim() || "منتج")
-                      .then((outcome) => {
-                        if (outcome === "copied") {
-                          showAppNotice({
-                            title: "تم نسخ بطاقة المنتج",
-                            message:
-                              "يمكنك لصقها مباشرة في واتساب أو أي محادثة.",
-                            tone: "success",
-                          });
-                        }
-                      })
-                      .catch((shareError) => {
-                        showAppNotice({
-                          title: "تعذرت المشاركة",
-                          message: formatUserErrorMessage(
-                            shareError,
-                            "تعذّرت مشاركة بطاقة المنتج حاليًا.",
-                          ),
-                          tone: "error",
-                        });
+            ) : null}
+          </View>
+          }
+          renderItem={({ item: product }) => (
+            <ProductCard
+              product={product}
+              selected={selectedProductIds.has(product.id)}
+              showSelection={productSelectionMode}
+              selectionDisabledReason={productPublicationDisabledReason(
+                product,
+              )}
+              onToggleSelection={() => toggleProductSelection(product.id)}
+              onOpen={() =>
+                router.push({
+                  pathname: "/product/[id]",
+                  params: { id: product.id },
+                })
+              }
+              onShare={() => {
+                const text = formatProductShareText(product);
+                void shareTextContent(text, product.name.trim() || "منتج")
+                  .then((outcome) => {
+                    if (outcome === "copied") {
+                      showAppNotice({
+                        title: "تم نسخ بطاقة المنتج",
+                        message:
+                          "يمكنك لصقها مباشرة في واتساب أو أي محادثة.",
+                        tone: "success",
                       });
-                  }}
-                  onEdit={(field) => openProductWorkspace(product.id, field)}
-                />
-              ))
-            ) : productSearch.trim() ? (
+                    }
+                  })
+                  .catch((shareError) => {
+                    showAppNotice({
+                      title: "تعذرت المشاركة",
+                      message: formatUserErrorMessage(
+                        shareError,
+                        "تعذّرت مشاركة بطاقة المنتج حاليًا.",
+                      ),
+                      tone: "error",
+                    });
+                  });
+              }}
+              onEdit={(field) => openProductWorkspace(product.id, field)}
+            />
+          )}
+          ListEmptyComponent={
+            !catalog.isError && !catalog.isPending ? (
+            productSearch.trim() ? (
               <View style={{ gap: 10 }}>
                 <EmptyState
                   icon="search"
@@ -3219,38 +3263,33 @@ function ProductCatalogContent({
                   />
                 </View>
               </Panel>
-            )}
-          </View>
-        ) : null}
-
-        {activeTab !== "extractions" && publishWorkflow.requestKey ? (
-          <ProductPublicationStatus
-            snapshot={publication.data ?? null}
-            loading={publication.isPending || publication.isRefetching}
-            error={
-              publication.isError
-                ? formatUserErrorMessage(
-                    publication.error,
-                    "تعذر تحميل حالة النشر.",
-                  )
-                : null
-            }
-            pending={retryPublication.isPending}
-            onRetry={(jobIds) => retryPublication.mutate(jobIds)}
-            productNames={
-              new Map(allProducts.map((product) => [product.id, product.name]))
-            }
-          />
-        ) : null}
-
-        <ProductCandidatePostsPanel
-          visible={activeTab === "extractions"}
-          userId={userId}
-          importing={importPost.isPending}
-          pendingPostId={importPost.variables ?? null}
-          onImport={(postId) => importPost.mutate(postId)}
+            )
+            ) : undefined
+          }
+          ListFooterComponent={
+            publishWorkflow.requestKey ? (
+              <ProductPublicationStatus
+                snapshot={publication.data ?? null}
+                loading={publication.isPending || publication.isRefetching}
+                error={
+                  publication.isError
+                    ? formatUserErrorMessage(
+                        publication.error,
+                        "تعذر تحميل حالة النشر.",
+                      )
+                    : null
+                }
+                pending={retryPublication.isPending}
+                onRetry={(jobIds) => retryPublication.mutate(jobIds)}
+                productNames={
+                  new Map(allProducts.map((product) => [product.id, product.name]))
+                }
+              />
+            ) : undefined
+          }
         />
       </Page>
+      )}
       {selectedProducts.length > 0 ? (
         <Panel
           style={[

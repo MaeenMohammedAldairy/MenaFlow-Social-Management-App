@@ -137,6 +137,89 @@ export async function storeMediaObject(
   return "supabase";
 }
 
+function signedObjectUrl(config: SupabaseStorageConfig, objectPath: string): string {
+  assertMediaObjectPath(objectPath);
+  const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+  return `${config.baseUrl}/storage/v1/object/sign/${encodeURIComponent(config.bucket)}/${encodedPath}`;
+}
+
+const SIGNED_URL_CACHE_MAX_ENTRIES = 5_000;
+const signedUrlCache = new Map<string, { url: string; expiresAtMs: number }>();
+
+/**
+ * Generates a Supabase Storage signed URL for direct client delivery (302
+ * redirect), caching it in-process for half its lifetime so repeated requests
+ * skip the signing round-trip while guaranteeing plenty of remaining TTL.
+ */
+export async function createSignedMediaUrl(
+  objectPath: string,
+  expiresInSeconds = 3600,
+  signal?: AbortSignal,
+): Promise<string> {
+  assertMediaObjectPath(objectPath);
+  const config = storageConfig();
+  if (!config) throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
+
+  const safeExpiresIn = Math.max(60, Math.trunc(expiresInSeconds));
+  const cacheKey = `${config.baseUrl}:${config.bucket}:${safeExpiresIn}:${objectPath}`;
+  const now = Date.now();
+  const cached = signedUrlCache.get(cacheKey);
+  if (cached && cached.expiresAtMs > now) {
+    return cached.url;
+  }
+
+  const deadline = AbortSignal.timeout(10_000);
+  const response = await fetch(signedObjectUrl(config, objectPath), {
+    method: "POST",
+    headers: storageHeaders(config, "application/json"),
+    body: JSON.stringify({ expiresIn: safeExpiresIn }),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+  });
+  if (response.status === 404 || response.status === 400) {
+    throw new Error(`SUPABASE_STORAGE_READ_HTTP_${response.status}`);
+  }
+  if (!response.ok) {
+    throw new Error(`SUPABASE_STORAGE_SIGN_HTTP_${response.status}`);
+  }
+  const payload = (await response.json()) as {
+    signedURL?: unknown;
+    signedUrl?: unknown;
+  };
+  const rawSigned =
+    typeof payload.signedURL === "string"
+      ? payload.signedURL
+      : typeof payload.signedUrl === "string"
+        ? payload.signedUrl
+        : "";
+  if (!rawSigned) {
+    throw new Error("SUPABASE_STORAGE_SIGN_RESPONSE_INVALID");
+  }
+
+  let resolvedUrl: string;
+  if (rawSigned.startsWith("/storage/v1/")) {
+    resolvedUrl = `${config.baseUrl}${rawSigned}`;
+  } else if (rawSigned.startsWith("/")) {
+    resolvedUrl = `${config.baseUrl}/storage/v1${rawSigned}`;
+  } else {
+    const parsed = new URL(rawSigned);
+    if (parsed.origin !== config.baseUrl) {
+      throw new Error("SUPABASE_STORAGE_SIGN_ORIGIN_MISMATCH");
+    }
+    resolvedUrl = parsed.toString();
+  }
+
+  const cacheTtlMs = Math.min(Math.floor(safeExpiresIn / 2), 1800) * 1000;
+  if (signedUrlCache.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
+    const oldestKey = signedUrlCache.keys().next().value;
+    if (oldestKey !== undefined) signedUrlCache.delete(oldestKey);
+  }
+  signedUrlCache.set(cacheKey, {
+    url: resolvedUrl,
+    expiresAtMs: now + cacheTtlMs,
+  });
+  return resolvedUrl;
+}
+
 export async function readMediaObject(objectPath: string, signal?: AbortSignal): Promise<Buffer> {
   const { stream } = await streamMediaObject(objectPath, undefined, signal);
   const chunks: Buffer[] = [];
@@ -233,6 +316,11 @@ export function thumbnailObjectPath(objectPath: string): string {
   return `${objectPath.slice(0, -extension.length)}.thumb.webp`;
 }
 
+export function instagramJpegObjectPath(objectPath: string): string {
+  const extension = path.posix.extname(objectPath);
+  return `${objectPath.slice(0, -extension.length)}.ig.jpg`;
+}
+
 /**
  * Deletes ONE exact Supabase object (content-addressed media or thumbnail).
  * Missing objects (404/400) are treated as already gone so retention is
@@ -311,7 +399,7 @@ export async function deleteMediaObjectsByPrefixes(
   const response = await fetch(
     `${config.baseUrl}/storage/v1/object/${encodeURIComponent(config.bucket)}`,
     {
-      method: "POST",
+      method: "DELETE",
       headers: storageHeaders(config, "application/json"),
       body: JSON.stringify({ prefixes: cleaned }),
       signal: AbortSignal.timeout(120_000),

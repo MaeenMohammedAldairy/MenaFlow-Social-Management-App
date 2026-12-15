@@ -24,8 +24,6 @@ import { describeError } from "@/lib/error-diagnostics";
 import { AppFeedbackProvider } from "@/components/AppFeedback";
 import {
   useFonts,
-  Cairo_200ExtraLight,
-  Cairo_300Light,
   Cairo_400Regular,
   Cairo_500Medium,
   Cairo_600SemiBold,
@@ -199,6 +197,8 @@ queryClient = new QueryClient({
   }),
   defaultOptions: {
     queries: {
+      // Avoid refetching identical queries on every screen remount/navigation.
+      staleTime: 30_000,
       // Never poll in the background across web tabs or backgrounded native apps.
       refetchIntervalInBackground: false,
       retry: (failureCount, error) => {
@@ -777,8 +777,6 @@ function SessionAppNavigator({
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    Cairo_200ExtraLight,
-    Cairo_300Light,
     Cairo_400Regular,
     Cairo_500Medium,
     Cairo_600SemiBold,

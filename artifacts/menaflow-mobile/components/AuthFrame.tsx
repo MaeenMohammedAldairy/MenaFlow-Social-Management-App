@@ -149,7 +149,7 @@ export function AuthFrame({
                 ]}
               >
                 <Image
-                  source={require("../assets/images/auth-mascot.png")}
+                  source={require("../assets/images/auth-mascot.webp")}
                   style={styles.mascot}
                   resizeMode="contain"
                   accessibilityLabel="شخصية MenaFlow ترحب بك"

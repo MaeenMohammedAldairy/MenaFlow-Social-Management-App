@@ -191,9 +191,16 @@ export function validateWhatsAppWebhookConfiguration(): {
   }
 }
 
+export type ReconfigureFailure = {
+  instanceName: string;
+  code: string;
+  statusCode: number;
+};
+
 export type DetailedRepairResult = RepairResult & {
   sweep: OrphanSweepResult | null;
   configurationCode: string | null;
+  reconfigureFailures: ReconfigureFailure[];
 };
 
 /**
@@ -237,6 +244,7 @@ export async function repairWhatsAppInbound(input: {
   }
 
   const reconfiguredInstanceNames: string[] = [];
+  const reconfigureFailures: ReconfigureFailure[] = [];
   if (wantsReconfigure) {
     const names = [
       ...new Set(input.probe.activeConnections.map((row) => row.instanceName)),
@@ -246,13 +254,21 @@ export async function repairWhatsAppInbound(input: {
         await configureWhatsAppWebhook(instanceName);
         reconfiguredInstanceNames.push(instanceName);
       } catch (error) {
+        const code =
+          error instanceof EvolutionApiError
+            ? error.message
+            : "EVOLUTION_WEBHOOK_SET_FAILED";
+        const statusCode =
+          error instanceof EvolutionApiError &&
+          error.statusCode >= 400 &&
+          error.statusCode < 600
+            ? error.statusCode
+            : 502;
+        reconfigureFailures.push({ instanceName, code, statusCode });
         logger.warn(
           {
             instanceName,
-            code:
-              error instanceof EvolutionApiError
-                ? error.message
-                : "EVOLUTION_WEBHOOK_SET_FAILED",
+            code,
           },
           "WHATSAPP_SELF_HEAL_RECONFIGURE_FAILED",
         );
@@ -268,6 +284,7 @@ export async function repairWhatsAppInbound(input: {
     reconfiguredInstanceNames,
     sweep,
     configurationCode: configuration.code,
+    reconfigureFailures,
   };
 }
 

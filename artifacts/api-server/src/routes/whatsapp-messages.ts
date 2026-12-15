@@ -2,7 +2,7 @@ import { SUGGESTION_CONTEXT_PROJECTION } from "../lib/whatsapp-association-conte
 import { storedPhotoEvidence, bundleConflict } from "../lib/whatsapp-bundle-quality.ts";
 import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -34,10 +34,12 @@ import {
 import {
   assertMediaObjectPath,
   createMediaJpeg,
+  createSignedMediaUrl,
   hasMediaObject,
+  instagramJpegObjectPath,
   readMediaObject,
   resolveWhatsAppMediaStorageRoot,
-  streamMediaObject,
+  storeMediaObject,
 } from "../lib/whatsapp-media-storage";
 import { WHATSAPP_BUNDLE_REASON } from "../lib/whatsapp-association-suggestions";
 import { getWhatsAppBundleMemberOverrides } from "../lib/whatsapp-bundle-member-overrides.ts";
@@ -139,41 +141,100 @@ async function mediaResponse(
   if (variant === "instagram-jpeg") {
     let buffer: Buffer;
     if (media.storageProvider === "supabase") {
+      const cachedPath = instagramJpegObjectPath(storagePath);
+      assertMediaObjectPath(cachedPath);
+      try {
+        const redirectUrl = await createSignedMediaUrl(cachedPath, 3600, signal);
+        return { kind: "redirect" as const, redirectUrl };
+      } catch (cacheError) {
+        if (
+          !(
+            cacheError instanceof Error &&
+            (cacheError.message === "SUPABASE_STORAGE_READ_HTTP_404" ||
+              cacheError.message === "SUPABASE_STORAGE_READ_HTTP_400")
+          )
+        ) {
+          throw cacheError;
+        }
+      }
       buffer = await readMediaObject(storagePath, signal);
+      signal.throwIfAborted();
+      const jpeg = await createMediaJpeg(buffer);
+      void storeMediaObject(cachedPath, jpeg, "image/jpeg").catch(
+        (storeError) => {
+          logger.warn(
+            { err: storeError, mediaId: media.id },
+            "Failed to cache derived instagram-jpeg WhatsApp image",
+          );
+        },
+      );
+      return {
+        kind: "stream" as const,
+        stream: Readable.from([jpeg]),
+        contentLength: String(jpeg.length),
+        mimeType: "image/jpeg",
+        fileName: `${media.id}.jpg`,
+      };
     } else {
       const rootPath = path.resolve(WHATSAPP_MEDIA_STORAGE_ROOT);
       const resolvedPath = path.resolve(storagePath);
       if (!resolvedPath.startsWith(`${rootPath}${path.sep}`)) {
         throw new Error("INVALID_MEDIA_STORAGE_PATH");
       }
+      const cachedPath = path.resolve(
+        path.dirname(resolvedPath),
+        path.basename(instagramJpegObjectPath(resolvedPath)),
+      );
+      if (!cachedPath.startsWith(`${rootPath}${path.sep}`)) {
+        throw new Error("INVALID_MEDIA_STORAGE_PATH");
+      }
+      try {
+        const cachedFile = await stat(cachedPath);
+        if (cachedFile.isFile() && cachedFile.size > 0) {
+          return {
+            kind: "stream" as const,
+            stream: createReadStream(cachedPath),
+            contentLength: String(cachedFile.size),
+            mimeType: "image/jpeg",
+            fileName: `${media.id}.jpg`,
+          };
+        }
+      } catch (cacheError) {
+        if (
+          !(
+            cacheError &&
+            typeof cacheError === "object" &&
+            "code" in cacheError &&
+            cacheError.code === "ENOENT"
+          )
+        ) {
+          throw cacheError;
+        }
+      }
       const file = await stat(resolvedPath);
       if (!file.isFile() || file.size === 0) throw new Error("MEDIA_FILE_MISSING");
       buffer = await readFile(resolvedPath, { signal });
+      signal.throwIfAborted();
+      const jpeg = await createMediaJpeg(buffer);
+      void writeFile(cachedPath, jpeg).catch((writeError) => {
+        logger.warn(
+          { err: writeError, mediaId: media.id },
+          "Failed to cache local instagram-jpeg WhatsApp image",
+        );
+      });
+      return {
+        kind: "stream" as const,
+        stream: Readable.from([jpeg]),
+        contentLength: String(jpeg.length),
+        mimeType: "image/jpeg",
+        fileName: `${media.id}.jpg`,
+      };
     }
-    signal.throwIfAborted();
-    const jpeg = await createMediaJpeg(buffer);
-    return {
-      stream: Readable.from([jpeg]),
-      contentLength: String(jpeg.length),
-      mimeType: "image/jpeg",
-      fileName: `${media.id}.jpg`,
-    };
   }
   if (media.storageProvider === "supabase") {
     assertMediaObjectPath(storagePath);
-    const storedObject = await streamMediaObject(storagePath, range, signal);
-    return {
-      stream: storedObject.stream,
-      contentRange: storedObject.contentRange,
-      unsatisfied: storedObject.unsatisfied,
-      contentLength: storedObject.contentLength,
-      mimeType: useThumbnail
-        ? "image/webp"
-        : media.mimeType || "application/octet-stream",
-      fileName: useThumbnail
-        ? `${media.id}.webp`
-        : media.fileName || "attachment",
-    };
+    const redirectUrl = await createSignedMediaUrl(storagePath, 3600, signal);
+    return { kind: "redirect" as const, redirectUrl };
   }
   const rootPath = path.resolve(WHATSAPP_MEDIA_STORAGE_ROOT);
   const resolvedPath = path.resolve(storagePath);
@@ -186,6 +247,7 @@ async function mediaResponse(
   const part = Array.isArray(ranges) ? ranges[0] : undefined;
   const unsatisfied = ranges === -1;
   return {
+    kind: "stream" as const,
     unsatisfied,
     stream: unsatisfied ? Readable.from([]) : createReadStream(resolvedPath, part),
     contentLength: unsatisfied ? "0" : String(part ? part.end - part.start + 1 : file.size),
@@ -200,7 +262,7 @@ async function mediaResponse(
 }
 
 // The browser may release many thumbnails at once on navigation. Stop a
-// pending storage GET too, not just the outgoing response. If the source
+// pending storage request too, not just the outgoing response. If the source
 // itself fails first, pipeline destroys the response: keep that error visible.
 async function serveMedia(
   req: import("express").Request,
@@ -218,11 +280,17 @@ async function serveMedia(
   res.once("close", onClose);
   try {
     const file = await mediaResponse(media, variant, req, client.signal);
-    source = file.stream;
     if (client.signal.aborted) {
-      source.destroy();
+      if (file.kind === "stream") file.stream.destroy();
       return;
     }
+    if (file.kind === "redirect") {
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.setHeader("Location", file.redirectUrl);
+      res.status(302).end();
+      return;
+    }
+    source = file.stream;
     if (signed) res.setHeader("Cache-Control", "private, max-age=300");
     await sendMediaResponse(res, file);
   } catch (error) {
@@ -230,6 +298,15 @@ async function serveMedia(
     if (client.signal.aborted && (error === client.signal.reason ||
       code === "ERR_STREAM_PREMATURE_CLOSE" || code === "ECONNRESET" ||
       (error instanceof Error && error.name === "AbortError"))) return;
+    if (
+      error instanceof Error &&
+      (error.message === "SUPABASE_STORAGE_READ_HTTP_404" ||
+        error.message === "SUPABASE_STORAGE_READ_HTTP_400") &&
+      !res.headersSent
+    ) {
+      res.status(404).json({ error: "ملف الوسائط غير متاح." });
+      return;
+    }
     throw error;
   } finally {
     res.off("close", onClose);
@@ -238,7 +315,7 @@ async function serveMedia(
 
 async function sendMediaResponse(
   res: import("express").Response,
-  file: Awaited<ReturnType<typeof mediaResponse>>,
+  file: Extract<Awaited<ReturnType<typeof mediaResponse>>, { kind: "stream" }>,
 ) {
   if (file.mimeType.startsWith("video/")) res.setHeader("Accept-Ranges", "bytes");
   if (file.unsatisfied) res.status(416);
@@ -764,9 +841,15 @@ router.get(
         mediaDownloadError: m.mediaDownloadError,
       };
       const order = sort === "asc" ? asc : desc;
+      // Continuation cursor pages do not need a full filtered COUNT(*); page 1
+      // ("start") and legacy page-number requests still compute the exact total.
       const [[totalRow], rows] = await Promise.all([
-        db.select({ count: sql<number>`count(*)::int` }).from(m)
-          .where(and(...messagePredicates)),
+        seek
+          ? Promise.resolve([] as Array<{ count: number }>)
+          : db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(m)
+              .where(and(...messagePredicates)),
         db.select(pageFields).from(m)
           .where(and(...messagePredicates, seek, requestedIds.length ? inArray(m.id, requestedIds) : undefined))
           .orderBy(order(timeKey), order(createdKey), order(m.id))
@@ -1539,7 +1622,9 @@ router.get(
         groupName: selection.groupName,
         page,
         limit,
-        totalCount: Number(totalRow?.count ?? 0),
+        totalCount: seek
+          ? pageMessageIds.length + (hasNextPage ? 1 : 0)
+          : Number(totalRow?.count ?? 0),
         hasNextPage,
         nextCursor,
         historyImportAvailable: true,

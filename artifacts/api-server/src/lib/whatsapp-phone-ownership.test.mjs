@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canJoinSharedWhatsAppInstance,
   decideWhatsAppPhoneOwnership,
   normalizeWhatsAppPhoneDigits,
   isActiveWhatsAppConnectionStatus,
@@ -111,4 +112,47 @@ test("multiple active workspaces on the same number still share the first instan
   if (decision.status === "shared_elsewhere") {
     assert.equal(decision.instanceName, "menaflow-a1");
   }
+});
+
+test("joining a shared WhatsApp instance requires owning an active workspace on that number", () => {
+  const existingRows = [
+    { workspaceId: "ws-a", status: "connected", instanceName: "menaflow-a1" },
+    { workspaceId: "ws-stale", status: "disconnected", instanceName: "menaflow-old" },
+  ];
+  // Unrelated tenant in ws-b cannot hijack ws-a's open session.
+  assert.equal(
+    canJoinSharedWhatsAppInstance({
+      currentWorkspaceId: "ws-b",
+      existingRows,
+      callerOwnedWorkspaceIds: new Set(["ws-b"]),
+    }),
+    false,
+  );
+  // Owning only a disconnected workspace on that number is not sufficient.
+  assert.equal(
+    canJoinSharedWhatsAppInstance({
+      currentWorkspaceId: "ws-b",
+      existingRows,
+      callerOwnedWorkspaceIds: new Set(["ws-b", "ws-stale"]),
+    }),
+    false,
+  );
+  // Owning the current workspace only does not satisfy sharing.
+  assert.equal(
+    canJoinSharedWhatsAppInstance({
+      currentWorkspaceId: "ws-a",
+      existingRows,
+      callerOwnedWorkspaceIds: new Set(["ws-a"]),
+    }),
+    false,
+  );
+  // Legitimate merchant who owns ws-a can share its instance with ws-b.
+  assert.equal(
+    canJoinSharedWhatsAppInstance({
+      currentWorkspaceId: "ws-b",
+      existingRows,
+      callerOwnedWorkspaceIds: new Set(["ws-a", "ws-b"]),
+    }),
+    true,
+  );
 });

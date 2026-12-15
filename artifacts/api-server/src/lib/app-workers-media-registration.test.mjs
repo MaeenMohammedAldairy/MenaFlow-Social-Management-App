@@ -87,9 +87,14 @@ test("one shared media worker runs regardless of the obsolete inline switch", as
     assert.equal(body.workers.some((worker) => worker.name === "evolution-media-download"), false);
     assert.deepEqual(body.staleWorkers, []);
 
-    // If the worker stops making progress, both monitoring surfaces use the
-    // same new name. Advance the snapshot clock rather than waiting in real time.
-    const stale = backgroundWorkerSnapshots(Date.parse(media[0].lastRunFinishedAt) + 24_001);
+    // If the worker stops making progress beyond `maxIdleIntervalMs * 3 + 15s`
+    // (12_000 * 3 + 15_000 = 51_000ms for backed-off idle media-download), both
+    // monitoring surfaces use the same name and do not false-alarm during normal backoff.
+    const backedOffStillHealthy = backgroundWorkerSnapshots(
+      Date.parse(media[0].lastRunFinishedAt) + 24_001,
+    );
+    assert.deepEqual(staleBackgroundWorkers(backedOffStillHealthy), []);
+    const stale = backgroundWorkerSnapshots(Date.parse(media[0].lastRunFinishedAt) + 51_001);
     assert.deepEqual(staleBackgroundWorkers(stale), ["media-download"]);
     const alerts = computeOwnerAlerts({ databaseOk: true, schemaPresent: true,
       workers: stale, env: { EXPO_PUSH_ACCESS_TOKEN: "test" } });

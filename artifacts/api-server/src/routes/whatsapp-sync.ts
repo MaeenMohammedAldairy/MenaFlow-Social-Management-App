@@ -12,9 +12,15 @@ import {
   productExtractionSources,
 } from "@workspace/db";
 
-import { Router, type IRouter } from "express";
-import { requireOwnerId } from "../lib/owner-access";
-import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
+import { getAuth } from "@clerk/express";
+import { Router, type IRouter, type RequestHandler } from "express";
+import { isLocalAuthDisabled, requireOwnerId } from "../lib/owner-access";
+import { resolveOwnerConsoleAccess } from "../lib/owner-console.ts";
+import {
+  requireWorkspace,
+  requestWorkspaceContext,
+  requestWorkspaceId,
+} from "../lib/workspace-context";
 
 import {
   EvolutionApiError,
@@ -51,11 +57,29 @@ import {
   orphanCleanupFromSweep,
   repairWhatsAppInbound,
 } from "../lib/whatsapp-webhook-self-heal";
+import { sweepOrphanWhatsAppInstances } from "../lib/whatsapp-orphan-instance-sweep";
+import { whatsappPhoneDigits } from "../lib/whatsapp-orphan-instance-policy";
 import type { WhatsAppInboundProbe } from "../lib/whatsapp-webhook-self-heal-policy";
 import { enqueueWhatsAppWebhookDelivery } from "../lib/whatsapp-webhook-inbox.ts";
 import { logger } from "../lib/logger.ts";
 
 const router: IRouter = Router();
+
+const requireWorkspaceOwner: RequestHandler = (req, res, next) => {
+  const context = requestWorkspaceContext(req);
+  if (!context) {
+    next(new Error("WORKSPACE_CONTEXT_MISSING"));
+    return;
+  }
+  if (context.role !== "owner") {
+    res.status(403).json({
+      error: "يقتصر تعديل مزامنة واتساب على مالك مساحة العمل.",
+      code: "WORKSPACE_MANAGEMENT_REQUIRED",
+    });
+    return;
+  }
+  next();
+};
 const syncSettingKeys = [
   "autoSyncEnabled",
   "syncMessagesEnabled",
@@ -65,7 +89,11 @@ const syncSettingKeys = [
 
 // Keep the run claimed until the worker acknowledges the request. A late
 // cancel for a previous run must not stop its replacement.
-router.post("/social/whatsapp/sync-cancel", requireWorkspace, async (req, res) => {
+router.post(
+  "/social/whatsapp/sync-cancel",
+  requireWorkspace,
+  requireWorkspaceOwner,
+  async (req, res) => {
   if (!requireOwnerId(req, res)) return;
   const { groupId, startedAt } = req.body ?? {};
   if (typeof groupId !== "string" || !groupId || typeof startedAt !== "string" || !Number.isFinite(Date.parse(startedAt))) {
@@ -81,7 +109,11 @@ router.post("/social/whatsapp/sync-cancel", requireWorkspace, async (req, res) =
   else res.status(204).end();
 });
 
-router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
+router.post(
+  "/social/whatsapp/sync-now",
+  requireWorkspace,
+  requireWorkspaceOwner,
+  async (req, res) => {
   const ownerId = requireOwnerId(req, res);
   const workspaceId = requestWorkspaceId(req);
   if (!ownerId) return;
@@ -727,6 +759,7 @@ router.get(
 router.put(
   "/social/whatsapp/sync-settings",
   requireWorkspace,
+  requireWorkspaceOwner,
   async (req, res) => {
     const ownerId = requireOwnerId(req, res);
     const workspaceId = requestWorkspaceId(req);
@@ -802,6 +835,17 @@ router.post(
   async (req, res) => {
     const ownerId = requireOwnerId(req, res);
     if (!ownerId) return;
+    const operatorAccess = resolveOwnerConsoleAccess({
+      userId: isLocalAuthDisabled() ? null : (getAuth(req).userId ?? null),
+      authorization: undefined,
+    });
+    if (!operatorAccess.allowed) {
+      res.status(403).json({
+        error: "يقتصر هذا الإجراء على مشغّل المنصة.",
+        code: "OPERATOR_ACCESS_REQUIRED",
+      });
+      return;
+    }
     const workspaceId = requestWorkspaceId(req);
     const [connection] = await db
       .select({
@@ -819,10 +863,16 @@ router.post(
       return;
     }
     try {
-      // Support-only escape hatch. It runs the same repair function as the
-      // scheduled self-healing worker, with an explicit reconfigure because a
-      // human asked for one; the orphan sweep still goes through the unchanged
-      // ownership policy. This endpoint has no merchant UI after verification.
+      // Support-only escape hatch. Scope the orphan sweep to this workspace's
+      // phone number and active instance (never a global scheduled sweep), then
+      // run an explicit webhook reconfigure and fail honestly if it did not
+      // succeed. This endpoint has no merchant UI after verification.
+      const sweep = await sweepOrphanWhatsAppInstances({
+        workspaceId,
+        keepInstanceName: connection.instanceName,
+        phoneNumber: connection.phoneNumber ?? null,
+        trigger: "webhook_reconfigure",
+      });
       const probe: WhatsAppInboundProbe = {
         windowMs: 0,
         unknownInstanceNames: [],
@@ -840,20 +890,42 @@ router.post(
       const repair = await repairWhatsAppInbound({
         trigger: "support",
         plan: {
-          action: "sweep",
+          action: "reconfigure",
           reasons: [],
-          needsSweep: true,
+          needsSweep: false,
           needsReconfigure: false,
         },
         probe,
         forceReconfigure: true,
       });
+      const connectionPhoneDigits = whatsappPhoneDigits(connection.phoneNumber);
+      const rawCleanup = orphanCleanupFromSweep(sweep);
+      const orphanCleanup = {
+        ...rawCleanup,
+        instances: rawCleanup.instances.filter(
+          (entry) =>
+            entry.instanceName === connection.instanceName ||
+            entry.action === "deleted" ||
+            entry.action === "delete_failed" ||
+            (connectionPhoneDigits !== null &&
+              entry.phoneNumber === connectionPhoneDigits),
+        ),
+      };
+      if (!repair.reconfiguredInstanceNames.includes(connection.instanceName)) {
+        const failure = repair.reconfigureFailures.find(
+          (item) => item.instanceName === connection.instanceName,
+        );
+        throw new EvolutionApiError(
+          failure?.statusCode ?? 502,
+          failure?.code ?? "EVOLUTION_WEBHOOK_SET_FAILED",
+        );
+      }
       res.json({
         ok: true,
         instanceName: connection.instanceName,
         webhookUrl: whatsappWebhookUrl(),
         reconfiguredAt: new Date().toISOString(),
-        orphanCleanup: orphanCleanupFromSweep(repair.sweep),
+        orphanCleanup,
       });
     } catch (error) {
       const code =
