@@ -42,6 +42,14 @@ const NOT_SYNC_STATE_ERRORS = new Map([
     "WHATSAPP_WEBHOOK_RECONFIGURE_FAILED",
     "webhook setup, answered to the caller",
   ],
+  [
+    "EVOLUTION_WEBHOOK_SET_FAILED",
+    "webhook setup, answered to the caller",
+  ],
+  [
+    "WHATSAPP_WEBHOOK_FANOUT_CONNECTION_FAILED",
+    "log event name, not stored in last_error",
+  ],
   ["WHATSAPP_RECIPIENT_PHONE_REQUIRED", "send path, not sync"],
   ["WHATSAPP_DIRECT_MESSAGE_NOT_FOUND", "inbox read path, not sync"],
   [
