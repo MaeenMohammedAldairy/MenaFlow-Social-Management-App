@@ -26,6 +26,7 @@ import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { apiErrorCode } from "@/lib/api-error-notice";
 import { patchOlderMetaInboxPages } from "@/lib/inbox-helpers";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
+import { posthog } from "@/lib/posthog";
 import {
   confirmMetaInboxReplyNotSent,
   dismissMetaAutoReplyDraft,
@@ -121,6 +122,10 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     mutationFn: ({ item, text }: { item: MetaInboxItem; text: string }) =>
       sendMetaInboxReply(item.id, text),
     onSuccess: (result, variables) => {
+      posthog?.capture("inbox_reply_sent", {
+        platform: variables.item.platform,
+        reply_length: variables.text.length,
+      });
       setDrafts((current) => ({ ...current, [variables.item.id]: "" }));
       setActionError(null);
       setOlderPages((current) =>

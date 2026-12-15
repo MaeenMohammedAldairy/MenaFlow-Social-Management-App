@@ -15,6 +15,7 @@ import { useClerk, useUser } from "@clerk/expo";
 import { useQueryClient } from "@tanstack/react-query";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { signOutAndClearQueryCache } from "@/lib/sign-out";
+import { posthog } from "@/lib/posthog";
 import { unregisterDeviceForPush } from "@/lib/push-notifications";
 import { downloadWorkspaceExport } from "@/lib/download-workspace-export";
 import {
@@ -192,6 +193,7 @@ function AuthenticatedSettingsScreen() {
       userName={user?.fullName || profileDisplayName || "الملف الشخصي"}
       userEmail={user?.primaryEmailAddress?.emailAddress || "حساب مالك النشاط"}
       onSignOut={async () => {
+        posthog?.capture("user_signed_out");
         await signOutAndClearQueryCache(
           queryClient,
           signOut,
@@ -306,7 +308,12 @@ function SettingsContent({
   const [usageDetailsOpen, setUsageDetailsOpen] = useState(false);
   const changePlanMutation = useChangeSubscriptionPlan({
     mutation: {
-      onSuccess: (result) => {
+      onSuccess: (result, variables) => {
+        posthog?.capture("subscription_plan_changed", {
+          from_plan: subscription?.planId,
+          to_plan: variables.data.planId,
+          usage_exceeds_new_limit: Boolean(result.usageExceedsNewLimit),
+        });
         void queryClient.invalidateQueries({
           queryKey: [
             ...getGetSubscriptionQueryKey(),

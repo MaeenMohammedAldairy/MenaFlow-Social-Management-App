@@ -33,7 +33,13 @@ import {
 } from "@expo-google-fonts/cairo";
 import { router, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { ClerkLoaded, ClerkProvider, useAuth, useClerk } from "@clerk/expo";
+import {
+  ClerkLoaded,
+  ClerkProvider,
+  useAuth,
+  useClerk,
+  useUser,
+} from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import {
   getGetSocialConnectionsQueryKey,
@@ -45,6 +51,8 @@ import {
   setBaseUrl,
   setWorkspaceIdGetter,
 } from "@workspace/api-client-react";
+import { PostHogProvider } from "posthog-react-native";
+import { posthog } from "@/lib/posthog";
 import { StudioProvider } from "@/context/StudioContext";
 import {
   WorkspaceContext,
@@ -345,9 +353,31 @@ function AppNavigator({ isSignedIn }: { isSignedIn: boolean }) {
 function AuthenticatedAppNavigator() {
   const { getToken, isSignedIn, userId } = useAuth();
   const { signOut } = useClerk();
+  const { user } = useUser();
   const getTokenRef = React.useRef(getToken);
   const [authTokenGetterReady, setAuthTokenGetterReady] = useState(false);
   getTokenRef.current = getToken;
+
+  // PostHog identity: the Clerk user id is the stable distinct id; email and
+  // name travel as person properties only. Identify when a user is known and
+  // reset when the session ends (sign-out from any path, including a rejected
+  // session) so the next user starts from a clean anonymous identity.
+  const identifiedUserIdRef = React.useRef<string | null>(null);
+  const personEmail = user?.primaryEmailAddress?.emailAddress;
+  const personName = user?.fullName;
+  useEffect(() => {
+    if (!posthog) return;
+    if (userId) {
+      const properties: Record<string, string> = {};
+      if (personEmail) properties.email = personEmail;
+      if (personName) properties.name = personName;
+      posthog.identify(userId, properties);
+      identifiedUserIdRef.current = userId;
+    } else if (identifiedUserIdRef.current) {
+      posthog.reset();
+      identifiedUserIdRef.current = null;
+    }
+  }, [userId, personEmail, personName]);
 
   useEffect(() => {
     setAuthTokenGetter(() => getTokenRef.current());
@@ -554,6 +584,12 @@ function SessionAppNavigator({
     queryClient.clear();
     setWorkspaceSelection({ userId: storageUserKey, workspaceId });
   };
+
+  // expo-router does not emit screen views on its own, so record each route change.
+  useEffect(() => {
+    if (!pathname) return;
+    posthog?.screen(pathname);
+  }, [pathname]);
 
   useEffect(() => {
     if (!enableClerkFeatures || !isSignedIn || !onboarding.data) return;
@@ -838,7 +874,7 @@ export default function RootLayout() {
     );
   }
 
-  return (
+  const appTree = (
     <SafeAreaProvider>
       <ErrorBoundary
         onError={(error, stackTrace) => {
@@ -868,6 +904,12 @@ export default function RootLayout() {
         </QueryClientProvider>
       </ErrorBoundary>
     </SafeAreaProvider>
+  );
+
+  return posthog ? (
+    <PostHogProvider client={posthog}>{appTree}</PostHogProvider>
+  ) : (
+    appTree
   );
 }
 
