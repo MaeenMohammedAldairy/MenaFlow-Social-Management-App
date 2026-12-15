@@ -15,6 +15,12 @@ export default async function* pgTapReporter(source) {
       if (logPath && file && event.type?.startsWith("test:")) {
         appendFileSync(logPath, `${file}\n`);
       }
+      // Surface failures in the Checks API even when TAP artifacts are unavailable.
+      if (process.env.GITHUB_ACTIONS === "true" && event.type === "test:fail") {
+        const label = `${file}:${event.data.line} ${event.data.name}`
+          .replaceAll("%", "%25").replace(/[\r\n]/g, " ").slice(0, 500);
+        process.stderr.write(`::error::${label}\n`);
+      }
       yield event;
     }
   }
