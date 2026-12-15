@@ -390,7 +390,7 @@ export function isAutoAcceptableProductBundleReason(reason: string): boolean {
 // Category, colour, price, currency, spec, and boilerplate words cannot
 // identify a product. Only the distinctive remainder of a message can open or
 // join a named run.
-export const BUNDLE_GENERIC_TOKENS = new Set([
+const RAW_BUNDLE_GENERIC_TOKENS = [
   "سعر", "اسعار", "ريال", "ريالات", "يمني", "يمنيه", "سعودي", "سعوديه",
   "اماراتي", "دولار", "دولارات", "درهم", "دينار", "جنيه", "ليره",
   "عمله", "قديمه", "جديده", "sar", "yer", "usd", "aed",
@@ -399,8 +399,9 @@ export const BUNDLE_GENERIC_TOKENS = new Set([
   "عرطه", "فقط", "وكاله", "مضمون", "مضمونه", "رسمي", "رسميه", "عادي", "زيرو",
   "نظيف", "نظيفه", "مشرخ", "خام", "خامه", "قطعه", "طقم", "متعدده",
   "لون", "الوان", "اسود", "ابيض", "احمر", "ازرق", "اخضر", "فضي", "ذهبي", "بيج",
-  "صوره", "صور", "صوره/products", "كاميرا", "جديد", "كميه", "مقاس", "مقاسات",
+  "صوره", "صور", "كاميرا", "جديد", "كميه", "مقاس", "مقاسات",
   "جوده", "عالي", "اصلي", "اصليه", "ضمان", "توصيل", "شحن", "طلب", "اطلب", "للطلب",
+  "اطلبها", "اطلبه", "اطلبهم", "اطلبوها", "نفاد", "طاقه",
   "استفسار", "استفسارات", "تواصل", "واتس", "واتساب", "موقع", "شامل", "مجاني", "مجانا",
   "جمله", "تجزئه", "محدوده", "ممتاز", "ممتازه", "رهيبه", "فخامه", "شياكه", "جمال", "اناقه",
   "الان", "لدينا", "عندنا", "تجدون", "مناسب", "مناسبه", "جهاز",
@@ -414,7 +415,7 @@ export const BUNDLE_GENERIC_TOKENS = new Set([
   "تنزيلات", "عاجل", "لحق", "لحقوا", "احجز", "حجز", "مميز", "مميزه",
   "رائع", "رائعه", "فخم", "فخمه", "انيق", "انيقه", "ترند",
   "شباب", "الجميع", "متابعينا", "زبائننا", "عملائنا", "اخوان", "احبه",
-  "price", "color", "photo", "image", "available", "new", "product",
+  "price", "color", "photo", "image", "available", "new", "product", "products",
   // Model tiers (pro/max/mini/plus/ultra) are deliberately NOT generic:
   // stripping them equates an iPhone 15 with an iPhone 15 Pro Max.
   "super", "smart", "auto",
@@ -422,7 +423,20 @@ export const BUNDLE_GENERIC_TOKENS = new Set([
   "set", "pack", "box", "size", "one", "pcs", "body", "hair", "skin",
   "face", "care", "beauty", "home", "kitchen", "clean", "power",
   "portable", "digital", "wireless", "bluetooth", "rechargeable",
-]);
+] as const;
+
+function canonicalBundleWord(token: string): string {
+  return token
+    .replace(/^ال(?=\p{L}{3,})/u, "")
+    .replace(/^(?:وال|بال|لل)(?=\p{L}{3,})/u, "")
+    .replace(/^[وب](?=\p{L}{3,})/u, "");
+}
+
+// Store canonical forms so tokens produced by `canonicalBundleWord` (e.g.
+// «واتس» -> «اتس», «وكاله» -> «كاله») never bypass the generic filter.
+export const BUNDLE_GENERIC_TOKENS = new Set(
+  RAW_BUNDLE_GENERIC_TOKENS.map(canonicalBundleWord),
+);
 
 function normalizedBundleWords(text: string): string[] {
   return stripArabicDiacritics(normalizeArabicDigits(text).normalize("NFKC"))
@@ -435,13 +449,6 @@ function normalizedBundleWords(text: string): string[] {
     .toLocaleLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
-}
-
-function canonicalBundleWord(token: string): string {
-  return token
-    .replace(/^ال(?=\p{L}{3,})/u, "")
-    .replace(/^(?:وال|بال|لل)(?=\p{L}{3,})/u, "")
-    .replace(/^[وب](?=\p{L}{3,})/u, "");
 }
 
 const BUNDLE_STOP_WORDS = new Set(["من", "في", "مع", "the", "and", "for", "على", "الى", "إلى"]);
@@ -486,7 +493,7 @@ export function distinctiveProductTokens(text: string | null): Set<string> {
  *
  * Entries are canonical forms (definite article and و/ب/ل prefixes stripped).
  */
-export const BUNDLE_FUNCTION_WORDS = new Set([
+const RAW_BUNDLE_FUNCTION_WORDS = [
   "علي", "الي", "هذا", "هذه", "هاذا", "هاذه", "هذي", "ذلك", "تلك", "الذي", "التي", "الذين", "لاتي",
   "يمكن", "يمكنك", "كل", "بعض", "حيث", "بعد", "قبل", "فوق", "تحت", "حول", "بين",
   "او", "ام", "لكن", "بل", "قد", "كان", "كانت", "يكون", "تكون", "هو", "هي", "هم", "هن",
@@ -494,7 +501,11 @@ export const BUNDLE_FUNCTION_WORDS = new Set([
   "منها", "منه", "بها", "به", "لها", "له", "عليها", "عليه", "ايضا", "جدا", "فان", "وان",
   "تاتي", "ياتي", "جاء", "جاءت", "تم", "تتم", "اليوم", "امس", "غدا", "شكل", "طريقه",
   "فيديو", "فيديوهات", "يوم", "ايام", "حاجه", "شي", "شيء", "وقت", "مره", "مرات", "اكيد",
-]);
+] as const;
+
+export const BUNDLE_FUNCTION_WORDS = new Set(
+  RAW_BUNDLE_FUNCTION_WORDS.map(canonicalBundleWord),
+);
 
 /** Alphanumeric model/code token such as `g10028` or `s25` (letters AND digits). */
 const ALPHANUMERIC_CODE_PATTERN = /^(?=.*[a-z])(?=.*\d)[a-z0-9-]+$/i;
@@ -581,7 +592,7 @@ const MODEL_FAMILY_ALIASES = new Map<string, string>([
   ["macbook", "macbook"], ["ماكبوك", "macbook"],
   ["realme", "realme"], ["ريلمي", "realme"],
   ["reno", "reno"], ["mate", "mate"], ["ميت", "mate"],
-  ["s", "s"], ["اس", "s"], ["a", "a"],
+  ["s", "s"], ["اس", "s"], ["اسس", "s"], ["a", "a"],
   ["m", "m"], ["ام", "m"], ["z", "z"], ["زد", "z"], ["v", "v"],
 ]);
 
@@ -1266,22 +1277,37 @@ export function findWhatsAppProductBundleSuggestions(
     const replyIssue = reason === WHATSAPP_BUNDLE_REASON.reply
       ? offerConflict(sourceText, candidateText) ?? (Math.abs(gapMs) > WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS ? "time_gap" : null)
       : null;
-    const blocked = Boolean(replyIssue || requiresReview(anchor) || requiresReview(member) || priceCorrection);
+    const blockedNote = priceCorrection
+      ? "price_conflict"
+      : replyIssue
+        ? replyIssue
+        : missing.has(member.id) || missing.has(anchor.id)
+          ? "incomplete_album"
+          : requiresReview(anchor) || requiresReview(member)
+            ? "vision_conflict"
+            : null;
+    const blocked = blockedNote !== null;
     const autoAcceptable = !blocked && isAutoAcceptableProductBundleReason(reason);
     const rule: WhatsAppLinkEvidence["rule"] =
-      priceCorrection ? "continuation" : replyIssue ? "reply" : blocked ? "vision" : reason === WHATSAPP_BUNDLE_REASON.reply
-        ? "reply"
-        : reason === WHATSAPP_BUNDLE_REASON.album
-          ? "album"
-          : reason === WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum
-            ? "unambiguous_album"
-            : reason === WHATSAPP_BUNDLE_REASON.continuation
-              ? "continuation"
-              : sharedModels.length > 0 || sharedSkus.length > 0
-                ? "model_or_sku"
-                : sharedTokens.length > 0
-                  ? "lexical"
-                  : "proximity";
+      priceCorrection
+        ? "continuation"
+        : replyIssue
+          ? "reply"
+          : blockedNote === "vision_conflict"
+            ? "vision"
+            : reason === WHATSAPP_BUNDLE_REASON.reply
+              ? "reply"
+              : reason === WHATSAPP_BUNDLE_REASON.album
+                ? "album"
+                : reason === WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum
+                  ? "unambiguous_album"
+                  : reason === WHATSAPP_BUNDLE_REASON.continuation
+                    ? "continuation"
+                    : sharedModels.length > 0 || sharedSkus.length > 0
+                      ? "model_or_sku"
+                      : sharedTokens.length > 0
+                        ? "lexical"
+                        : "proximity";
     // Time is a bounded bonus, not proof. Preserve safety windows for writes.
     const recency = Math.max(0, 1 - Math.abs(gapMs) / Math.max(1, maxWindowMs));
     const base = autoAcceptable
@@ -1307,7 +1333,7 @@ export function findWhatsAppProductBundleSuggestions(
         autoAcceptable,
         confidence,
         gapMs,
-        ...(blocked ? { note: priceCorrection ? "price_conflict" : replyIssue ?? (missing.has(member.id) || missing.has(anchor.id) ? "incomplete_album" : "vision_conflict") } : {}),
+        ...(blockedNote ? { note: blockedNote } : {}),
         ...(visualEvidence?.get(member.id) ?? visualEvidence?.get(anchor.id)),
         ...(sharedModels.length > 0 ? { sharedModels } : {}),
         ...(sharedSkus.length > 0 ? { sharedSkus } : {}),

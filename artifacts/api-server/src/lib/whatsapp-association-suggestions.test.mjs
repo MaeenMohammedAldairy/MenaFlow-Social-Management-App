@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BUNDLE_FUNCTION_WORDS,
+  BUNDLE_GENERIC_TOKENS,
+  distinctiveProductTokens,
   extractProductIdentifiers,
   findWhatsAppAssociationSuggestions,
   findWhatsAppProductBundleSuggestions,
   hasConflictingProductModels,
   hasPendingWhatsAppSuggestionMedia,
   hasWhatsAppSuggestionMedia,
+  offerConflict,
+  productIdentityTokens,
   selectAutoAcceptableProductBundleSuggestions,
 } from "./whatsapp-association-suggestions.ts";
 
@@ -273,7 +278,41 @@ test('missing declared attachments block proximity even without vision and canno
   const other = offerPart('p2',21,{...albumPhoto,groupId:'different'});
   const partial = findWhatsAppProductBundleSuggestions([offer,first,other]);
   assert.equal(partial.get('offer')[0].evidence.note,'incomplete_album');
+  assert.equal(partial.get('offer')[0].evidence.rule,'unambiguous_album');
+  assert.equal(partial.get('offer')[0].evidence.autoAcceptable,false);
+  assert.equal(partial.get('offer')[0].evidence.confidence,0.35);
   assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(partial),[]);
   const complete = findWhatsAppProductBundleSuggestions([offer,first,offerPart('p2',21,albumPhoto)]);
   assert.equal(selectAutoAcceptableProductBundleSuggestions(complete).length,1);
+  const visionBlocked = findWhatsAppProductBundleSuggestions([offer,first,offerPart('p2',21,albumPhoto)],undefined,new Set(['p1']));
+  assert.equal(visionBlocked.get('offer')[0].evidence.note,'vision_conflict');
+  assert.equal(visionBlocked.get('offer')[0].evidence.rule,'vision');
+});
+
+test('generic and function token sets stay canonical and free of slash typos', () => {
+  for (const token of BUNDLE_GENERIC_TOKENS) {
+    assert.equal(token.includes('/'), false, `Unexpected slash in generic token: ${token}`);
+    assert.deepEqual([...distinctiveProductTokens(token)], [], `Generic token bypassed filter: ${token}`);
+  }
+  for (const token of BUNDLE_FUNCTION_WORDS) {
+    assert.deepEqual([...productIdentityTokens(token)], [], `Function token bypassed filter: ${token}`);
+  }
+});
+
+test('CTA boilerplate, energy word, and Arabic S-series alias do not cause false lexical links', () => {
+  const mirrorTokens = productIdentityTokens('مرآية واحدة وتغنيك عن 5 قطع! مرآة أرضية كاملة بطول 165×30 سم واتس اطلبها قبل نفاد الكمية');
+  const speakerTokens = productIdentityTokens('خلي غرفتك تنبض بالموسيقى سماعة MY-2593 واتس اطلبها قبل نفاد الكمية');
+  assert.deepEqual([...mirrorTokens].filter((t) => speakerTokens.has(t)), []);
+
+  const heaterTokens = productIdentityTokens('سخان المياه الكهربائي الفوري موديل RX-021 طاقة');
+  const diffuserTokens = productIdentityTokens('فواحه بطاقه بشكل طائره تشتغل بطاقه الشمسيه');
+  assert.deepEqual([...heaterTokens].filter((t) => diffuserTokens.has(t)), []);
+
+  const s25 = 'اسس 25 عادي وكاله زيروووووو ذاكرة 128 رام 12';
+  const s21 = 'اسس 21 اف اي وكاله مشرخ فقط ذاكرة 128 رام 6';
+  assert.ok(extractProductIdentifiers(s25).models.has('family:s:25'));
+  assert.ok(extractProductIdentifiers(s21).models.has('family:s:21:fe'));
+  assert.equal(offerConflict(s25, s21), 'model_conflict');
+  assert.equal(productIdentityTokens(s25).has('كاله'), false);
+  assert.equal(productIdentityTokens(s21).has('كاله'), false);
 });
