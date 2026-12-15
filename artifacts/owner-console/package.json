@@ -16,7 +16,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "esbuild": "^0.28.2",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.2.0",
     "react": "catalog:",
     "react-dom": "catalog:",
     "tailwindcss": "catalog:",
