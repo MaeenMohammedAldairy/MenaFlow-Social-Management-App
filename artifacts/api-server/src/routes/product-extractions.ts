@@ -198,18 +198,34 @@ router.get(
       eq(productExtractionSuggestions.workspaceId, workspaceId),
       ne(productExtractionSuggestions.status, "dismissed"),
     );
-    const countRows = await db
-      .select({
+    // At most two independent reads at a time: avoid consuming the entire
+    // shared DB pool while reducing serial round trips for the review screen.
+    const [countRows, [jobCounts]] = await Promise.all([
+      db.select({
         classification: productExtractionSuggestions.classification,
         status: productExtractionSuggestions.status,
         total: sql<number>`count(*)::int`,
       })
-      .from(productExtractionSuggestions)
-      .where(notDismissed)
-      .groupBy(
-        productExtractionSuggestions.classification,
-        productExtractionSuggestions.status,
-      );
+        .from(productExtractionSuggestions)
+        .where(notDismissed)
+        .groupBy(productExtractionSuggestions.classification, productExtractionSuggestions.status),
+      db.select({
+        pending: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'pending')::int`,
+        processing: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'processing')::int`,
+        waitingMedia: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'waiting_media')::int`,
+        waitingAssociation: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'waiting_association')::int`,
+        failed: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'failed')::int`,
+        quotaPaused: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'pending' and (
+          ${whatsappProductExtractionJobs.reasonCode} = 'PAUSED_AI_QUOTA' or
+          ${whatsappProductExtractionJobs.lastError} = 'PAUSED_AI_QUOTA' or
+          ${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}
+        ))::int`,
+        noText: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'complete' and ${whatsappProductExtractionJobs.lastError} = 'PRODUCT_TEXT_REQUIRED')::int`,
+        alreadyCovered: sql<number>`count(*) filter (where ${whatsappProductExtractionJobs.status} = 'complete' and ${whatsappProductExtractionJobs.reasonCode} = 'SKIPPED_ALREADY_COVERED')::int`,
+      })
+        .from(whatsappProductExtractionJobs)
+        .where(eq(whatsappProductExtractionJobs.workspaceId, workspaceId)),
+    ]);
     const suggestionCounts = summarizeProductExtractionSuggestions(countRows);
     const senderRoleFilter =
       typeof req.query.senderRole === "string" &&
@@ -243,13 +259,18 @@ router.get(
         ? [eq(productExtractionSuggestions.senderRole, senderRoleFilter)]
         : []),
     );
-    const suggestions = await db
-      .select()
-      .from(productExtractionSuggestions)
-      .where(filteredWhere)
-      .orderBy(desc(productExtractionSuggestions.createdAt), desc(productExtractionSuggestions.id))
-      .limit(listQuery.limit)
-      .offset(listQuery.offset);
+    const [suggestions, [workspace]] = await Promise.all([
+      db.select()
+        .from(productExtractionSuggestions)
+        .where(filteredWhere)
+        .orderBy(desc(productExtractionSuggestions.createdAt), desc(productExtractionSuggestions.id))
+        .limit(listQuery.limit)
+        .offset(listQuery.offset),
+      db.select({ country: workspaces.country })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1),
+    ]);
     const unfiltered =
       listQuery.classification === null &&
       listQuery.statuses.length === 0 &&
@@ -411,69 +432,15 @@ router.get(
             asc(menaWhatsAppMessageMedia.createdAt),
           )
       : [];
-    // Jobs that are waiting on something the merchant must do (approve an
-    // association, wait for a download) or that failed, so the catalog can say
-    // why nothing new appeared instead of looking idle.
-    const jobStatusRows = await db
-      .select({
-        status: whatsappProductExtractionJobs.status,
-        total: sql<number>`count(*)::int`,
-      })
-      .from(whatsappProductExtractionJobs)
-      .where(eq(whatsappProductExtractionJobs.workspaceId, workspaceId))
-      .groupBy(whatsappProductExtractionJobs.status);
-    const jobCounts = Object.fromEntries(
-      jobStatusRows.map((row) => [row.status, row.total]),
-    ) as Record<string, number>;
-    // Pending jobs held back by an exhausted AI quota. They look like an idle
-    // queue from the outside, so the catalog says why nothing is progressing
-    // and that it resumes on its own.
-    const [quotaPausedRow] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(whatsappProductExtractionJobs)
-      .where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "pending"),
-        or(
-          eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
-          eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
-          sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
-        ),
-      ));
-    // Messages that were read and held nothing readable: a photo with no
-    // caption, a sticker, a voice note. Their jobs are `complete`, so they are
-    // not a failure and not waiting on anything — which is exactly why they were
-    // invisible until now. Six such messages sat on the live workspace with no
-    // suggestion row, no error and nothing on screen to say where they went.
-    const [noTextRow] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(whatsappProductExtractionJobs)
-      .where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "complete"),
-        eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED"),
-      ));
-    // Jobs that ended `complete` because the group had already been read at this
-    // ruleset version. Not a failure and not a wait — but the answer to «I
-    // pressed reprocess and nothing happened», which used to require reading the
-    // queue by hand.
-    const [alreadyCoveredRow] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(whatsappProductExtractionJobs)
-      .where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "complete"),
-        eq(whatsappProductExtractionJobs.reasonCode, "SKIPPED_ALREADY_COVERED"),
-      ));
     const pendingJobs = {
-      pending: jobCounts.pending ?? 0,
-      processing: jobCounts.processing ?? 0,
-      waitingMedia: jobCounts.waiting_media ?? 0,
-      waitingAssociation: jobCounts.waiting_association ?? 0,
-      failed: jobCounts.failed ?? 0,
-      quotaPaused: quotaPausedRow?.total ?? 0,
-      noText: noTextRow?.total ?? 0,
-      alreadyCovered: alreadyCoveredRow?.total ?? 0,
+      pending: jobCounts?.pending ?? 0,
+      processing: jobCounts?.processing ?? 0,
+      waitingMedia: jobCounts?.waitingMedia ?? 0,
+      waitingAssociation: jobCounts?.waitingAssociation ?? 0,
+      failed: jobCounts?.failed ?? 0,
+      quotaPaused: jobCounts?.quotaPaused ?? 0,
+      noText: jobCounts?.noText ?? 0,
+      alreadyCovered: jobCounts?.alreadyCovered ?? 0,
     };
     const requestOrigin = mediaRequestOrigin(req);
     const sourceMediaByMessageId = new Map<string, ProductMediaPreview[]>();
@@ -656,11 +623,7 @@ router.get(
         };
       }),
       ...(sourceMessageId ? { sourceJob: { ...whatsappGroupJobDisplay(targetedMembers, targetedJobs), ...(targetedSource?.groupJid?.endsWith("@g.us") ? { groupJid: targetedSource.groupJid } : {}) } } : {}),
-      workspaceCountry: (await db
-        .select({ country: workspaces.country })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1))[0]?.country ?? null,
+      workspaceCountry: workspace?.country ?? null,
       // The currencies a price can be written in, named by the same table the
       // server formats prices with — so the card's question and the price the
       // merchant ends up with cannot disagree.

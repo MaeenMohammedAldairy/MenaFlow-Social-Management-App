@@ -550,9 +550,24 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
       const metrics = await fetch(`${url}/social/products/extraction-metrics`, { headers: { "x-workspace": "ws", "x-owner": "owner" } });
       assert.equal(metrics.status, 200);
       assert.equal((await metrics.json()).sharedSourceEvidenceFailures, 1);
+      await pool.query(`
+        INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_timestamp, created_at)
+        SELECT 'job-m'||n, 'owner', 'ws', 'i', 'g-ws', 'g@g.us', 'job-r'||n, 'text', now(), now() FROM generate_series(1,8) n;
+        INSERT INTO mena_whatsapp_product_extraction_jobs (id,owner_id,workspace_id,message_id,status,reason_code,last_error) VALUES
+          ('j1','owner','ws','job-m1','pending','PAUSED_AI_QUOTA',null),
+          ('j2','owner','ws','job-m2','pending',null,'PAUSED_AI_QUOTA'),
+          ('j3','owner','ws','job-m3','pending',null,'quota:limit'),
+          ('j4','owner','ws','job-m4','processing',null,null),
+          ('j5','owner','ws','job-m5','waiting_media',null,null),
+          ('j6','owner','ws','job-m6','complete',null,'PRODUCT_TEXT_REQUIRED'),
+          ('j7','owner','ws','job-m7','complete','SKIPPED_ALREADY_COVERED',null),
+          ('j8','owner','ws','job-m8','waiting_association',null,null);
+      `);
       const listing = await fetch(`${url}/social/products/whatsapp-extractions`, { headers: { "x-workspace": "ws", "x-owner": "owner" } });
       assert.equal(listing.status, 200);
-      const review = (await listing.json()).suggestions.find((item) => item.id === 's5');
+      const listingBody = await listing.json();
+      assert.deepEqual(listingBody.pendingJobs, { pending: 3, processing: 1, waitingMedia: 1, waitingAssociation: 1, failed: 1, quotaPaused: 3, noText: 1, alreadyCovered: 1 });
+      const review = listingBody.suggestions.find((item) => item.id === 's5');
       assert.equal(review.extractedData.availability, null);
       assert.equal(review.mediaState, 'partial');
       assert.ok(review.reviewReasons.some((reason) => reason.code === 'vision_unverified'));

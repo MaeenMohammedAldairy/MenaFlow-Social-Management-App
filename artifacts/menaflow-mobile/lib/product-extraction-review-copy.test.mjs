@@ -427,9 +427,7 @@ test("messages with nothing readable are counted and explained", () => {
     "and what the merchant can do about it",
   );
   assert.ok(
-    serverRoute.includes(
-      'eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED")',
-    ),
+    serverRoute.includes("${whatsappProductExtractionJobs.lastError} = 'PRODUCT_TEXT_REQUIRED'"),
   );
 });
 
