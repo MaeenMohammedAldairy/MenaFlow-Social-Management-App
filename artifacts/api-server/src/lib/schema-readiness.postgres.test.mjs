@@ -181,6 +181,8 @@ test(
         // Media-worker due-queue partial index and duplicate auto-reply index
         // cleanup (applied live on Supabase as 20261215002654).
         "20261215002654_queue_index_and_dedupe_cleanup.sql",
+        "20261215230708_whatsapp_association_queue.sql",
+        "20261215230723_whatsapp_association_claim.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
