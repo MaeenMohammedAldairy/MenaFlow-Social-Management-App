@@ -23,7 +23,10 @@ test("unwraps ephemeralMessage, viewOnceMessageV2, and documentWithCaptionMessag
       },
     },
   };
-  assert.equal(extractWhatsAppTextFromMessage(ephemeralImage), "عطر عود فاخر 250 ريال");
+  assert.equal(
+    extractWhatsAppTextFromMessage(ephemeralImage),
+    "عطر عود فاخر 250 ريال",
+  );
   const ephemeralMedia = extractMediaItemsFromMessage(ephemeralImage);
   assert.equal(ephemeralMedia.length, 1);
   assert.equal(ephemeralMedia[0].mediaType, "image");
@@ -58,7 +61,10 @@ test("unwraps ephemeralMessage, viewOnceMessageV2, and documentWithCaptionMessag
       },
     },
   };
-  assert.equal(extractWhatsAppTextFromMessage(docWithCaption), "كتالوج الأسعار");
+  assert.equal(
+    extractWhatsAppTextFromMessage(docWithCaption),
+    "كتالوج الأسعار",
+  );
   const docMedia = extractMediaItemsFromMessage(docWithCaption);
   assert.equal(docMedia.length, 1);
   assert.equal(docMedia[0].mediaType, "document");
@@ -183,14 +189,30 @@ test("getWhatsAppRecordRemoteJids and filterHistoryRecordsForGroup ignore quoted
     alternates: [],
   });
   assert.deepEqual(
-    filterHistoryRecordsForGroup([crossQuotedRecord, altMatchedRecord], targetGroup),
+    filterHistoryRecordsForGroup(
+      [crossQuotedRecord, altMatchedRecord],
+      targetGroup,
+    ),
     [altMatchedRecord],
   );
 });
 
-test('history reply variants never substitute the current or quoted content key', () => {
-  for (const ref of [{replyTo:{key:{id:'parent'}}}, {quotedMsgId:'parent'}, {message:{imageMessage:{contextInfo:{stanzaID:'parent'}}}}]) {
-    assert.equal(extractWhatsAppReplyToRemoteId({key:{id:'self'},...ref}), 'parent');
+test("history reply variants never substitute the current or quoted content key", () => {
+  for (const ref of [
+    { replyTo: { key: { id: "parent" } } },
+    { quotedMsgId: "parent" },
+    { message: { imageMessage: { contextInfo: { stanzaID: "parent" } } } },
+  ]) {
+    assert.equal(
+      extractWhatsAppReplyToRemoteId({ key: { id: "self" }, ...ref }),
+      "parent",
+    );
   }
-  assert.equal(extractWhatsAppReplyToRemoteId({key:{id:'self'},quotedMessage:{contextInfo:{stanzaId:'ancestor'}}}),null);
+  assert.equal(
+    extractWhatsAppReplyToRemoteId({
+      key: { id: "self" },
+      quotedMessage: { contextInfo: { stanzaId: "ancestor" } },
+    }),
+    null,
+  );
 });

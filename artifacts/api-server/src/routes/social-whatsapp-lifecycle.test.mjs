@@ -224,7 +224,11 @@ test("WhatsApp connect, group-selections, and delete require workspace owner rol
     route.handlers[1]({}, res, () => {
       nextCalled = true;
     });
-    assert.equal(nextCalled, false, `${method} ${routePath} should block member`);
+    assert.equal(
+      nextCalled,
+      false,
+      `${method} ${routePath} should block member`,
+    );
     assert.equal(res.statusCode, 403);
     assert.equal(res.body.code, "WORKSPACE_MANAGEMENT_REQUIRED");
   }
@@ -236,7 +240,13 @@ test("POST /social/whatsapp/connect blocks unrelated user from joining another w
 
   state.selectQueue.push(
     [], // existingConnection for ws-b
-    [{ workspaceId: "ws-a", status: "connected", instanceName: "menaflow-shared" }], // phoneOwners
+    [
+      {
+        workspaceId: "ws-a",
+        status: "connected",
+        instanceName: "menaflow-shared",
+      },
+    ], // phoneOwners
     [], // callerOwnedMemberships for user-b -> not owner of ws-a
   );
   state.connectionStates["menaflow-shared"] = "open";
@@ -315,10 +325,7 @@ test("DELETE /social/whatsapp takes phone->workspace locks and keeps a shared Ev
         status: "connected",
       },
     ], // locked re-read
-    [
-      { workspaceId: "ws-a" },
-      { workspaceId: "ws-b" },
-    ], // otherActiveConnections
+    [{ workspaceId: "ws-a" }, { workspaceId: "ws-b" }], // otherActiveConnections
   );
 
   const res = makeRes();

@@ -21,11 +21,20 @@ if (!globalThis[GUARD]) {
       ) {
         const candidate = new URL(`${specifier}.ts`, context.parentURL);
         if (existsSync(fileURLToPath(candidate))) {
-          return { url: pathToFileURL(fileURLToPath(candidate)).href, shortCircuit: true };
+          return {
+            url: pathToFileURL(fileURLToPath(candidate)).href,
+            shortCircuit: true,
+          };
         }
-        const indexCandidate = new URL(`${specifier}/index.ts`, context.parentURL);
+        const indexCandidate = new URL(
+          `${specifier}/index.ts`,
+          context.parentURL,
+        );
         if (existsSync(fileURLToPath(indexCandidate))) {
-          return { url: pathToFileURL(fileURLToPath(indexCandidate)).href, shortCircuit: true };
+          return {
+            url: pathToFileURL(fileURLToPath(indexCandidate)).href,
+            shortCircuit: true,
+          };
         }
       }
       return nextResolve(specifier, context);

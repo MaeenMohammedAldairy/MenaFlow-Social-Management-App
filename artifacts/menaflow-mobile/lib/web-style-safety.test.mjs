@@ -112,7 +112,10 @@ test("the guard still exposes the native declaration for everything else", () =>
 });
 
 test("the guard is a no-op on a prototype without a style getter", () => {
-  assert.equal(guardStyleProperty({}, () => {}), false);
+  assert.equal(
+    guardStyleProperty({}, () => {}),
+    false,
+  );
 });
 
 test("the capability probe detects an engine that throws on index writes", () => {

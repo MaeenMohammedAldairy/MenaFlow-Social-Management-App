@@ -70,7 +70,9 @@ function setup({
 
 test("a message is stored and announced when auto replies are disabled", async () => {
   const items = [item()];
-  const { pipeline, jobs, errors } = setup({ configured: settings({ enabled: false }) });
+  const { pipeline, jobs, errors } = setup({
+    configured: settings({ enabled: false }),
+  });
   const result = await pipeline(items);
 
   assert.deepEqual(result, { reason: "disabled", queuedItemIds: [] });
@@ -90,14 +92,24 @@ test("an enabled auto reply queues a job and does not ask for a manual answer", 
   assert.deepEqual(result.queuedItemIds, ["item-1"]);
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].inboxItemId, "item-1");
-  assert.equal(jobs[0].workspaceId, "ws-a", "the job stays in the message's workspace");
+  assert.equal(
+    jobs[0].workspaceId,
+    "ws-a",
+    "the job stays in the message's workspace",
+  );
   assert.equal(jobs[0].ownerId, "owner-a");
   assert.deepEqual(jobs[0].nextRunAt.toISOString(), "2026-11-25T12:00:00.000Z");
-  assert.equal(metaInboundNotifications(items, result.queuedItemIds)[0].awaitingReply, false);
+  assert.equal(
+    metaInboundNotifications(items, result.queuedItemIds)[0].awaitingReply,
+    false,
+  );
 });
 
 test("a failed job insert cannot erase the stored item or its notification", async () => {
-  const items = [item(), item({ id: "item-2", platform: "instagram", kind: "comment" })];
+  const items = [
+    item(),
+    item({ id: "item-2", platform: "instagram", kind: "comment" }),
+  ];
   const boom = new Error("DATABASE_UNAVAILABLE");
   const { pipeline, errors } = setup({ insertError: boom });
   const result = await pipeline(items);
@@ -105,12 +117,20 @@ test("a failed job insert cannot erase the stored item or its notification", asy
   assert.equal(result.reason, "queue_failed");
   assert.deepEqual(errors, [boom]);
   const alerts = metaInboundNotifications(items, result.queuedItemIds);
-  assert.deepEqual(alerts.map((alert) => alert.item.id), ["item-1", "item-2"]);
-  assert.deepEqual(alerts.map((alert) => alert.awaitingReply), [true, true]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.item.id),
+    ["item-1", "item-2"],
+  );
+  assert.deepEqual(
+    alerts.map((alert) => alert.awaitingReply),
+    [true, true],
+  );
 });
 
 test("a failed settings lookup is contained and still leaves the inbox usable", async () => {
-  const { pipeline, errors } = setup({ getSettingsError: new Error("SETTINGS_READ_FAILED") });
+  const { pipeline, errors } = setup({
+    getSettingsError: new Error("SETTINGS_READ_FAILED"),
+  });
   const result = await pipeline([item()]);
   assert.equal(result.reason, "queue_failed");
   assert.equal(errors.length, 1);
@@ -126,14 +146,25 @@ test("Facebook and Instagram messages and comments each honour their own channel
   for (const [platform, kind, key] of channels) {
     assert.equal(isMetaAutoReplyEligible(settings(), { platform, kind }), true);
     assert.equal(
-      isMetaAutoReplyEligible(settings({ [key]: false, enabled: true }), { platform, kind }),
+      isMetaAutoReplyEligible(settings({ [key]: false, enabled: true }), {
+        platform,
+        kind,
+      }),
       false,
       `${key} must gate only its own channel`,
     );
   }
-  const mixed = [item(), item({ id: "2", platform: "instagram", kind: "comment" })];
+  const mixed = [
+    item(),
+    item({ id: "2", platform: "instagram", kind: "comment" }),
+  ];
   const off = settings({ instagramCommentsEnabled: false });
-  assert.deepEqual(mixed.filter((entry) => isMetaAutoReplyEligible(off, entry)).map((entry) => entry.id), ["item-1"]);
+  assert.deepEqual(
+    mixed
+      .filter((entry) => isMetaAutoReplyEligible(off, entry))
+      .map((entry) => entry.id),
+    ["item-1"],
+  );
 });
 
 test("a channel-only disable does not suppress the other channel's queue", async () => {
@@ -141,11 +172,16 @@ test("a channel-only disable does not suppress the other channel's queue", async
     item(),
     item({ id: "item-2", platform: "instagram", kind: "comment" }),
   ];
-  const { pipeline, jobs } = setup({ configured: settings({ instagramCommentsEnabled: false }) });
+  const { pipeline, jobs } = setup({
+    configured: settings({ instagramCommentsEnabled: false }),
+  });
   const result = await pipeline(items);
   assert.equal(result.reason, "queued");
   assert.deepEqual(result.queuedItemIds, ["item-1"]);
-  assert.deepEqual(jobs.map((job) => job.inboxItemId), ["item-1"]);
+  assert.deepEqual(
+    jobs.map((job) => job.inboxItemId),
+    ["item-1"],
+  );
 });
 
 test("re-delivered webhook events do not double-queue a reply", async () => {
@@ -154,17 +190,27 @@ test("re-delivered webhook events do not double-queue a reply", async () => {
   const result = await pipeline(items);
   assert.deepEqual(result.queuedItemIds, ["item-1"]);
   const alerts = metaInboundNotifications(items, result.queuedItemIds);
-  assert.deepEqual(alerts.map((alert) => alert.awaitingReply), [false, true]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.awaitingReply),
+    [false, true],
+  );
 });
 
 test("the webhook transaction persists the inbox item only; automation runs outside it", () => {
-  const source = readFileSync(path.join(HERE, "../routes/meta-webhook.ts"), "utf8");
+  const source = readFileSync(
+    path.join(HERE, "../routes/meta-webhook.ts"),
+    "utf8",
+  );
   const txStart = source.indexOf("await db.transaction(");
-  const txEnd = source.indexOf(");", source.indexOf(".returning({", txStart)) + 2;
+  const txEnd =
+    source.indexOf(");", source.indexOf(".returning({", txStart)) + 2;
   const transactionBody = source.slice(txStart, txEnd);
   assert.match(transactionBody, /insert\(menaMetaInboxItems\)/);
   assert.doesNotMatch(transactionBody, /menaMetaAutoReplyJobs/);
-  assert.doesNotMatch(transactionBody, /notifyCustomerMessage|getSettings|menaMetaAutoReplySettings/);
+  assert.doesNotMatch(
+    transactionBody,
+    /notifyCustomerMessage|getSettings|menaMetaAutoReplySettings/,
+  );
 
   const after = source.slice(txEnd);
   assert.match(after, /scheduleMetaAutoReplies\(/);
@@ -212,7 +258,10 @@ test("a WhatsApp group JID can never be selected as a direct inbox conversation"
   assert.equal(selectWhatsAppDirectJid("120363000000000000@g.us"), null);
   assert.equal(selectWhatsAppDirectJid(null, "120363000000000000@g.us"), null);
   assert.equal(
-    selectWhatsAppDirectJid("967712345678@s.whatsapp.net", "120363000000000000@g.us"),
+    selectWhatsAppDirectJid(
+      "967712345678@s.whatsapp.net",
+      "120363000000000000@g.us",
+    ),
     "967712345678@s.whatsapp.net",
   );
 });

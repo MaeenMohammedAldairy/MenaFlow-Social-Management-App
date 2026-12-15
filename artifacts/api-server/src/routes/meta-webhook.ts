@@ -147,6 +147,23 @@ router.post("/social/meta/webhook", async (req, res) => {
     ? ((payload as Record<string, unknown>).entry as unknown[])
     : [];
   const totals = { stored: 0, queued: 0, entries: 0 };
+  /**
+   * Per-batch follow-up, run *after* the response is on the wire.
+   *
+   * Meta requires an answer inside roughly twenty seconds and retries on a
+   * timeout, so the request may only do the one thing that must not be lost:
+   * persist the inbox items. Everything after that — the automatic-reply
+   * settings read, the job insert, the merchant notification — is a fast path
+   * that the `meta-auto-replies` worker already owns through
+   * `autoReplySchedulingPending` and `recoverMetaInboundScheduling()`, so a
+   * process that dies after responding still finishes the scheduling. Sending
+   * the response first also stops a burst from scaling the request latency with
+   * the number of entries, which is what made Meta redeliver.
+   *
+   * Awaited here rather than fired with `void` so the handler's own promise
+   * settles after the follow-up; the client has the answer either way.
+   */
+  const afterResponse: Array<() => Promise<void>> = [];
   const outcomeLog = (
     reason: MetaInboundReason,
     context: Record<string, unknown> = {},
@@ -221,127 +238,147 @@ router.post("/social/meta/webhook", async (req, res) => {
           }),
       );
       totals.stored += inserted.length;
-      // Redelivery can repair a failed job insert after the inbox transaction
-      // committed. Existing jobs remain protected by their unique constraint;
-      // already replied or uncertain items must never be requeued.
-      const items: MetaInboundItem[] = await db
-        .select({
-          id: menaMetaInboxItems.id,
-          workspaceId: menaMetaInboxItems.workspaceId,
-          platform: menaMetaInboxItems.platform,
-          kind: menaMetaInboxItems.kind,
-          conversationId: menaMetaInboxItems.conversationId,
-          actorId: menaMetaInboxItems.actorId,
-          actorName: menaMetaInboxItems.actorName,
-          text: menaMetaInboxItems.text,
-        })
-        .from(menaMetaInboxItems)
-        .where(and(
-          eq(menaMetaInboxItems.workspaceId, connection.workspaceId),
-          eq(menaMetaInboxItems.platform, platform),
-          inArray(menaMetaInboxItems.externalId, prepared.map((event) => event.externalId)),
-          eq(menaMetaInboxItems.autoReplySchedulingPending, true),
-          isNull(menaMetaInboxItems.replyText),
-          isNull(menaMetaInboxItems.replyStatus),
-        ));
-
-      // Step 2: optional automation. Its own errors are contained; the items
-      // above are already stored and cannot be rolled back.
-      const scheduling = await scheduleMetaAutoReplies({
-        items,
-        ownerId: connection.ownerId,
-        workspaceId: connection.workspaceId,
-        nextRunAt: () => autoReplyNextRunAt(),
-        newJobId: () => randomUUID(),
-        getSettings: async () => {
-          const [settings] = await db
-            .select()
-            .from(menaMetaAutoReplySettings)
-            .where(
-              eq(menaMetaAutoReplySettings.workspaceId, connection.workspaceId),
-            )
-            .limit(1);
-          return settings;
-        },
-        insertJobs: async (jobs) => {
-          const rows = await db
-            .insert(menaMetaAutoReplyJobs)
-            .values(jobs)
-            .onConflictDoNothing()
-            .returning({ inboxItemId: menaMetaAutoReplyJobs.inboxItemId });
-          return rows.map((row) => row.inboxItemId);
-        },
-        onError: (error) => {
-          logger.error(
-            {
-              err: error,
-              workspaceId: connection.workspaceId,
-              accountId,
-              count: items.length,
-            },
-            "META_AUTO_REPLY_QUEUE_FAILED",
-          );
-        },
-      });
-      if (scheduling.reason !== "queue_failed" && items.length) {
-        await db.update(menaMetaInboxItems)
-          .set({ autoReplySchedulingPending: false })
+      afterResponse.push(async () => {
+        // Redelivery can repair a failed job insert after the inbox transaction
+        // committed. Existing jobs remain protected by their unique constraint;
+        // already replied or uncertain items must never be requeued.
+        const items: MetaInboundItem[] = await db
+          .select({
+            id: menaMetaInboxItems.id,
+            workspaceId: menaMetaInboxItems.workspaceId,
+            platform: menaMetaInboxItems.platform,
+            kind: menaMetaInboxItems.kind,
+            conversationId: menaMetaInboxItems.conversationId,
+            actorId: menaMetaInboxItems.actorId,
+            actorName: menaMetaInboxItems.actorName,
+            text: menaMetaInboxItems.text,
+          })
+          .from(menaMetaInboxItems)
           .where(and(
             eq(menaMetaInboxItems.workspaceId, connection.workspaceId),
-            inArray(menaMetaInboxItems.id, items.map((item) => item.id)),
+            eq(menaMetaInboxItems.platform, platform),
+            inArray(menaMetaInboxItems.externalId, prepared.map((event) => event.externalId)),
+            eq(menaMetaInboxItems.autoReplySchedulingPending, true),
+            isNull(menaMetaInboxItems.replyText),
+            isNull(menaMetaInboxItems.replyStatus),
           ));
-      }
-      totals.queued += scheduling.queuedItemIds.length;
 
-      // Step 3: tell the merchant. This runs even when the reply worker has
-      // never been deployed, is stopped, or the reply queue failed.
-      const notifications = metaInboundNotifications(inserted, scheduling.queuedItemIds);
-      const notified = await Promise.allSettled(
-        notifications.map(({ item, awaitingReply }) =>
-          notifyCustomerMessage({
-            workspaceId: item.workspaceId,
-            conversationId: item.conversationId,
-            platform: item.platform,
-            customerName: item.actorName,
-            preview: item.text,
-            // Decides the title: a queued automatic reply means nobody has to
-            // answer, so the alert must not claim the customer is waiting.
-            awaitingReply,
-          }),
-        ),
-      );
-      const notificationFailures = notified.filter(
-        (result) => result.status === "rejected",
-      ).length;
-      outcomeLog("INBOX_STORED", {
-        accountId,
-        workspaceId: connection.workspaceId,
-        stored: inserted.length,
-        notified: notified.length - notificationFailures,
+        // Step 2: optional automation. Its own errors are contained; the items
+        // above are already stored and cannot be rolled back.
+        const scheduling = await scheduleMetaAutoReplies({
+          items,
+          ownerId: connection.ownerId,
+          workspaceId: connection.workspaceId,
+          nextRunAt: () => autoReplyNextRunAt(),
+          newJobId: () => randomUUID(),
+          getSettings: async () => {
+            const [settings] = await db
+              .select()
+              .from(menaMetaAutoReplySettings)
+              .where(
+                eq(menaMetaAutoReplySettings.workspaceId, connection.workspaceId),
+              )
+              .limit(1);
+            return settings;
+          },
+          insertJobs: async (jobs) => {
+            const rows = await db
+              .insert(menaMetaAutoReplyJobs)
+              .values(jobs)
+              .onConflictDoNothing()
+              .returning({ inboxItemId: menaMetaAutoReplyJobs.inboxItemId });
+            return rows.map((row) => row.inboxItemId);
+          },
+          onError: (error) => {
+            logger.error(
+              {
+                err: error,
+                workspaceId: connection.workspaceId,
+                accountId,
+                count: items.length,
+              },
+              "META_AUTO_REPLY_QUEUE_FAILED",
+            );
+          },
+        });
+        if (scheduling.reason !== "queue_failed" && items.length) {
+          await db.update(menaMetaInboxItems)
+            .set({ autoReplySchedulingPending: false })
+            .where(and(
+              eq(menaMetaInboxItems.workspaceId, connection.workspaceId),
+              inArray(menaMetaInboxItems.id, items.map((item) => item.id)),
+            ));
+        }
+        totals.queued += scheduling.queuedItemIds.length;
+
+        // Step 3: tell the merchant. This runs even when the reply worker has
+        // never been deployed, is stopped, or the reply queue failed.
+        const notifications = metaInboundNotifications(inserted, scheduling.queuedItemIds);
+        const notified = await Promise.allSettled(
+          notifications.map(({ item, awaitingReply }) =>
+            notifyCustomerMessage({
+              workspaceId: item.workspaceId,
+              conversationId: item.conversationId,
+              platform: item.platform,
+              customerName: item.actorName,
+              preview: item.text,
+              // Decides the title: a queued automatic reply means nobody has to
+              // answer, so the alert must not claim the customer is waiting.
+              awaitingReply,
+            }),
+          ),
+        );
+        const notificationFailures = notified.filter(
+          (result) => result.status === "rejected",
+        ).length;
+        outcomeLog("INBOX_STORED", {
+          accountId,
+          workspaceId: connection.workspaceId,
+          stored: inserted.length,
+          notified: notified.length - notificationFailures,
+        });
+
+        if (scheduling.reason === "disabled") {
+          outcomeLog("AUTO_REPLY_DISABLED", {
+            accountId,
+            workspaceId: connection.workspaceId,
+          });
+        } else if (scheduling.reason === "channel_off") {
+          outcomeLog("AUTO_REPLY_CHANNEL_OFF", {
+            accountId,
+            workspaceId: connection.workspaceId,
+          });
+        } else if (scheduling.reason === "queue_failed") {
+          outcomeLog("AUTO_REPLY_QUEUE_FAILED", {
+            accountId,
+            workspaceId: connection.workspaceId,
+          });
+        } else if (scheduling.queuedItemIds.length > 0) {
+          outcomeLog("AUTO_REPLY_QUEUED", {
+            accountId,
+            workspaceId: connection.workspaceId,
+            queued: scheduling.queuedItemIds.length,
+          });
+        }
       });
+    }
+  }
 
-      if (scheduling.reason === "disabled") {
-        outcomeLog("AUTO_REPLY_DISABLED", {
-          accountId,
-          workspaceId: connection.workspaceId,
-        });
-      } else if (scheduling.reason === "channel_off") {
-        outcomeLog("AUTO_REPLY_CHANNEL_OFF", {
-          accountId,
-          workspaceId: connection.workspaceId,
-        });
-      } else if (scheduling.reason === "queue_failed") {
-        outcomeLog("AUTO_REPLY_QUEUE_FAILED", {
-          accountId,
-          workspaceId: connection.workspaceId,
-        });
-      } else if (scheduling.queuedItemIds.length > 0) {
-        outcomeLog("AUTO_REPLY_QUEUED", {
-          accountId,
-          workspaceId: connection.workspaceId,
-          queued: scheduling.queuedItemIds.length,
-        });
-      }
+  // The one thing Meta cannot redo for us: the answer. Everything above is
+  // already committed, so the response no longer waits on automation.
+  res.status(200).json({ received: true });
+
+  for (const task of afterResponse) {
+    try {
+      await task();
+    } catch (error) {
+      // A failure here is contained exactly as it was inline: the items are
+      // stored, `autoReplySchedulingPending` stays set for the worker, and the
+      // next webhook redelivery repairs the rest.
+      logger.error(
+        { err: error },
+        "Meta inbound follow-up failed after the webhook response",
+      );
     }
   }
 
@@ -350,7 +387,6 @@ router.post("/social/meta/webhook", async (req, res) => {
     stored: totals.stored,
     queued: totals.queued,
   });
-  res.status(200).json({ received: true });
 });
 
 export default router;

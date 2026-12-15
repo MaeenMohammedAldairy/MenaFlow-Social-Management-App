@@ -193,6 +193,7 @@ import type {
   WhatsAppSyncStatusResponse,
   WhatsAppSyncTriggerResponse,
   WhatsAppWebhookReconfiguration,
+  WorkerDiagnosticsResponse,
   WorkerTickError,
   WorkerTickResponse,
   WorkspaceDeletionRequestCreatedResponse,
@@ -10855,6 +10856,206 @@ export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerT
 
 
 
+
+export const getGetWorkerDiagnosticsUrl = () => {
+
+
+
+
+  return `/api/internal/worker-diagnostics`
+}
+
+/**
+ * The counterpart of `GET /readyz`, which answers with no session and so publishes no worker error text: a worker's `lastError` is a Drizzle `Failed query: …` string, i.e. table and column names, and an unauthenticated probe has no business exposing the schema.
+ * Returns every registered worker with its interval, last run, duration, consecutive error count, and the error text itself, plus the names of the stale ones. It reads no workspace's records and returns no tenant data, so it needs no session either.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security. With no secret configured the route answers 503 `TICK_DISABLED` rather than reporting anything.
+ * @summary Read the verbose background-worker snapshot
+ */
+export const getWorkerDiagnostics = async ( options?: Parameters<typeof customFetch>[1]): Promise<WorkerDiagnosticsResponse> => {
+
+  return customFetch<WorkerDiagnosticsResponse>(getGetWorkerDiagnosticsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkerDiagnosticsQueryKey = () => {
+    return [
+    `/api/internal/worker-diagnostics`
+    ] as const;
+    }
+
+
+export const getGetWorkerDiagnosticsQueryOptions = <TData = Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError = ErrorType<WorkerTickError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWorkerDiagnosticsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWorkerDiagnostics>>> = ({ signal }) => getWorkerDiagnostics({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetWorkerDiagnosticsQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkerDiagnostics>>>
+export type GetWorkerDiagnosticsQueryError = ErrorType<WorkerTickError>
+
+
+/**
+ * The counterpart of `GET /readyz`, which answers with no session and so publishes no worker error text: a worker's `lastError` is a Drizzle `Failed query: …` string, i.e. table and column names, and an unauthenticated probe has no business exposing the schema.
+ * Returns every registered worker with its interval, last run, duration, consecutive error count, and the error text itself, plus the names of the stale ones. It reads no workspace's records and returns no tenant data, so it needs no session either.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security. With no secret configured the route answers 503 `TICK_DISABLED` rather than reporting anything.
+ * @summary Read the verbose background-worker snapshot
+ */
+export function useGetWorkerDiagnostics<TData = Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError = ErrorType<WorkerTickError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkerDiagnostics>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkerDiagnostics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The counterpart of `GET /readyz`, which answers with no session and so publishes no worker error text: a worker's `lastError` is a Drizzle `Failed query: …` string, i.e. table and column names, and an unauthenticated probe has no business exposing the schema.
+ * Returns every registered worker with its interval, last run, duration, consecutive error count, and the error text itself, plus the names of the stale ones. It reads no workspace's records and returns no tenant data, so it needs no session either.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security. With no secret configured the route answers 503 `TICK_DISABLED` rather than reporting anything.
+ * @summary Read the verbose background-worker snapshot
+ */
+export function useGetWorkerDiagnostics<TData = Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError = ErrorType<WorkerTickError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkerDiagnostics>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkerDiagnostics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The counterpart of `GET /readyz`, which answers with no session and so publishes no worker error text: a worker's `lastError` is a Drizzle `Failed query: …` string, i.e. table and column names, and an unauthenticated probe has no business exposing the schema.
+ * Returns every registered worker with its interval, last run, duration, consecutive error count, and the error text itself, plus the names of the stale ones. It reads no workspace's records and returns no tenant data, so it needs no session either.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security. With no secret configured the route answers 503 `TICK_DISABLED` rather than reporting anything.
+ * @summary Read the verbose background-worker snapshot
+ */
+export function useGetWorkerDiagnostics<TData = Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError = ErrorType<WorkerTickError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The counterpart of `GET /readyz`, which answers with no session and so publishes no worker error text: a worker's `lastError` is a Drizzle `Failed query: …` string, i.e. table and column names, and an unauthenticated probe has no business exposing the schema.
+ * Returns every registered worker with its interval, last run, duration, consecutive error count, and the error text itself, plus the names of the stale ones. It reads no workspace's records and returns no tenant data, so it needs no session either.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security. With no secret configured the route answers 503 `TICK_DISABLED` rather than reporting anything.
+ * @summary Read the verbose background-worker snapshot
+ */
+export function useGetWorkerDiagnostics<TData = Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError = ErrorType<WorkerTickError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkerDiagnostics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetWorkerDiagnosticsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetWorkerDiagnosticsPostUrl = () => {
+
+
+
+
+  return `/api/internal/worker-diagnostics`
+}
+
+/**
+ * POST twin of `GET /internal/worker-diagnostics`, with identical authentication and payload, for schedulers and monitors that only send POST.
+ * @summary Read the verbose background-worker snapshot
+ */
+export const getWorkerDiagnosticsPost = async ( options?: Parameters<typeof customFetch>[1]): Promise<WorkerDiagnosticsResponse> => {
+
+  return customFetch<WorkerDiagnosticsResponse>(getGetWorkerDiagnosticsPostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetWorkerDiagnosticsPostMutationKey = () => ['getWorkerDiagnosticsPost'] as const;
+
+export const getGetWorkerDiagnosticsPostMutationOptions = <TError = ErrorType<WorkerTickError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getWorkerDiagnosticsPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof getWorkerDiagnosticsPost>>, TError,void, TContext> => {
+
+const mutationKey = getGetWorkerDiagnosticsPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof getWorkerDiagnosticsPost>>, void> = () => {
+
+
+          return  getWorkerDiagnosticsPost(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GetWorkerDiagnosticsPostMutationResult = NonNullable<Awaited<ReturnType<typeof getWorkerDiagnosticsPost>>>
+
+    export type GetWorkerDiagnosticsPostMutationError = ErrorType<WorkerTickError>
+
+
+    /**
+ * POST twin of `GET /internal/worker-diagnostics`, with identical authentication and payload, for schedulers and monitors that only send POST.
+ * @summary Read the verbose background-worker snapshot
+ */
+export const useGetWorkerDiagnosticsPost = <TError = ErrorType<WorkerTickError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getWorkerDiagnosticsPost>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof getWorkerDiagnosticsPost>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getGetWorkerDiagnosticsPostMutationOptions(options), queryClient);
+    }
 
 export const getSubscribeToPostEventsUrl = () => {
 

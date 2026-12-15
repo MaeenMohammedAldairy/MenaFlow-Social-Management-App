@@ -118,7 +118,10 @@ test("nothing arriving on WhatsApp is reported with the fixes that apply", () =>
 test("a healthy Meta inbound path reports both platforms and no issues", () => {
   const diagnostics = metaInboundDiagnostics(metaInput());
   assert.equal(diagnostics.deliveryConfirmed, true);
-  assert.deepEqual(diagnostics.inboxCountByPlatform, { facebook: 2, instagram: 1 });
+  assert.deepEqual(diagnostics.inboxCountByPlatform, {
+    facebook: 2,
+    instagram: 1,
+  });
   assert.deepEqual(diagnostics.autoReplyJobs, {
     queued: 1,
     completed: 2,
@@ -126,11 +129,14 @@ test("a healthy Meta inbound path reports both platforms and no issues", () => {
     skipped: 3,
     postponedByLimit: 0,
   });
-  assert.deepEqual(diagnostics.subscriptions.map((item) => item.platform), [
-    "facebook",
-    "instagram",
-  ]);
-  assert.equal(diagnostics.subscriptions[0].subscribedAt, "2026-11-24T02:20:00.000Z");
+  assert.deepEqual(
+    diagnostics.subscriptions.map((item) => item.platform),
+    ["facebook", "instagram"],
+  );
+  assert.equal(
+    diagnostics.subscriptions[0].subscribedAt,
+    "2026-11-24T02:20:00.000Z",
+  );
   assert.deepEqual(diagnostics.issues, []);
 });
 
@@ -163,7 +169,11 @@ test("Meta configuration gaps and failed subscriptions are surfaced separately",
 
 test("enabled settings with no events arriving is called out explicitly", () => {
   const diagnostics = metaInboundDiagnostics(
-    metaInput({ lastInboxItemAt: null, inboxItemCount: 0, inboxCountsByPlatform: [] }),
+    metaInput({
+      lastInboxItemAt: null,
+      inboxItemCount: 0,
+      inboxCountsByPlatform: [],
+    }),
   );
   assert.equal(diagnostics.deliveryConfirmed, false);
   assert.deepEqual(diagnostics.inboxCountByPlatform, {});
@@ -217,10 +227,7 @@ test("recorded attempts split 'never called' from 'called and refused'", () => {
     diagnostics.webhookAttempts.lastEvent,
     "WHATSAPP_WEBHOOK_IGNORED_EVENT",
   );
-  assert.equal(
-    diagnostics.webhookAttempts.lastAt,
-    "2026-11-24T03:45:00.000Z",
-  );
+  assert.equal(diagnostics.webhookAttempts.lastAt, "2026-11-24T03:45:00.000Z");
   assert.match(diagnostics.webhookAttempts.lastHint, /[\u0600-\u06FF]/);
 });
 
@@ -334,7 +341,8 @@ test("replies waiting on a limit are counted and explained", () => {
   // fault and a null code are just work in progress.
   assert.equal(diagnostics.autoReplyEvents.postponedByLimit, 2);
   const issue = diagnostics.issues.find(
-    (candidate) => candidate.code === "WHATSAPP_AUTO_REPLIES_POSTPONED_FOR_LIMIT",
+    (candidate) =>
+      candidate.code === "WHATSAPP_AUTO_REPLIES_POSTPONED_FOR_LIMIT",
   );
   assert.ok(issue);
   assert.equal(issue.severity, "warning");

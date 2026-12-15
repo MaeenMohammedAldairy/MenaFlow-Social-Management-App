@@ -3,10 +3,16 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../../../lib/db/src/connection-url.ts";
+import {
+  assertAllowedDatabaseUrl,
+  parseDatabaseUrl,
+} from "../../../lib/db/src/connection-url.ts";
 
 const { Pool } = pg;
-const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const apiRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 const repositoryRoot = path.resolve(apiRoot, "..", "..");
 const mediaRoot = path.resolve(apiRoot, "storage", "whatsapp");
 const batchSize = 25;
@@ -18,7 +24,12 @@ for (const envPath of [
   try {
     process.loadEnvFile(envPath);
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code !== "ENOENT") {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code !== "ENOENT"
+    ) {
       throw error;
     }
   }
@@ -53,7 +64,9 @@ function hash(value) {
 
 function objectPathFor(row, buffer) {
   const extension = path.extname(row.storage_path);
-  const safeExtension = /^\.[a-zA-Z0-9]{1,12}$/.test(extension) ? extension : ".bin";
+  const safeExtension = /^\.[a-zA-Z0-9]{1,12}$/.test(extension)
+    ? extension
+    : ".bin";
   const contentHash = hash(buffer);
   return [
     hash(row.workspace_id),
@@ -115,7 +128,9 @@ async function upload(objectPath, buffer, contentType) {
       }
       if (attempt === 4) throw error;
     }
-    await new Promise((resolve) => { setTimeout(resolve, 1_000 * 2 ** (attempt - 1)); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1_000 * 2 ** (attempt - 1));
+    });
   }
 }
 
@@ -126,7 +141,9 @@ try {
     const result = await pool.query(
       "SELECT COUNT(*)::int AS count FROM public.mena_whatsapp_message_media WHERE storage_provider = 'local' AND download_status = 'stored'",
     );
-    console.log(`Dry run: ${result.rows[0].count} local media records are eligible for migration.`);
+    console.log(
+      `Dry run: ${result.rows[0].count} local media records are eligible for migration.`,
+    );
   } else {
     let migrated = 0;
     while (true) {
@@ -145,16 +162,28 @@ try {
         const resolvedPath = assertInsideMediaRoot(row.storage_path, row.id);
         const buffer = await readFile(resolvedPath);
         const objectPath = objectPathFor(row, buffer);
-        await upload(objectPath, buffer, row.mime_type || "application/octet-stream");
+        await upload(
+          objectPath,
+          buffer,
+          row.mime_type || "application/octet-stream",
+        );
         let thumbnailPath = null;
         if (row.thumbnail_path) {
-          const resolvedThumbnailPath = assertInsideMediaRoot(row.thumbnail_path, row.id);
+          const resolvedThumbnailPath = assertInsideMediaRoot(
+            row.thumbnail_path,
+            row.id,
+          );
           try {
             const thumbnail = await readFile(resolvedThumbnailPath);
             thumbnailPath = `${objectPath.slice(0, -path.extname(objectPath).length)}.thumb.webp`;
             await upload(thumbnailPath, thumbnail, "image/webp");
           } catch (error) {
-            if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
+            if (!(
+              error &&
+              typeof error === "object" &&
+              "code" in error &&
+              error.code === "ENOENT"
+            )) {
               throw error;
             }
           }
@@ -166,17 +195,27 @@ try {
                updated_at = NOW()
            WHERE id = $3 AND workspace_id = $4 AND storage_provider = 'local'
              AND storage_path = $5`,
-          [objectPath, thumbnailPath, row.id, row.workspace_id, row.storage_path],
+          [
+            objectPath,
+            thumbnailPath,
+            row.id,
+            row.workspace_id,
+            row.storage_path,
+          ],
         );
         if (update.rowCount === 1) {
           migrated += 1;
           console.log(`Migrated media record ${row.id}.`);
         } else {
-          console.log(`Skipped media record ${row.id}; its storage record changed during migration.`);
+          console.log(
+            `Skipped media record ${row.id}; its storage record changed during migration.`,
+          );
         }
       }
     }
-    console.log(`Migration complete: ${migrated} records moved; local files were retained.`);
+    console.log(
+      `Migration complete: ${migrated} records moved; local files were retained.`,
+    );
   }
 } finally {
   await pool.end();

@@ -15,7 +15,10 @@ import {
 import { ensureSubscription } from "../lib/entitlement-store";
 import { entitlementsForRow } from "../lib/entitlements";
 import { logger } from "../lib/logger";
-import { computePlanChange } from "../lib/plan-change";
+import {
+  computePlanChange,
+  selfServicePaidPlansEnabled,
+} from "../lib/plan-change";
 import { getSubscriptionOverview } from "../lib/subscriptions";
 import { recoverExtractionQuotaPause } from "../lib/whatsapp-extraction-quota-recovery.ts";
 
@@ -91,6 +94,7 @@ router.post("/subscription/plan", requireWorkspace, async (req, res, next) => {
           aiGenerations: usage?.aiGenerations ?? 0,
         },
         now,
+        allowSelfServicePaid: selfServicePaidPlansEnabled(),
       });
       if (!change.ok) return { kind: "rejected" as const, change };
 
@@ -126,11 +130,21 @@ router.post("/subscription/plan", requireWorkspace, async (req, res, next) => {
       return;
     }
     if (outcome.kind === "rejected") {
-      res.status(outcome.change.code === "PLAN_UNKNOWN" ? 422 : 409).json({
+      // 402 for the one refusal that is about money: the plan exists and is
+      // not current, but this deployment collects no payment for it.
+      const status =
+        outcome.change.code === "PLAN_UNKNOWN"
+          ? 422
+          : outcome.change.code === "PLAN_PAID_REQUIRES_PAYMENT"
+            ? 402
+            : 409;
+      res.status(status).json({
         error:
           outcome.change.code === "PLAN_UNKNOWN"
             ? "الخطة غير معروفة."
-            : "هذه هي خطتك الحالية.",
+            : outcome.change.code === "PLAN_PAID_REQUIRES_PAYMENT"
+              ? "هذه الخطة تتطلب دفعة."
+              : "هذه هي خطتك الحالية.",
         code: outcome.change.code,
       });
       return;

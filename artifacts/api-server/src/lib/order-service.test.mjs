@@ -4,7 +4,10 @@ import { build } from "esbuild";
 
 async function loadOrderService({ txMock, notifyCalls }) {
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (target, key) => target[key] ?? `${name}.${String(key)}` });
+    new Proxy(
+      { __table: name },
+      { get: (target, key) => target[key] ?? `${name}.${String(key)}` },
+    );
   const tables = Object.fromEntries(
     [
       "menaMetaInboxItems",
@@ -19,7 +22,9 @@ async function loadOrderService({ txMock, notifyCalls }) {
   globalThis.__orderServiceTest = {
     db: { transaction: (fn) => fn(txMock) },
     tables,
-    notifyNewOrder: async (payload) => { notifyCalls.push(payload); },
+    notifyNewOrder: async (payload) => {
+      notifyCalls.push(payload);
+    },
   };
   const stubs = {
     "drizzle-orm": `export const and=(...a)=>a, eq=(...a)=>a, gt=(...a)=>a, inArray=(...a)=>a;`,
@@ -59,7 +64,11 @@ async function loadOrderService({ txMock, notifyCalls }) {
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, (args) => {
               const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              const hit = stubs[args.path]
+                ? args.path
+                : stubs[tail]
+                  ? tail
+                  : null;
               return hit ? { path: hit, namespace: "os-stub" } : undefined;
             });
             builder.onLoad({ filter: /.*/, namespace: "os-stub" }, (args) => ({
@@ -97,12 +106,23 @@ test("createWorkspaceOrder suppresses duplicate notification on idempotency repl
       select() {
         let tbl = "";
         const chain = {
-          from: (t) => { tbl = t.__table; return chain; },
+          from: (t) => {
+            tbl = t.__table;
+            return chain;
+          },
           where: () => chain,
           limit: () => chain,
           orderBy: () => chain,
           then: (resolve) => {
-            if (tbl === "menaOrders") return resolve([{ id: "ord-existing", customerName: "أحمد", total: "2000", currency: "YER" }]);
+            if (tbl === "menaOrders")
+              return resolve([
+                {
+                  id: "ord-existing",
+                  customerName: "أحمد",
+                  total: "2000",
+                  currency: "YER",
+                },
+              ]);
             return resolve([]);
           },
         };
@@ -110,7 +130,11 @@ test("createWorkspaceOrder suppresses duplicate notification on idempotency repl
       },
     },
   });
-  const replayResult = await replayService.createWorkspaceOrder(baseInput(), "u1", "ws1");
+  const replayResult = await replayService.createWorkspaceOrder(
+    baseInput(),
+    "u1",
+    "ws1",
+  );
   assert.equal(replayResult.order.id, "ord-existing");
   assert.equal(replayNotify.length, 0);
 
@@ -122,7 +146,10 @@ test("createWorkspaceOrder suppresses duplicate notification on idempotency repl
       select() {
         let tbl = "";
         const chain = {
-          from: (t) => { tbl = t.__table; return chain; },
+          from: (t) => {
+            tbl = t.__table;
+            return chain;
+          },
           where: () => chain,
           limit: () => chain,
           then: (resolve) => resolve(tbl === "products" ? [] : []),
@@ -144,13 +171,23 @@ test("createWorkspaceOrder suppresses duplicate notification on idempotency repl
       select() {
         let tbl = "";
         const chain = {
-          from: (t) => { tbl = t.__table; return chain; },
+          from: (t) => {
+            tbl = t.__table;
+            return chain;
+          },
           where: () => chain,
           limit: () => chain,
           then: (resolve) =>
             resolve(
               tbl === "products"
-                ? [{ id: "prod-1", availability: "in_stock", price: "1000", currency: "YER" }]
+                ? [
+                    {
+                      id: "prod-1",
+                      availability: "in_stock",
+                      price: "1000",
+                      currency: "YER",
+                    },
+                  ]
                 : [],
             ),
         };
@@ -159,7 +196,10 @@ test("createWorkspaceOrder suppresses duplicate notification on idempotency repl
       insert(tbl) {
         let inserted;
         const chain = {
-          values: (v) => { inserted = v; return chain; },
+          values: (v) => {
+            inserted = v;
+            return chain;
+          },
           onConflictDoNothing: () => chain,
           returning: async () =>
             Array.isArray(inserted)
@@ -170,7 +210,11 @@ test("createWorkspaceOrder suppresses duplicate notification on idempotency repl
       },
     },
   });
-  const createdResult = await createService.createWorkspaceOrder(baseInput(), "u1", "ws1");
+  const createdResult = await createService.createWorkspaceOrder(
+    baseInput(),
+    "u1",
+    "ws1",
+  );
   assert.equal(createdResult.order.total, "2000");
   assert.equal(createdNotify.length, 1);
   assert.equal(createdNotify[0].totalLabel, "2000 YER");

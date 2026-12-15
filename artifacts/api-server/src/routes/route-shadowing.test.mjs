@@ -49,9 +49,9 @@ function mountOrder() {
   const index = read("index.ts");
   const indexAliases = aliases(index);
   const productAliases = aliases(read("products.ts"));
-  const productMounts = [...read("products.ts").matchAll(
-    /router\.use\(\s*(\w+)\s*\)/g,
-  )];
+  const productMounts = [
+    ...read("products.ts").matchAll(/router\.use\(\s*(\w+)\s*\)/g),
+  ];
   const order = [];
   for (const match of index.matchAll(
     /router\.use\(\s*(?:"([^"]*)"\s*,\s*)?(\w+)\s*\)/g,
@@ -119,12 +119,20 @@ function captures(earlier, later) {
 }
 
 const order = mountOrder();
-const routes = order.flatMap((entry) => registrationsIn(entry.file, entry.prefix));
+const routes = order.flatMap((entry) =>
+  registrationsIn(entry.file, entry.prefix),
+);
 
 test("the mount order and route table are actually read", () => {
   // A scanner that silently found nothing would report "no conflicts" forever.
-  assert.ok(order.length > 10, `expected the mounted routers, got ${order.length}`);
-  assert.ok(routes.length > 50, `expected the route table, got ${routes.length}`);
+  assert.ok(
+    order.length > 10,
+    `expected the mounted routers, got ${order.length}`,
+  );
+  assert.ok(
+    routes.length > 50,
+    `expected the route table, got ${routes.length}`,
+  );
   assert.ok(
     routes.some((route) => route.routePath.startsWith("/owner/")),
     "the /owner prefix must be applied, not dropped",
@@ -155,7 +163,10 @@ test("the detector recognises the pair that shipped", () => {
     true,
   );
   assert.equal(
-    captures("/social/products/:id/verify", "/social/products/publish-jobs/retry"),
+    captures(
+      "/social/products/:id/verify",
+      "/social/products/publish-jobs/retry",
+    ),
     false,
     "differing literals must not be reported",
   );
@@ -170,6 +181,12 @@ test("the detector recognises the pair that shipped", () => {
     "a parameterised later has no known path to capture",
   );
   assert.equal(captures("/social/products/:id", "/social/products"), false);
-  assert.equal(captures("/social/products/:id", "/social/products/:id/changes"), false);
-  assert.equal(captures("/social/products/change-proposals", "/social/products/:id"), false);
+  assert.equal(
+    captures("/social/products/:id", "/social/products/:id/changes"),
+    false,
+  );
+  assert.equal(
+    captures("/social/products/change-proposals", "/social/products/:id"),
+    false,
+  );
 });

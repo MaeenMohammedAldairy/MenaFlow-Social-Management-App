@@ -1135,10 +1135,22 @@ function SettingsContent({
               </Text>
               {subscription.plans.map((plan) => {
                 const isCurrent = plan.id === subscription.planId;
+                // A paid plan cannot be activated without a payment, and this
+                // deployment has no provider; the server refuses with 402, so
+                // hide the affordance instead of handing the owner that error.
+                // The same rule the server applies: an open paid period is a
+                // tier change, not a new activation, so it stays available.
+                const hasOpenPaidPeriod =
+                  subscription.status === "active" &&
+                  subscription.source === "plan" &&
+                  Boolean(subscription.periodEnd);
                 const actionable =
                   Boolean(subscription.canManagePlan) &&
                   !isCurrent &&
-                  !changePlanMutation.isPending;
+                  !changePlanMutation.isPending &&
+                  (plan.id === "free" ||
+                    subscription.paymentAvailable ||
+                    hasOpenPaidPeriod);
                 const card = (
                   <>
                     <Text
@@ -1206,8 +1218,9 @@ function SettingsContent({
                   { color: colors.mutedForeground },
                 ]}
               >
-                يمكنك التبديل بين الخطط الآن فوراً؛ الفوترة والتحصيل يبدأان بعد
-                ربط بوابة الدفع.
+                {subscription.paymentAvailable
+                  ? "يمكنك التبديل بين الخطط الآن فوراً؛ الفوترة والتحصيل يبدأان بعد ربط بوابة الدفع."
+                  : "التبديل بين الخطط متاح للمالك فقط، والدفع غير مفعّل في هذه النسخة."}
               </Text>
             </>
           ) : null}

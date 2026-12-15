@@ -116,7 +116,10 @@ test("retries an empty long-lived-token result with the short-lived user token",
   assert.deepEqual(requestedTokens, ["long-user-token", "short-user-token"]);
   assert.equal(result.page?.id, "selected-page");
   assert.deepEqual(
-    result.attempts.map(({ tokenKind, pageCount }) => ({ tokenKind, pageCount })),
+    result.attempts.map(({ tokenKind, pageCount }) => ({
+      tokenKind,
+      pageCount,
+    })),
     [
       { tokenKind: "long_lived", pageCount: 0 },
       { tokenKind: "short_lived", pageCount: 1 },
@@ -234,7 +237,10 @@ test("captures an API rejection response without exposing its access token", () 
   const error = metaGraphErrorDetails(payload);
 
   assert.deepEqual(result.diagnostics, { hasData: true, pageCount: 0 });
-  assert.equal(error?.message, "Permissions error: pages_show_list is required");
+  assert.equal(
+    error?.message,
+    "Permissions error: pages_show_list is required",
+  );
   assert.equal(
     metaPageListFailureDetail(403, error),
     "HTTP 403 — Meta 200 — subcode 10 — Permissions error: pages_show_list is required",

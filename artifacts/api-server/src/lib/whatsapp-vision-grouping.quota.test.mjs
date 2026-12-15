@@ -101,7 +101,11 @@ mock.module("@workspace/db", {
     db: {
       select: (projection) => new Query(projection),
       insert: () => ({
-        values: (row) => ({ onConflictDoUpdate: async () => {savedReadings.push(row.fingerprint);} }),
+        values: (row) => ({
+          onConflictDoUpdate: async () => {
+            savedReadings.push(row.fingerprint);
+          },
+        }),
       }),
     },
     menaWhatsAppMessageMedia,
@@ -118,7 +122,14 @@ mock.module("./metered-ai-provider.ts", {
     resolveVisionGroupingMaxQuotaShare: () => 0.2,
     callMeteredAiProvider: async () => {
       meteredCalls += 1;
-      if (!meteredFailure) return {provider:"test", model:"stub", content:JSON.stringify({images:[{isProduct:true,category:"مشط"}]})};
+      if (!meteredFailure)
+        return {
+          provider: "test",
+          model: "stub",
+          content: JSON.stringify({
+            images: [{ isProduct: true, category: "مشط" }],
+          }),
+        };
       throw meteredFailure;
     },
   },
@@ -166,7 +177,9 @@ mock.module("./whatsapp-media-storage.ts", {
 mock.module("./whatsapp-sender-registry.ts", {
   namedExports: {
     getWhatsAppSenderAliasMap: async () => new Map(),
-    senderPolicyBlocksAutoLink: (sender, policies) => policies?.get(sender)?.trust === "muted" || policies?.get(sender)?.role === "buyer",
+    senderPolicyBlocksAutoLink: (sender, policies) =>
+      policies?.get(sender)?.trust === "muted" ||
+      policies?.get(sender)?.role === "buyer",
     getWhatsAppSenderPolicies: async () => new Map(),
   },
 });
@@ -561,45 +574,57 @@ test("counters that cannot be read leave the decision to the meter", async () =>
   storedHeadroom = null;
 });
 
-test('historical context never spends a new model call or downloads an old photo', async () => {
-  const { resetWhatsAppVisionGroupingState } = await import('./whatsapp-vision-grouping.ts');
+test("historical context never spends a new model call or downloads an old photo", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
   resetWhatsAppVisionGroupingState();
   state.media = [mediaRow];
   state.fingerprints = [];
   mediaReads = meteredCalls = 0;
   storedPause = storedHeadroom = preCallHeadroom = null;
   await runWhatsAppVisionGroupingForGroup({
-    ...scope, messages, mode: 'live', senderAliases: new Map(), cacheOnlyIds: new Set([mediaRow.messageId]),
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+    cacheOnlyIds: new Set([mediaRow.messageId]),
   });
   assert.equal(meteredCalls, 0);
   assert.equal(mediaReads, 0);
 });
 
-test('identical stored images in one pass use one read and one model slot', async () => {
-  const { resetWhatsAppVisionGroupingState } = await import('./whatsapp-vision-grouping.ts');
+test("identical stored images in one pass use one read and one model slot", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
   resetWhatsAppVisionGroupingState();
   savedReadings.length = 0;
-  state.media = [mediaRow, {...mediaRow,id:'copy',mediaIndex:1}];
+  state.media = [mediaRow, { ...mediaRow, id: "copy", mediaIndex: 1 }];
   state.fingerprints = [];
   mediaReads = meteredCalls = 0;
   meteredFailure = storedPause = storedHeadroom = preCallHeadroom = null;
   const result = await runWhatsAppVisionGroupingForGroup({
-    ...scope, messages, mode:'live', senderAliases:new Map(),
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
   });
-  assert.equal(mediaReads,1);
-  assert.equal(meteredCalls,1);
-  assert.equal(result.read,1);
-  assert.equal(result.reused,1);
-  assert.deepEqual(savedReadings.map(r=>r.origin),['provider','cache']);
+  assert.equal(mediaReads, 1);
+  assert.equal(meteredCalls, 1);
+  assert.equal(result.read, 1);
+  assert.equal(result.reused, 1);
+  assert.deepEqual(
+    savedReadings.map((r) => r.origin),
+    ["provider", "cache"],
+  );
   assert.ok(savedReadings[0].batchId);
-  assert.equal(savedReadings[0].batchSize,1);
-  assert.equal(savedReadings[1].batchSize,undefined);
-  assert.equal(savedReadings[1].batchId,undefined);
+  assert.equal(savedReadings[0].batchSize, 1);
+  assert.equal(savedReadings[1].batchSize, undefined);
+  assert.equal(savedReadings[1].batchId, undefined);
 });
 
-
 test("a refunded vision unit unblocks the running worker on the next quota recheck", async (t) => {
-  const { resetWhatsAppVisionGroupingState } = await import("./whatsapp-vision-grouping.ts");
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
   resetWhatsAppVisionGroupingState();
   let clock = Date.now();
   t.mock.method(Date, "now", () => clock);
@@ -607,60 +632,117 @@ test("a refunded vision unit unblocks the running worker on the next quota reche
   state.fingerprints = [];
   mediaReads = meteredCalls = 0;
   meteredFailure = storedPause = preCallHeadroom = null;
-  storedHeadroom = {used: 100, shareLimit: 100};
-  const run = () => runWhatsAppVisionGroupingForGroup({
-    ...scope, messages, mode: "live", senderAliases: new Map(),
-  });
+  storedHeadroom = { used: 100, shareLimit: 100 };
+  const run = () =>
+    runWhatsAppVisionGroupingForGroup({
+      ...scope,
+      messages,
+      mode: "live",
+      senderAliases: new Map(),
+    });
   await run();
   assert.equal(meteredCalls, 0);
-  storedHeadroom = {used: 99, shareLimit: 100};
+  storedHeadroom = { used: 99, shareLimit: 100 };
   clock += 5 * 60_000;
   await run();
   assert.equal(meteredCalls, 1);
 });
 
-test('shadow has no media reads, quota reservations or provider calls for uncached images', async () => {
-  const {resetWhatsAppVisionGroupingState} = await import('./whatsapp-vision-grouping.ts');
+test("shadow has no media reads, quota reservations or provider calls for uncached images", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
   resetWhatsAppVisionGroupingState();
-  state.media = [mediaRow]; state.fingerprints = [];
-  const before = [mediaReads,meteredCalls];
-  const result = await runWhatsAppVisionGroupingForGroup({...scope, messages, mode:'shadow',senderAliases:new Map()});
-  assert.deepEqual([mediaReads,meteredCalls], before);
-  assert.deepEqual(result.linked,[]);
+  state.media = [mediaRow];
+  state.fingerprints = [];
+  const before = [mediaReads, meteredCalls];
+  const result = await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "shadow",
+    senderAliases: new Map(),
+  });
+  assert.deepEqual([mediaReads, meteredCalls], before);
+  assert.deepEqual(result.linked, []);
 });
 
-test('concurrent passes cannot both buy a fingerprint for one hash', async () => {
-  const {resetWhatsAppVisionGroupingState} = await import('./whatsapp-vision-grouping.ts');
+test("concurrent passes cannot both buy a fingerprint for one hash", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
   resetWhatsAppVisionGroupingState();
-  state.media = [mediaRow]; state.fingerprints=[];
-  meteredCalls=0;
-  meteredFailure=storedPause=storedHeadroom=preCallHeadroom=null;
-  const pass=()=>runWhatsAppVisionGroupingForGroup({...scope,messages,mode:'live',senderAliases:new Map()});
-  await Promise.all([pass(),pass(),pass()]);
-  assert.equal(meteredCalls,1);
+  state.media = [mediaRow];
+  state.fingerprints = [];
+  meteredCalls = 0;
+  meteredFailure = storedPause = storedHeadroom = preCallHeadroom = null;
+  const pass = () =>
+    runWhatsAppVisionGroupingForGroup({
+      ...scope,
+      messages,
+      mode: "live",
+      senderAliases: new Map(),
+    });
+  await Promise.all([pass(), pass(), pass()]);
+  assert.equal(meteredCalls, 1);
 });
 
-test('buyer and muted images do not consume storage reads or paid grouping calls', async () => {
-  for (const policy of [{role:'buyer'}, {trust:'muted'}]) {
-    state.media = [{...mediaRow, workspaceId:'blocked-user',sha256:'5'.repeat(64), id:'blocked-media'}];
-    const before = [mediaReads,meteredCalls];
-    const budget = {remainingCalls:4};
-    const result = await runWhatsAppVisionGroupingForGroup({...scope, workspaceId:'blocked-user', messages,
-      mode:'live', senderAliases:new Map(),senderPolicies:new Map([['seller',policy]]),budget});
-    assert.equal(result.images,1);
-    assert.deepEqual([mediaReads,meteredCalls,budget.remainingCalls],[...before,4]);
+test("buyer and muted images do not consume storage reads or paid grouping calls", async () => {
+  for (const policy of [{ role: "buyer" }, { trust: "muted" }]) {
+    state.media = [
+      {
+        ...mediaRow,
+        workspaceId: "blocked-user",
+        sha256: "5".repeat(64),
+        id: "blocked-media",
+      },
+    ];
+    const before = [mediaReads, meteredCalls];
+    const budget = { remainingCalls: 4 };
+    const result = await runWhatsAppVisionGroupingForGroup({
+      ...scope,
+      workspaceId: "blocked-user",
+      messages,
+      mode: "live",
+      senderAliases: new Map(),
+      senderPolicies: new Map([["seller", policy]]),
+      budget,
+    });
+    assert.equal(result.images, 1);
+    assert.deepEqual(
+      [mediaReads, meteredCalls, budget.remainingCalls],
+      [...before, 4],
+    );
   }
 });
 
-test('one large album cannot crowd a second active supplier out of a paid batch', async () => {
-  const {resetWhatsAppVisionGroupingState} = await import('./whatsapp-vision-grouping.ts');
+test("one large album cannot crowd a second active supplier out of a paid batch", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
   resetWhatsAppVisionGroupingState();
   readIds.length = 0;
-  mediaReadError = meteredFailure = storedPause = storedHeadroom = preCallHeadroom = null;
+  mediaReadError =
+    meteredFailure =
+    storedPause =
+    storedHeadroom =
+    preCallHeadroom =
+      null;
   state.fingerprints = [];
-  const photos = Array.from({length:7},(_,i)=>({...messages[1],id:`m${i}`,
-    messageTimestamp:new Date(Date.now()-10000+i),senderId:i<6?'supplier-a':'supplier-b'}));
-  state.media = photos.map((m,i)=>({...mediaRow,id:`row-${i}`,messageId:m.id,sha256:String(i).repeat(64)}));
-  await runWhatsAppVisionGroupingForGroup({...scope,messages:photos,mode:'live',senderAliases:new Map(),budget:{remainingCalls:1}});
-  assert.deepEqual(readIds,['m0','m6','m1','m2']);
+  const photos = Array.from({ length: 7 }, (_, i) => ({
+    ...messages[1],
+    id: `m${i}`,
+    messageTimestamp: new Date(Date.now() - 10000 + i),
+    senderId: i < 6 ? "supplier-a" : "supplier-b",
+  }));
+  state.media = photos.map((m, i) => ({
+    ...mediaRow,
+    id: `row-${i}`,
+    messageId: m.id,
+    sha256: String(i).repeat(64),
+  }));
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages: photos,
+    mode: "live",
+    senderAliases: new Map(),
+    budget: { remainingCalls: 1 },
+  });
+  assert.deepEqual(readIds, ["m0", "m6", "m1", "m2"]);
 });

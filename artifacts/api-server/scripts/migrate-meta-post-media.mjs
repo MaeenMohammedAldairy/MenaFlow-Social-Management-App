@@ -1,7 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../../../lib/db/src/connection-url.ts";
+import {
+  assertAllowedDatabaseUrl,
+  parseDatabaseUrl,
+} from "../../../lib/db/src/connection-url.ts";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const apiRoot = path.resolve(scriptDir, "..");

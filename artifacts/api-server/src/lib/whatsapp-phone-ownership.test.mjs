@@ -117,7 +117,11 @@ test("multiple active workspaces on the same number still share the first instan
 test("joining a shared WhatsApp instance requires owning an active workspace on that number", () => {
   const existingRows = [
     { workspaceId: "ws-a", status: "connected", instanceName: "menaflow-a1" },
-    { workspaceId: "ws-stale", status: "disconnected", instanceName: "menaflow-old" },
+    {
+      workspaceId: "ws-stale",
+      status: "disconnected",
+      instanceName: "menaflow-old",
+    },
   ];
   // Unrelated tenant in ws-b cannot hijack ws-a's open session.
   assert.equal(

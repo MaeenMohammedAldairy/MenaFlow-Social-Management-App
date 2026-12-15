@@ -27,7 +27,10 @@ test("with no approved text the post carries exactly what the composer produced"
       "4,000 ريال يمني\n" +
       "متوفر",
   );
-  assert.equal(productPostText({ ...shelf, postText: "   " }), productPostText(shelf));
+  assert.equal(
+    productPostText({ ...shelf, postText: "   " }),
+    productPostText(shelf),
+  );
 });
 
 test("an approved text is published as approved, word for word", () => {
@@ -67,21 +70,33 @@ test("out of stock is not read as in stock", () => {
     "غير متوفر حالياً\n4,000 ريال يمني\nمتوفر",
   );
   assert.equal(
-    finalizeProductPostText("غير متوفر حالياً", { ...shelf, availability: "out_of_stock" }),
+    finalizeProductPostText("غير متوفر حالياً", {
+      ...shelf,
+      availability: "out_of_stock",
+    }),
     "غير متوفر حالياً\n4,000 ريال يمني",
   );
 });
 
 test("an unknown availability adds no line, and an empty draft stays empty", () => {
   assert.equal(
-    finalizeProductPostText("نص", { ...shelf, price: null, currency: null, availability: "unknown" }),
+    finalizeProductPostText("نص", {
+      ...shelf,
+      price: null,
+      currency: null,
+      availability: "unknown",
+    }),
     "نص",
   );
   assert.equal(finalizeProductPostText("   ", shelf), "");
 });
 
 test("the verdict refuses an empty text and a caption Instagram would truncate", () => {
-  const empty = validateProductPostText({ text: "  ", product: shelf, channels: ["facebook"] });
+  const empty = validateProductPostText({
+    text: "  ",
+    product: shelf,
+    channels: ["facebook"],
+  });
   assert.equal(empty.ok, false);
   assert.equal(empty.code, "PRODUCT_POST_TEXT_REQUIRED");
 
@@ -115,7 +130,11 @@ test("a text advertising another price is refused before it is published", () =>
 
   // No price in the text is allowed: a post may be a teaser.
   assert.equal(
-    validateProductPostText({ text: "متوفر الآن", product: shelf, channels: ["facebook"] }).ok,
+    validateProductPostText({
+      text: "متوفر الآن",
+      product: shelf,
+      channels: ["facebook"],
+    }).ok,
     true,
   );
   // The product's own price, in its own format, passes.
@@ -154,7 +173,11 @@ test("a text that contradicts the product's availability is refused", () => {
 test("the right availability, or none at all, passes", () => {
   const out = { ...shelf, availability: "out_of_stock" };
   assert.equal(
-    validateProductPostText({ text: "غير متوفر حالياً", product: out, channels: ["facebook"] }).ok,
+    validateProductPostText({
+      text: "غير متوفر حالياً",
+      product: out,
+      channels: ["facebook"],
+    }).ok,
     true,
   );
   assert.equal(
@@ -168,7 +191,11 @@ test("the right availability, or none at all, passes", () => {
   // Silence about availability is not a contradiction: a teaser post may say
   // nothing about stock, and the composer adds the line when it publishes one.
   assert.equal(
-    validateProductPostText({ text: "رف أنيق لحمّامك", product: out, channels: ["facebook"] }).ok,
+    validateProductPostText({
+      text: "رف أنيق لحمّامك",
+      product: out,
+      channels: ["facebook"],
+    }).ok,
     true,
   );
   // An unknown availability contradicts nothing.
@@ -186,12 +213,14 @@ test("spacing does not decide whether a text contradicts the stock state", () =>
   const out = { ...shelf, availability: "out_of_stock" };
   for (const text of ["غير متوفر", "غير  متوفر", "غير\nمتوفر"]) {
     assert.equal(
-      validateProductPostText({ text, product: out, channels: ["facebook"] }).ok,
+      validateProductPostText({ text, product: out, channels: ["facebook"] })
+        .ok,
       true,
       text,
     );
     assert.equal(
-      validateProductPostText({ text, product: shelf, channels: ["facebook"] }).code,
+      validateProductPostText({ text, product: shelf, channels: ["facebook"] })
+        .code,
       "PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH",
       text,
     );

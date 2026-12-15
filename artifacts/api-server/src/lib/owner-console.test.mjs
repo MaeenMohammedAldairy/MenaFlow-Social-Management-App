@@ -39,17 +39,28 @@ test("the console stays disabled until one access method is configured", () => {
 });
 
 test("short console tokens are ignored so a weak secret cannot enable access", () => {
-  assert.deepEqual(ownerConsoleTokens({ MENA_OWNER_CONSOLE_TOKEN: "short" }), []);
   assert.deepEqual(
-    ownerConsoleTokens({ MENA_OWNER_CONSOLE_TOKEN: `${longToken}, ${otherToken}` }),
+    ownerConsoleTokens({ MENA_OWNER_CONSOLE_TOKEN: "short" }),
+    [],
+  );
+  assert.deepEqual(
+    ownerConsoleTokens({
+      MENA_OWNER_CONSOLE_TOKEN: `${longToken}, ${otherToken}`,
+    }),
     [longToken, otherToken],
   );
 });
 
 test("console tokens are compared exactly and rotation lists keep working", () => {
   assert.equal(matchesOwnerConsoleToken(longToken, [longToken]), true);
-  assert.equal(matchesOwnerConsoleToken(otherToken, [longToken, otherToken]), true);
-  assert.equal(matchesOwnerConsoleToken("wrong".padEnd(32, "x"), [longToken]), false);
+  assert.equal(
+    matchesOwnerConsoleToken(otherToken, [longToken, otherToken]),
+    true,
+  );
+  assert.equal(
+    matchesOwnerConsoleToken("wrong".padEnd(32, "x"), [longToken]),
+    false,
+  );
   assert.equal(matchesOwnerConsoleToken("", [longToken]), false);
   assert.equal(matchesOwnerConsoleToken(longToken, []), false);
 });
@@ -119,8 +130,11 @@ test("access resolves for the token, for an allowlisted clerk user, or not at al
     false,
   );
   assert.equal(
-    resolveOwnerConsoleAccess({ userId: null, authorization: undefined, env: {} })
-      .mode,
+    resolveOwnerConsoleAccess({
+      userId: null,
+      authorization: undefined,
+      env: {},
+    }).mode,
     "disabled",
   );
 });
@@ -149,21 +163,40 @@ test("reporting windows fall back to 24 hours and clamp the rest", () => {
 });
 
 test("the usage period key matches the subscription usage table", () => {
-  assert.equal(ownerUsagePeriodKey(new Date("2026-01-09T10:00:00Z")), "2026-01");
-  assert.equal(ownerUsagePeriodKey(new Date("2026-12-31T23:00:00Z")), "2026-12");
+  assert.equal(
+    ownerUsagePeriodKey(new Date("2026-01-09T10:00:00Z")),
+    "2026-01",
+  );
+  assert.equal(
+    ownerUsagePeriodKey(new Date("2026-12-31T23:00:00Z")),
+    "2026-12",
+  );
 });
 
 test("auth failures expire after the window instead of accumulating forever", () => {
   let now = 1_000_000;
-  const tracker = createAuthAttemptTracker({ now: () => now, maxFailures: 3, windowMs: 1_000, blockMs: 5_000 });
+  const tracker = createAuthAttemptTracker({
+    now: () => now,
+    maxFailures: 3,
+    windowMs: 1_000,
+    blockMs: 5_000,
+  });
   tracker.recordFailure("ip-1");
   tracker.recordFailure("ip-1");
   now += 1_001;
   assert.equal(tracker.isBlocked("ip-1"), false);
   assert.equal(tracker.size, 0, "expired sub-threshold entry must be removed");
-  assert.equal(tracker.recordFailure("ip-1"), false, "count restarts after the window");
+  assert.equal(
+    tracker.recordFailure("ip-1"),
+    false,
+    "count restarts after the window",
+  );
   assert.equal(tracker.recordFailure("ip-1"), false);
-  assert.equal(tracker.recordFailure("ip-1"), true, "third failure inside window blocks");
+  assert.equal(
+    tracker.recordFailure("ip-1"),
+    true,
+    "third failure inside window blocks",
+  );
   assert.equal(tracker.isBlocked("ip-1"), true);
   now += 5_001;
   assert.equal(tracker.isBlocked("ip-1"), false, "block expires");
@@ -172,12 +205,20 @@ test("auth failures expire after the window instead of accumulating forever", ()
 
 test("auth tracker stays bounded under many distinct source IPs", () => {
   let now = 0;
-  const tracker = createAuthAttemptTracker({ now: () => now, maxKeys: 5, windowMs: 10_000 });
+  const tracker = createAuthAttemptTracker({
+    now: () => now,
+    maxKeys: 5,
+    windowMs: 10_000,
+  });
   for (let i = 0; i < 50; i += 1) tracker.recordFailure(`ip-${i}`);
   assert.equal(tracker.size, 5);
   now += 20_000;
   tracker.recordFailure("fresh");
-  assert.equal(tracker.size, 1, "expired entries are pruned before evicting live ones");
+  assert.equal(
+    tracker.size,
+    1,
+    "expired entries are pruned before evicting live ones",
+  );
   tracker.clear("fresh");
   assert.equal(tracker.size, 0);
 });

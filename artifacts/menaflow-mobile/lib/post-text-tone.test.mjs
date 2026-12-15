@@ -52,12 +52,17 @@ test("the picker has no duplicate chips and a default that is one of them", () =
   assert.equal(new Set(offered).size, offered.length, "duplicate tone chip");
   const fallback = /useState<ProductPostTone>\("([a-z]+)"\)/.exec(modal);
   assert.ok(fallback, "the picker has no explicit default");
-  assert.ok(offered.includes(fallback[1]), `default ${fallback[1]} is not offered`);
+  assert.ok(
+    offered.includes(fallback[1]),
+    `default ${fallback[1]} is not offered`,
+  );
 });
 
 test("every tone carries a label a merchant can read", () => {
   const block = /const POST_TEXT_TONES[\s\S]*?\];/.exec(modal)[0];
-  const pairs = [...block.matchAll(/value:\s*"([a-z]+)",\s*label:\s*"([^"]+)"/g)];
+  const pairs = [
+    ...block.matchAll(/value:\s*"([a-z]+)",\s*label:\s*"([^"]+)"/g),
+  ];
   assert.equal(pairs.length, modalTones().length, "a tone chip has no label");
   for (const [, tone, label] of pairs) {
     assert.ok(label.trim().length > 0, `${tone} has an empty label`);

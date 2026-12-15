@@ -18,7 +18,13 @@
  *    not refused; the counters decide at the next operation.
  *  - To a paid plan without an open period (trial, free, or an expired
  *    period): a new calendar-month period starts now, marked `self_service`
- *    so it never reads as an operator-recorded transfer.
+ *    so it never reads as an operator-recorded transfer — and only when the
+ *    deployment has explicitly allowed it. There is no payment provider here,
+ *    so the default is to refuse a paid activation a merchant can grant
+ *    himself; `MENA_ENABLE_SELF_SERVICE_PAID_PLANS` is the operator's opt-in
+ *    for an arrangement settled offline. Switching between two paid plans
+ *    inside an already-paid period is never gated: that is a change of tier,
+ *    not a new entitlement.
  *
  * Everything here is pure so the rules can be read and tested on their own.
  */
@@ -44,9 +50,18 @@ export interface PlanChangeInput {
   usage: PlanChangeUsage;
   /** Injectable so a test can pin the period it is asserting. */
   now?: Date;
+  /**
+   * Whether this deployment permits a *new* paid period to start without a
+   * payment. Injected from the environment by the route; the rules below are
+   * the same either way, only the gate moves.
+   */
+  allowSelfServicePaid?: boolean;
 }
 
-export type PlanChangeErrorCode = "PLAN_UNKNOWN" | "PLAN_ALREADY_ACTIVE";
+export type PlanChangeErrorCode =
+  | "PLAN_UNKNOWN"
+  | "PLAN_ALREADY_ACTIVE"
+  | "PLAN_PAID_REQUIRES_PAYMENT";
 
 export interface PlanChangePatch {
   planId: PlanId;
@@ -73,6 +88,22 @@ export type PlanChangeResult =
 
 /** A month is a calendar month: 31 Jan + one month is 28/29 Feb, not 3 March. */
 export const SELF_SERVICE_PERIOD_MONTHS = 1;
+
+/**
+ * Whether a merchant may start a paid period without paying.
+ *
+ * Read here rather than in the route so the policy stays pure and testable, the
+ * same shape as `resolveVisionGroupingMaxQuotaShare`. Default is off: the
+ * entitlement a paid plan grants is worth real money, and nothing in this
+ * deployment collects it.
+ */
+export function selfServicePaidPlansEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return ["1", "true", "yes"].includes(
+    (env.MENA_ENABLE_SELF_SERVICE_PAID_PLANS ?? "").trim().toLowerCase(),
+  );
+}
 
 export function computePlanChange(input: PlanChangeInput): PlanChangeResult {
   const now = input.now ?? new Date();
@@ -141,6 +172,18 @@ export function computePlanChange(input: PlanChangeInput): PlanChangeResult {
         providerSubscriptionId: input.row.providerSubscriptionId,
       },
       usageExceedsNewLimit,
+    };
+  }
+
+  if (!input.allowSelfServicePaid) {
+    // No open paid period and no payment: the only honest answer is to refuse.
+    // The alternative — granting the plan and hoping an invoice follows — is
+    // how a workspace ends up with an entitlement nobody paid for.
+    return {
+      ok: false,
+      code: "PLAN_PAID_REQUIRES_PAYMENT",
+      message:
+        "A paid plan needs a payment. Set MENA_ENABLE_SELF_SERVICE_PAID_PLANS only when payments are settled outside the app.",
     };
   }
 

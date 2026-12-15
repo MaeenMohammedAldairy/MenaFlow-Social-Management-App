@@ -18,7 +18,10 @@ import { fileURLToPath } from "node:url";
  * tests inside the workspace always resolve missing externals from the repo's
  * own `node_modules`, so only an isolated boot catches a missing runtime package.
  */
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 const ONE_BY_ONE_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
@@ -44,7 +47,9 @@ async function freePort() {
     server.listen(0, "127.0.0.1", resolve);
   });
   const { port } = server.address();
-  await new Promise((resolve) => {server.close(resolve)});
+  await new Promise((resolve) => {
+    server.close(resolve);
+  });
   return port;
 }
 
@@ -61,20 +66,34 @@ test(
       stdio: "pipe",
     });
     const deployed = path.join(temp, "deployed");
-    pnpmCommand(["--filter", "@workspace/api-server", "deploy", "--prod", deployed], {
-      cwd: repoRoot,
-      stdio: "pipe",
-    });
+    pnpmCommand(
+      ["--filter", "@workspace/api-server", "deploy", "--prod", deployed],
+      {
+        cwd: repoRoot,
+        stdio: "pipe",
+      },
+    );
 
     const runtimeApi = path.join(temp, "runtime", "artifacts", "api-server");
-    cpSync(path.join(repoRoot, "artifacts/api-server/dist"), path.join(runtimeApi, "dist"), {
-      recursive: true,
-    });
-    cpSync(path.join(deployed, "node_modules"), path.join(runtimeApi, "node_modules"), {
-      recursive: true,
-      verbatimSymlinks: true,
-    });
-    assert.ok(!existsSync(path.join(runtimeApi, "src")), "runtime must not carry the source tree");
+    cpSync(
+      path.join(repoRoot, "artifacts/api-server/dist"),
+      path.join(runtimeApi, "dist"),
+      {
+        recursive: true,
+      },
+    );
+    cpSync(
+      path.join(deployed, "node_modules"),
+      path.join(runtimeApi, "node_modules"),
+      {
+        recursive: true,
+        verbatimSymlinks: true,
+      },
+    );
+    assert.ok(
+      !existsSync(path.join(runtimeApi, "src")),
+      "runtime must not carry the source tree",
+    );
 
     execFileSync(
       process.execPath,
@@ -89,29 +108,44 @@ test(
 
     const port = await freePort();
     let logs = "";
-    const child = spawn(process.execPath, [path.join(runtimeApi, "dist", "index.mjs")], {
-      cwd: path.join(temp, "runtime"),
-      env: {
-        PATH: process.env.PATH,
-        NODE_ENV: "production",
-        PORT: String(port),
-        DATABASE_URL: "postgresql://user:pass@unreachable.invalid.supabase.co:5432/postgres",
-        DB_CONNECTION_TIMEOUT_MS: "200",
-        CLERK_SECRET_KEY: "sk_test_runtime_smoke_secret_key",
-        CLERK_PUBLISHABLE_KEY: "pk_test_cns21lY2FsLmNsZXJrLmFjY291bnRzLmRldiQ",
-        MENA_ALLOW_CLERK_TEST_KEYS_IN_PRODUCTION: "true",
-        ENCRYPTION_KEY: "runtime-smoke-encryption-key-32-chars!!",
-        MENA_CORS_ORIGINS: "https://app.example.com",
-        SUPABASE_URL: "https://project-ref.supabase.co",
-        SUPABASE_SERVICE_ROLE_KEY: "runtime-smoke-service-role-key",
-        SUPABASE_STORAGE_BUCKET: "whatsapp-media",
+    const child = spawn(
+      process.execPath,
+      [path.join(runtimeApi, "dist", "index.mjs")],
+      {
+        cwd: path.join(temp, "runtime"),
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "production",
+          PORT: String(port),
+          DATABASE_URL:
+            "postgresql://user:pass@unreachable.invalid.supabase.co:5432/postgres",
+          DB_CONNECTION_TIMEOUT_MS: "200",
+          CLERK_SECRET_KEY: "sk_test_runtime_smoke_secret_key",
+          CLERK_PUBLISHABLE_KEY:
+            "pk_test_cns21lY2FsLmNsZXJrLmFjY291bnRzLmRldiQ",
+          MENA_ALLOW_CLERK_TEST_KEYS_IN_PRODUCTION: "true",
+          ENCRYPTION_KEY: "runtime-smoke-encryption-key-32-chars!!",
+          MENA_CORS_ORIGINS: "https://app.example.com",
+          SUPABASE_URL: "https://project-ref.supabase.co",
+          SUPABASE_SERVICE_ROLE_KEY: "runtime-smoke-service-role-key",
+          SUPABASE_STORAGE_BUCKET: "whatsapp-media",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
       },
-      stdio: ["ignore", "pipe", "pipe"],
+    );
+    child.stdout.on("data", (chunk) => {
+      logs += chunk;
     });
-    child.stdout.on("data", (chunk) => { logs += chunk; });
-    child.stderr.on("data", (chunk) => { logs += chunk; });
-    const exited = new Promise((resolve) => {child.once("exit", (code, signal) => resolve({ code, signal }))});
-    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
+    child.stderr.on("data", (chunk) => {
+      logs += chunk;
+    });
+    const exited = new Promise((resolve) => {
+      child.once("exit", (code, signal) => resolve({ code, signal }));
+    });
+    t.after(() => {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+    });
 
     const deadline = Date.now() + 15_000;
     let healthy = false;
@@ -128,15 +162,26 @@ test(
       } catch {
         // Listener not up yet.
       }
-      await new Promise((resolve) => {setTimeout(resolve, 100)});
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
     }
-    assert.ok(healthy, `isolated production bundle did not become healthy.\nLogs:\n${logs}`);
+    assert.ok(
+      healthy,
+      `isolated production bundle did not become healthy.\nLogs:\n${logs}`,
+    );
 
     child.kill("SIGTERM");
     const result = await Promise.race([
       exited,
-      new Promise((resolve) => {setTimeout(() => resolve({ code: null, signal: "TIMEOUT" }), 5_000)}),
+      new Promise((resolve) => {
+        setTimeout(() => resolve({ code: null, signal: "TIMEOUT" }), 5_000);
+      }),
     ]);
-    assert.deepEqual(result, { code: 0, signal: null }, `unclean shutdown.\nLogs:\n${logs}`);
+    assert.deepEqual(
+      result,
+      { code: 0, signal: null },
+      `unclean shutdown.\nLogs:\n${logs}`,
+    );
   },
 );

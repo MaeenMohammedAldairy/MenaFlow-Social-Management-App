@@ -68,9 +68,8 @@ mock.module("./logger.ts", {
   },
 });
 
-const { publishClaimedPost, summarizePublishResults } = await import(
-  "./post-publish.ts"
-);
+const { publishClaimedPost, summarizePublishResults } =
+  await import("./post-publish.ts");
 
 function claimedPost(overrides = {}) {
   return postRow({ status: "publishing", ...overrides });
@@ -119,7 +118,10 @@ test("the error names every channel that is not published, and only those", () =
   );
   assert.deepEqual(
     summarizePublishResults(["facebook", "instagram"], {
-      facebook: { status: "unknown", reason: "META_GRAPH_NETWORK_FAILED:media_publish" },
+      facebook: {
+        status: "unknown",
+        reason: "META_GRAPH_NETWORK_FAILED:media_publish",
+      },
       instagram: { status: "failed", reason: "Invalid parameter" },
     }),
     {
@@ -301,9 +303,10 @@ test("a channel outside this attempt that is not published keeps the post failed
   assert.equal(outcome.status, "failed");
   assert.equal(outcome.error, "instagram: PREVIOUS_RESULT_UNCERTAIN");
   assert.equal(row().status, "failed");
-  assert.deepEqual(alerts.map((alert) => alert.message), [
-    "instagram: PREVIOUS_RESULT_UNCERTAIN",
-  ]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.message),
+    ["instagram: PREVIOUS_RESULT_UNCERTAIN"],
+  );
 });
 
 test("channels are written with the outcome only when the caller says so", async () => {
@@ -348,9 +351,10 @@ test("an engine that throws fails the post, says why, and hands the error back",
   assert.deepEqual(row().publishResults, {
     facebook: { status: "published", postId: "facebook-1" },
   });
-  assert.deepEqual(alerts.map((alert) => alert.message), [
-    "META_GRAPH_NETWORK_FAILED:media_publish",
-  ]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.message),
+    ["META_GRAPH_NETWORK_FAILED:media_publish"],
+  );
 });
 
 test("the caller decides what a thrown error reads as", async () => {
@@ -368,15 +372,18 @@ test("the caller decides what a thrown error reads as", async () => {
 
   assert.equal(outcome.error, "تعذّر نشر المنشور على القنوات المحددة.");
   assert.equal(row().error, "تعذّر نشر المنشور على القنوات المحددة.");
-  assert.deepEqual(alerts.map((alert) => alert.message), [
-    "تعذّر نشر المنشور على القنوات المحددة.",
-  ]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.message),
+    ["تعذّر نشر المنشور على القنوات المحددة."],
+  );
 });
 
 test("an alert that cannot be sent does not change the outcome", async () => {
   const post = seed();
   plan = async ({ channels, onResult }) => {
-    const results = { facebook: { status: "failed", reason: "Invalid parameter" } };
+    const results = {
+      facebook: { status: "failed", reason: "Invalid parameter" },
+    };
     for (const channel of channels) await onResult(channel, results[channel]);
     return results;
   };

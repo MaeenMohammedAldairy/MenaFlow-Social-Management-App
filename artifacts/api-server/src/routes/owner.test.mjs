@@ -6,7 +6,10 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
   const routes = [];
   const middlewares = [];
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (target, key) => target[key] ?? `${name}.${String(key)}` });
+    new Proxy(
+      { __table: name },
+      { get: (target, key) => target[key] ?? `${name}.${String(key)}` },
+    );
   const tables = Object.fromEntries(
     [
       "clientErrorReports",
@@ -102,13 +105,20 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, (args) => {
               const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              const hit = stubs[args.path]
+                ? args.path
+                : stubs[tail]
+                  ? tail
+                  : null;
               return hit ? { path: hit, namespace: "owner-stub" } : undefined;
             });
-            builder.onLoad({ filter: /.*/, namespace: "owner-stub" }, (args) => ({
-              contents: stubs[args.path],
-              loader: "js",
-            }));
+            builder.onLoad(
+              { filter: /.*/, namespace: "owner-stub" },
+              (args) => ({
+                contents: stubs[args.path],
+                loader: "js",
+              }),
+            );
           },
         },
       ],
@@ -160,15 +170,31 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
             return Promise.resolve([{ activeTokens: 4 }]).then(resolve, reject);
           }
           if (fromTable === "pushNotificationOutbox") {
-            return Promise.resolve([{ queued: 2, failed24h: 1, unknown24h: 0 }]).then(resolve, reject);
+            return Promise.resolve([
+              { queued: 2, failed24h: 1, unknown24h: 0 },
+            ]).then(resolve, reject);
           }
           if (fromTable === "pushReceipts") {
-            return Promise.resolve([{ pending: 3, error24h: 1, expired24h: 2 }]).then(resolve, reject);
+            return Promise.resolve([
+              { pending: 3, error24h: 1, expired24h: 2 },
+            ]).then(resolve, reject);
           }
           if (fromTable === "workspaces") {
             return Promise.resolve([
-              { id: "ws-paid", name: "Paid Shop", createdAt: billingStart, createdBy: "u1", updatedAt: billingStart },
-              { id: "ws-free", name: "Free Shop", createdAt: billingStart, createdBy: "u2", updatedAt: billingStart },
+              {
+                id: "ws-paid",
+                name: "Paid Shop",
+                createdAt: billingStart,
+                createdBy: "u1",
+                updatedAt: billingStart,
+              },
+              {
+                id: "ws-free",
+                name: "Free Shop",
+                createdAt: billingStart,
+                createdBy: "u2",
+                updatedAt: billingStart,
+              },
             ]).then(resolve, reject);
           }
           if (fromTable === "workspaceSubscriptions") {
@@ -194,9 +220,24 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
           if (fromTable === "workspaceSubscriptionUsage") {
             capturedUsagePeriods.push(JSON.stringify(whereClause));
             return Promise.resolve([
-              { workspaceId: "ws-paid", periodKey: "billing:2026-11-18", aiGenerations: 42, postsCreated: 9 },
-              { workspaceId: "ws-paid", periodKey: "2026-12", aiGenerations: 0, postsCreated: 0 },
-              { workspaceId: "ws-free", periodKey: "2026-12", aiGenerations: 3, postsCreated: 1 },
+              {
+                workspaceId: "ws-paid",
+                periodKey: "billing:2026-11-18",
+                aiGenerations: 42,
+                postsCreated: 9,
+              },
+              {
+                workspaceId: "ws-paid",
+                periodKey: "2026-12",
+                aiGenerations: 0,
+                postsCreated: 0,
+              },
+              {
+                workspaceId: "ws-free",
+                periodKey: "2026-12",
+                aiGenerations: 3,
+                postsCreated: 1,
+              },
             ]).then(resolve, reject);
           }
           return Promise.resolve([]).then(resolve, reject);
@@ -214,7 +255,14 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
   // 1. /workspaces resolves billing:2026-11-18 for paid and 2026-12 for free
   const listRoute = routes.find((r) => r.path === "/workspaces");
   let listJson;
-  await listRoute.handler({ query: {} }, { json: (v) => { listJson = v; } });
+  await listRoute.handler(
+    { query: {} },
+    {
+      json: (v) => {
+        listJson = v;
+      },
+    },
+  );
   const paidItem = listJson.items.find((i) => i.id === "ws-paid");
   const freeItem = listJson.items.find((i) => i.id === "ws-free");
   assert.equal(paidItem.aiGenerations, 42);
@@ -225,10 +273,15 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
   // 2. /workspaces/:id returns the billing period key for the paid workspace
   const detailRoute = routes.find((r) => r.path === "/workspaces/:id");
   let detailJson;
-  await detailRoute.handler({ params: { id: "ws-paid" } }, {
-    status: () => ({ json: () => {} }),
-    json: (v) => { detailJson = v; },
-  });
+  await detailRoute.handler(
+    { params: { id: "ws-paid" } },
+    {
+      status: () => ({ json: () => {} }),
+      json: (v) => {
+        detailJson = v;
+      },
+    },
+  );
   assert.equal(detailJson.usage.period, "billing:2026-11-18");
   assert.equal(detailJson.usage.aiGenerations, 42);
   assert.equal(detailJson.grouping.processing.stored, 7);
@@ -237,7 +290,14 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
   // 3. /overview exposes push notification and Expo receipt health counters
   const overviewRoute = routes.find((r) => r.path === "/overview");
   let overviewJson;
-  await overviewRoute.handler({}, { json: (v) => { overviewJson = v; } });
+  await overviewRoute.handler(
+    {},
+    {
+      json: (v) => {
+        overviewJson = v;
+      },
+    },
+  );
   assert.deepEqual(overviewJson.push, {
     activeTokens: 4,
     outboxQueued: 2,
@@ -251,12 +311,22 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
   // 4. Auth gate returns 404 when disabled and 401 when rejected
   const disabledGate = await loadOwnerRouter({
     dbImpl,
-    accessResult: { allowed: false, mode: "disabled", reason: "disabled", userId: null },
+    accessResult: {
+      allowed: false,
+      mode: "disabled",
+      reason: "disabled",
+      userId: null,
+    },
   });
   let gateStatus = 0;
   disabledGate.middlewares[0](
     { ip: "127.0.0.1", get: () => undefined },
-    { status: (s) => { gateStatus = s; return { json: () => {}, set: () => ({ json: () => {} }) }; } },
+    {
+      status: (s) => {
+        gateStatus = s;
+        return { json: () => {}, set: () => ({ json: () => {} }) };
+      },
+    },
     () => {},
   );
   assert.equal(gateStatus, 404);
@@ -328,7 +398,8 @@ test("manual plan activation writes the plan and its audit row in one transactio
   });
 
   const route = routes.find(
-    (entry) => entry.method === "post" && entry.path === "/workspaces/:id/subscription",
+    (entry) =>
+      entry.method === "post" && entry.path === "/workspaces/:id/subscription",
   );
   assert.ok(route, "the activation route is missing");
 
@@ -387,7 +458,8 @@ test("an invalid activation is refused before anything is written", async () => 
     accessResult: { allowed: true, mode: "token", reason: "ok", userId: null },
   });
   const route = routes.find(
-    (entry) => entry.method === "post" && entry.path === "/workspaces/:id/subscription",
+    (entry) =>
+      entry.method === "post" && entry.path === "/workspaces/:id/subscription",
   );
 
   for (const body of [
@@ -457,13 +529,16 @@ test("activating over a paid period that still runs is refused instead of shorte
               return { where: () => ({ returning: async () => [] }) };
             },
           }),
-          insert: () => ({ values: () => ({ onConflictDoNothing: async () => {} }) }),
+          insert: () => ({
+            values: () => ({ onConflictDoNothing: async () => {} }),
+          }),
         }),
     },
     accessResult: { allowed: true, mode: "token", reason: "ok", userId: null },
   });
   const route = routes.find(
-    (entry) => entry.method === "post" && entry.path === "/workspaces/:id/subscription",
+    (entry) =>
+      entry.method === "post" && entry.path === "/workspaces/:id/subscription",
   );
 
   let status = 0;

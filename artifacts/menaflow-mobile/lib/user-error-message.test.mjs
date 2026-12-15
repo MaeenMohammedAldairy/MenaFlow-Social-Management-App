@@ -32,7 +32,10 @@ test("replaces TimeoutError and timeout strings with Arabic timeout copy", () =>
     "انتهت مهلة الاتصال بالخادم. أعد المحاولة بعد لحظات.",
   );
   assert.equal(
-    formatUserErrorMessage(new Error("The operation timed out"), "تعذر الإرسال."),
+    formatUserErrorMessage(
+      new Error("The operation timed out"),
+      "تعذر الإرسال.",
+    ),
     "انتهت مهلة الاتصال بالخادم. أعد المحاولة بعد لحظات.",
   );
 });
@@ -51,7 +54,12 @@ test("falls back to caller-provided Arabic copy for non-Arabic technical errors"
   );
 });
 
-test('an early abort is not reported as an expired server deadline', () => {
-  const error = Object.assign(new Error('Request aborted'), {name:'AbortError'});
-  assert.equal(formatUserErrorMessage(error,'خطأ'), 'انقطع الطلب قبل اكتماله. أعد المحاولة.');
+test("an early abort is not reported as an expired server deadline", () => {
+  const error = Object.assign(new Error("Request aborted"), {
+    name: "AbortError",
+  });
+  assert.equal(
+    formatUserErrorMessage(error, "خطأ"),
+    "انقطع الطلب قبل اكتماله. أعد المحاولة.",
+  );
 });

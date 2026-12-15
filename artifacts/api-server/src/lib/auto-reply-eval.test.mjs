@@ -54,7 +54,11 @@ function metaInput(overrides = {}) {
     isFirstCustomerMessage: true,
     platform: "facebook",
     kind: "message",
-    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    settings: {
+      language: "ar",
+      tone: "friendly_professional",
+      instructions: "",
+    },
     matchingProduct: PRODUCT,
     ...overrides,
   };
@@ -139,7 +143,11 @@ test("golden · Meta · the customer phone number never reaches the provider", a
       ],
       aiProvider: async (options) => {
         captured = options;
-        return { content: "الدفاية بسعر 6500 ريال.", model: "eval", provider: "openai" };
+        return {
+          content: "الدفاية بسعر 6500 ريال.",
+          model: "eval",
+          provider: "openai",
+        };
       },
     }),
   );
@@ -222,9 +230,7 @@ test("golden · Meta · ambiguous follow-up gets the understanding pass, then a 
               mention: "ـه",
               referenceForm: "pronoun",
               refersToEntityIndex: 0,
-              evidence: [
-                { turnIndex: 2, role: "customer", quote: "سعره" },
-              ],
+              evidence: [{ turnIndex: 2, role: "customer", quote: "سعره" }],
               confidence: 0.89,
             },
           ],
@@ -232,9 +238,7 @@ test("golden · Meta · ambiguous follow-up gets the understanding pass, then a 
             {
               description: "معرفة السعر",
               targetEntityIndex: 1,
-              evidence: [
-                { turnIndex: 2, role: "customer", quote: "كم سعره؟" },
-              ],
+              evidence: [{ turnIndex: 2, role: "customer", quote: "كم سعره؟" }],
               confidence: 0.91,
             },
           ],
@@ -335,7 +339,11 @@ test("golden · WhatsApp · the customer phone number never reaches the provider
     {
       aiProvider: async (options) => {
         captured = options;
-        return { content: "الدفاية بسعر 6500 ريال وهي متوفرة.", model: "eval", provider: "openai" };
+        return {
+          content: "الدفاية بسعر 6500 ريال وهي متوفرة.",
+          model: "eval",
+          provider: "openai",
+        };
       },
     },
   );

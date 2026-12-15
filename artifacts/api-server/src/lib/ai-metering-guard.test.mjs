@@ -54,6 +54,9 @@ test("the metered wrapper is what consumes workspace AI quota", () => {
     "utf8",
   );
 
-  assert.match(wrapper, /consumeSubscriptionUsage\(\s*workspaceId,\s*"aiGenerations"(?:,|\s*\))/);
+  assert.match(
+    wrapper,
+    /consumeSubscriptionUsage\(\s*workspaceId,\s*"aiGenerations"(?:,|\s*\))/,
+  );
   assert.match(wrapper, /releaseSubscriptionUsage\(/);
 });

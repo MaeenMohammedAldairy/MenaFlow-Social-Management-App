@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { computePlanChange } from "./plan-change.ts";
+import {
+  computePlanChange,
+  selfServicePaidPlansEnabled,
+} from "./plan-change.ts";
 
 /** A row as the route would read it: paid growth, period open, no trial. */
 const now = new Date("2026-12-14T12:00:00.000Z");
@@ -109,6 +112,7 @@ test("a paid switch during a trial starts a self-service month from now", () => 
     targetPlanId: "starter",
     usage: { postsCreated: 40, aiGenerations: 500 },
     now,
+    allowSelfServicePaid: true,
   });
   assert.equal(result.ok, true);
   if (!result.ok) return;
@@ -202,6 +206,7 @@ test("a paid switch without an open period starts a fresh month", () => {
     targetPlanId: "starter",
     usage: { postsCreated: 499, aiGenerations: 499 },
     now,
+    allowSelfServicePaid: true,
   });
   assert.equal(expired.ok, true);
   if (!expired.ok) return;
@@ -219,6 +224,7 @@ test("a paid switch without an open period starts a fresh month", () => {
     targetPlanId: "growth",
     usage: { postsCreated: 400, aiGenerations: 400 },
     now,
+    allowSelfServicePaid: true,
   });
   assert.equal(fromFree.ok, true);
   if (!fromFree.ok) return;
@@ -231,8 +237,79 @@ test("a paid switch without an open period starts a fresh month", () => {
     targetPlanId: "starter",
     usage: noUsage,
     now,
+    allowSelfServicePaid: true,
   });
   assert.equal(pastDue.ok && pastDue.patch.paymentProvider, "self_service");
+});
+
+test("a paid plan without an open period is refused unless the deployment opts in", () => {
+  // Trial, free and an expired period all reach the same branch: none of them
+  // has paid, so none of them may become paid for free.
+  for (const row of [trialRow, freeRow, { ...growthRow, status: "past_due" }]) {
+    const refused = computePlanChange({
+      row,
+      targetPlanId: "starter",
+      usage: noUsage,
+      now,
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(
+      refused.ok === false && refused.code,
+      "PLAN_PAID_REQUIRES_PAYMENT",
+    );
+  }
+
+  // Opting in restores the self-service month; the rules themselves did not move.
+  const allowed = computePlanChange({
+    row: freeRow,
+    targetPlanId: "starter",
+    usage: noUsage,
+    now,
+    allowSelfServicePaid: true,
+  });
+  assert.equal(allowed.ok && allowed.patch.paymentProvider, "self_service");
+
+  // A switch between two paid plans inside an already-paid period is a change of
+  // tier, not a new entitlement, so the gate never applies to it.
+  const tierChange = computePlanChange({
+    row: growthRow,
+    targetPlanId: "starter",
+    usage: noUsage,
+    now,
+  });
+  assert.equal(tierChange.ok, true);
+});
+
+test("the opt-in reads the environment and defaults to off", () => {
+  assert.equal(selfServicePaidPlansEnabled({}), false);
+  assert.equal(
+    selfServicePaidPlansEnabled({ MENA_ENABLE_SELF_SERVICE_PAID_PLANS: "" }),
+    false,
+  );
+  assert.equal(
+    selfServicePaidPlansEnabled({ MENA_ENABLE_SELF_SERVICE_PAID_PLANS: "0" }),
+    false,
+  );
+  assert.equal(
+    selfServicePaidPlansEnabled({ MENA_ENABLE_SELF_SERVICE_PAID_PLANS: "1" }),
+    true,
+  );
+  assert.equal(
+    selfServicePaidPlansEnabled({
+      MENA_ENABLE_SELF_SERVICE_PAID_PLANS: " true ",
+    }),
+    true,
+  );
+  assert.equal(
+    selfServicePaidPlansEnabled({ MENA_ENABLE_SELF_SERVICE_PAID_PLANS: "yes" }),
+    true,
+  );
+  assert.equal(
+    selfServicePaidPlansEnabled({
+      MENA_ENABLE_SELF_SERVICE_PAID_PLANS: "TRUE",
+    }),
+    true,
+  );
 });
 
 test("the new period clamps to the end of the calendar month", () => {
@@ -241,6 +318,7 @@ test("the new period clamps to the end of the calendar month", () => {
     targetPlanId: "starter",
     usage: noUsage,
     now: new Date("2027-01-31T12:00:00.000Z"),
+    allowSelfServicePaid: true,
   });
   assert.equal(result.ok, true);
   if (!result.ok) return;

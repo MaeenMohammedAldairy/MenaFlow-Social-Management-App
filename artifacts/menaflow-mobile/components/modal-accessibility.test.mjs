@@ -20,7 +20,8 @@ const ROOT = new URL("..", import.meta.url);
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
-    if (entry === "node_modules" || entry === ".expo" || entry === ".git") continue;
+    if (entry === "node_modules" || entry === ".expo" || entry === ".git")
+      continue;
     const full = join(dir, entry);
     const info = statSync(full);
     if (info.isDirectory()) walk(full, out);
@@ -53,7 +54,8 @@ test("every Modal can be dismissed and keeps focus inside itself", () => {
     if (!source.includes("<Modal")) continue;
     for (const block of modalBlocks(source)) {
       const relative = file.slice(ROOT.pathname.length);
-      if (!block.includes("onRequestClose")) problems.push(`${relative}: no onRequestClose`);
+      if (!block.includes("onRequestClose"))
+        problems.push(`${relative}: no onRequestClose`);
       if (!block.includes("accessibilityViewIsModal")) {
         problems.push(`${relative}: no accessibilityViewIsModal`);
       }

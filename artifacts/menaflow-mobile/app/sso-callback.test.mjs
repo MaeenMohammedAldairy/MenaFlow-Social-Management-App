@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const routeSource = readFileSync(new URL("./sso-callback.tsx", import.meta.url), "utf8");
+const routeSource = readFileSync(
+  new URL("./sso-callback.tsx", import.meta.url),
+  "utf8",
+);
 const rootVercelPath = new URL("../../../vercel.json", import.meta.url);
 const nestedVercelPath = new URL("../vercel.json", import.meta.url);
 const vercelConfig = JSON.parse(readFileSync(rootVercelPath, "utf8"));
@@ -40,13 +43,25 @@ test("root vercel.json rewrites /sso-callback and SPA routes while nested vercel
   const spaCatchAll = vercelConfig.rewrites.find(({ source }) =>
     source.includes("_expo/"),
   );
-  assert.ok(spaCatchAll, "expected SPA fallback rewrite excluding _expo/ static assets");
+  assert.ok(
+    spaCatchAll,
+    "expected SPA fallback rewrite excluding _expo/ static assets",
+  );
   assert.equal(spaCatchAll.destination, "/");
   // The SPA fallback must not capture the API or the owner console: on a shared
   // domain it would answer /api/* with the app shell instead of the server.
   const spaPattern = new RegExp(`^${spaCatchAll.source.replace(/\$$/, "")}$`);
-  for (const apiPath of ["/api", "/api/internal/worker-tick", "/owner", "/owner/"]) {
-    assert.equal(spaPattern.test(apiPath), false, `${apiPath} must not be rewritten`);
+  for (const apiPath of [
+    "/api",
+    "/api/internal/worker-tick",
+    "/owner",
+    "/owner/",
+  ]) {
+    assert.equal(
+      spaPattern.test(apiPath),
+      false,
+      `${apiPath} must not be rewritten`,
+    );
   }
   assert.equal(spaPattern.test("/inbox"), true);
   assert.equal(spaPattern.test("/owners"), true);

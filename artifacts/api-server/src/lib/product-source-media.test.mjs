@@ -11,7 +11,8 @@ mock.module("@workspace/db", {
     productExtractionSources: {},
   },
 });
-const { selectWhatsAppProductMediaIds } = await import("./product-source-media.ts");
+const { selectWhatsAppProductMediaIds } =
+  await import("./product-source-media.ts");
 
 const workspaceId = "workspace-a";
 const t = Date.parse("2026-11-25T10:00:00.000Z");
@@ -42,9 +43,21 @@ test("1 - a stored source media becomes a product media reference", () => {
 
 test("2 - four messages with three stored images produce three unique ordered refs", () => {
   const rows = [
-    mediaRow({ mediaId: "m4", messageId: "msg4", messageTimestamp: new Date(t + 4000) }),
-    mediaRow({ mediaId: "m2", messageId: "msg2", messageTimestamp: new Date(t + 1000) }),
-    mediaRow({ mediaId: "m3", messageId: "msg3", messageTimestamp: new Date(t + 2000) }),
+    mediaRow({
+      mediaId: "m4",
+      messageId: "msg4",
+      messageTimestamp: new Date(t + 4000),
+    }),
+    mediaRow({
+      mediaId: "m2",
+      messageId: "msg2",
+      messageTimestamp: new Date(t + 1000),
+    }),
+    mediaRow({
+      mediaId: "m3",
+      messageId: "msg3",
+      messageTimestamp: new Date(t + 2000),
+    }),
   ];
   assert.deepEqual(
     selectWhatsAppProductMediaIds(
@@ -58,9 +71,11 @@ test("2 - four messages with three stored images produce three unique ordered re
 
 test("3 - pending media is never offered as a ready product image", () => {
   assert.deepEqual(
-    selectWhatsAppProductMediaIds([
-      mediaRow({ downloadStatus: "pending" }),
-    ], ["message-1"], workspaceId),
+    selectWhatsAppProductMediaIds(
+      [mediaRow({ downloadStatus: "pending" })],
+      ["message-1"],
+      workspaceId,
+    ),
     [],
   );
 });
@@ -68,80 +83,143 @@ test("3 - pending media is never offered as a ready product image", () => {
 test("4 - failed media is excluded without mutating the source row", () => {
   const row = mediaRow({ downloadStatus: "failed", mediaId: "failed-media" });
   const snapshot = JSON.stringify(row);
-  assert.deepEqual(selectWhatsAppProductMediaIds([row], ["message-1"], workspaceId), []);
+  assert.deepEqual(
+    selectWhatsAppProductMediaIds([row], ["message-1"], workspaceId),
+    [],
+  );
   assert.equal(JSON.stringify(row), snapshot);
 });
 
 test("5 - media from another workspace is rejected", () => {
-  assert.deepEqual(selectWhatsAppProductMediaIds([
-    mediaRow({ mediaWorkspaceId: "workspace-b" }),
-    mediaRow({ mediaId: "valid", messageWorkspaceId: "workspace-b" }),
-  ], ["message-1"], workspaceId), []);
+  assert.deepEqual(
+    selectWhatsAppProductMediaIds(
+      [
+        mediaRow({ mediaWorkspaceId: "workspace-b" }),
+        mediaRow({ mediaId: "valid", messageWorkspaceId: "workspace-b" }),
+      ],
+      ["message-1"],
+      workspaceId,
+    ),
+    [],
+  );
 });
 
 test("6 - direct-message media cannot enter a group product", () => {
-  assert.deepEqual(selectWhatsAppProductMediaIds([
-    mediaRow({ groupId: null, groupJid: "120363012345678901@s.whatsapp.net" }),
-    mediaRow({ mediaId: "wrong-jid", groupJid: "120363012345678901@s.whatsapp.net" }),
-  ], ["message-1"], workspaceId), []);
+  assert.deepEqual(
+    selectWhatsAppProductMediaIds(
+      [
+        mediaRow({
+          groupId: null,
+          groupJid: "120363012345678901@s.whatsapp.net",
+        }),
+        mediaRow({
+          mediaId: "wrong-jid",
+          groupJid: "120363012345678901@s.whatsapp.net",
+        }),
+      ],
+      ["message-1"],
+      workspaceId,
+    ),
+    [],
+  );
 });
 
 test("7 - the same media id appearing twice is attached once", () => {
-  assert.deepEqual(selectWhatsAppProductMediaIds([
-    mediaRow(),
-    mediaRow({ mediaCreatedAt: new Date(t + 20_000) }),
-  ], ["message-1"], workspaceId), ["media-1"]);
+  assert.deepEqual(
+    selectWhatsAppProductMediaIds(
+      [mediaRow(), mediaRow({ mediaCreatedAt: new Date(t + 20_000) })],
+      ["message-1"],
+      workspaceId,
+    ),
+    ["media-1"],
+  );
 });
 
 test("8 - original message time wins over storage/insertion time", () => {
   const rows = [
     mediaRow({
-      mediaId: "stored-first", messageId: "msg-a",
+      mediaId: "stored-first",
+      messageId: "msg-a",
       messageTimestamp: new Date(t + 100),
       messageCreatedAt: new Date(t + 90_000),
       mediaCreatedAt: new Date(t + 95_000),
     }),
     mediaRow({
-      mediaId: "stored-later", messageId: "msg-b",
+      mediaId: "stored-later",
+      messageId: "msg-b",
       messageTimestamp: new Date(t + 200),
       messageCreatedAt: new Date(t),
       mediaCreatedAt: new Date(t),
     }),
   ];
-  assert.deepEqual(selectWhatsAppProductMediaIds(rows, ["msg-b", "msg-a"], workspaceId),
-    ["stored-first", "stored-later"]);
+  assert.deepEqual(
+    selectWhatsAppProductMediaIds(rows, ["msg-b", "msg-a"], workspaceId),
+    ["stored-first", "stored-later"],
+  );
 });
 
 test("9 - worker and create-draft share one resolver implementation", () => {
-  const worker = readFileSync("artifacts/api-server/src/lib/whatsapp-product-extraction.ts", "utf8");
-  const draft = readFileSync("artifacts/api-server/src/routes/product-extractions.ts", "utf8");
+  const worker = readFileSync(
+    "artifacts/api-server/src/lib/whatsapp-product-extraction.ts",
+    "utf8",
+  );
+  const draft = readFileSync(
+    "artifacts/api-server/src/routes/product-extractions.ts",
+    "utf8",
+  );
   const relink = worker.match(/resolveWhatsAppSourceMediaIds\(/g) ?? [];
-  assert.ok(relink.length >= 2, "worker create + late-media relink must use the resolver");
+  assert.ok(
+    relink.length >= 2,
+    "worker create + late-media relink must use the resolver",
+  );
   assert.ok(draft.includes("resolveWhatsAppSourceMediaIds({"));
 });
 
 test("9b - create-draft replay returns the existing product and relink shares the resolver", () => {
-  const draft = readFileSync("artifacts/api-server/src/routes/product-extractions.ts", "utf8");
-  const worker = readFileSync("artifacts/api-server/src/lib/whatsapp-product-extraction.ts", "utf8");
-  assert.ok(draft.includes('suggestion.status === "draft_created" && suggestion.productId'));
+  const draft = readFileSync(
+    "artifacts/api-server/src/routes/product-extractions.ts",
+    "utf8",
+  );
+  const worker = readFileSync(
+    "artifacts/api-server/src/lib/whatsapp-product-extraction.ts",
+    "utf8",
+  );
+  assert.ok(
+    draft.includes(
+      'suggestion.status === "draft_created" && suggestion.productId',
+    ),
+  );
   assert.ok(worker.includes("relinkCompletedExtractionMedia"));
-  const relinkSection = worker.slice(worker.indexOf("export async function relinkCompletedExtractionMedia"));
+  const relinkSection = worker.slice(
+    worker.indexOf("export async function relinkCompletedExtractionMedia"),
+  );
   assert.equal(
-    (relinkSection.match(/extractedData\}->>'media_relink_consent' = 'true'/g) ?? []).length,
+    (
+      relinkSection.match(
+        /extractedData\}->>'media_relink_consent' = 'true'/g,
+      ) ?? []
+    ).length,
     2,
     "both relinkCompletedExtractionMedia queries must match partial index mena_product_extraction_relink_consent_idx",
   );
 });
 
 test("10 - manual product creation is unchanged (no WhatsApp source requirement)", () => {
-  const source = readFileSync("artifacts/api-server/src/routes/product-management.ts", "utf8");
+  const source = readFileSync(
+    "artifacts/api-server/src/routes/product-management.ts",
+    "utf8",
+  );
   assert.ok(source.includes('updatedReason: "manual_create"'));
   assert.ok(!source.includes("resolveWhatsAppSourceMediaIds"));
 });
 
 test("11 - a failed image does not hide the other stored images", () => {
   const rows = [
-    mediaRow({ mediaId: "failed", downloadStatus: "failed", messageId: "msg-1" }),
+    mediaRow({
+      mediaId: "failed",
+      downloadStatus: "failed",
+      messageId: "msg-1",
+    }),
     mediaRow({ mediaId: "stored-a", messageId: "msg-1" }),
     mediaRow({ mediaId: "stored-b", messageId: "msg-2" }),
   ];
@@ -152,7 +230,10 @@ test("11 - a failed image does not hide the other stored images", () => {
 });
 
 test("12 - catalog API resolves WhatsApp refs and the product workspace renders mediaPreviews", () => {
-  const helpers = readFileSync("artifacts/api-server/src/routes/product-route-helpers.ts", "utf8");
+  const helpers = readFileSync(
+    "artifacts/api-server/src/routes/product-route-helpers.ts",
+    "utf8",
+  );
   const detailScreen = readFileSync(
     "artifacts/menaflow-mobile/components/products/ProductDetailScreen.tsx",
     "utf8",
@@ -169,8 +250,12 @@ test("12 - catalog API resolves WhatsApp refs and the product workspace renders 
     "artifacts/menaflow-mobile/components/products/ProductPublishModal.tsx",
     "utf8",
   );
-  assert.ok(helpers.includes('eq(menaWhatsAppMessageMedia.downloadStatus, "stored")'));
-  assert.ok(helpers.includes("eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)"));
+  assert.ok(
+    helpers.includes('eq(menaWhatsAppMessageMedia.downloadStatus, "stored")'),
+  );
+  assert.ok(
+    helpers.includes("eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)"),
+  );
   // Editing moved from ProductCatalogScreen's modal to /product/[id] & /product/new:
   // the workspace merges editor/API mediaPreviews and the shared gallery renders them.
   assert.match(
@@ -183,7 +268,10 @@ test("12 - catalog API resolves WhatsApp refs and the product workspace renders 
 });
 
 test("13 - removing a product image never removes the source media object", () => {
-  const management = readFileSync("artifacts/api-server/src/routes/product-management.ts", "utf8");
+  const management = readFileSync(
+    "artifacts/api-server/src/routes/product-management.ts",
+    "utf8",
+  );
   assert.ok(!management.includes("deleteMediaObject"));
   assert.ok(!management.includes("deleteProductMedia"));
   assert.ok(management.includes("...productInput,"));

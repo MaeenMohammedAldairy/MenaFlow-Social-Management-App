@@ -12,10 +12,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import {
-  installDrizzleMock,
-  installFakeDb,
-} from "./test-support/fake-db.mjs";
+import { installDrizzleMock, installFakeDb } from "./test-support/fake-db.mjs";
 
 await installDrizzleMock();
 const db = installFakeDb({ menaContentSettings: [] });

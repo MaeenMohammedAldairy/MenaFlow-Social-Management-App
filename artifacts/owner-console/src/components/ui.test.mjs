@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 
 import "../../test-support/register-tsx.mjs";
 import { withDom } from "../../test-support/dom.mjs";
-const { Badge, BarList, Card, Empty, Stat, StateNote } = await import("./ui.tsx");
+const { Badge, BarList, Card, Empty, Stat, StateNote } =
+  await import("./ui.tsx");
 
 async function renderNode(node) {
   const container = document.createElement("div");
@@ -17,7 +18,9 @@ async function renderNode(node) {
   return {
     container,
     async cleanup() {
-      await act(async () => { root.unmount(); });
+      await act(async () => {
+        root.unmount();
+      });
       container.remove();
     },
   };
@@ -27,11 +30,18 @@ test("Card renders title, hint, action, and alert tone", async () => {
   await withDom(async () => {
     const action = createElement("button", { type: "button" }, "تحديث");
     const view = await renderNode(
-      createElement(Card, { title: "العمال", hint: "كل ٣٠ ثانية", action, tone: "alert" }, "محتوى"),
+      createElement(
+        Card,
+        { title: "العمال", hint: "كل ٣٠ ثانية", action, tone: "alert" },
+        "محتوى",
+      ),
     );
     try {
       assert.equal(view.container.querySelector("h2").textContent, "العمال");
-      assert.match(view.container.querySelector("section").className, /border-amber-500\/40/);
+      assert.match(
+        view.container.querySelector("section").className,
+        /border-amber-500\/40/,
+      );
       assert.equal(view.container.querySelector("button").textContent, "تحديث");
       assert.match(view.container.textContent, /محتوى/);
     } finally {
@@ -58,13 +68,24 @@ test("Stat and Badge apply semantic tone classes", async () => {
       createElement(
         "div",
         null,
-        createElement(Stat, { label: "فشل", value: "3", hint: "آخر ساعة", tone: "bad" }),
+        createElement(Stat, {
+          label: "فشل",
+          value: "3",
+          hint: "آخر ساعة",
+          tone: "bad",
+        }),
         createElement(Badge, { tone: "good" }, "نشط"),
       ),
     );
     try {
-      assert.match(view.container.querySelector(".tabular").className, /text-rose-300/);
-      assert.match(view.container.querySelector("span.inline-flex").className, /text-emerald-300/);
+      assert.match(
+        view.container.querySelector(".tabular").className,
+        /text-rose-300/,
+      );
+      assert.match(
+        view.container.querySelector("span.inline-flex").className,
+        /text-emerald-300/,
+      );
       assert.match(view.container.textContent, /آخر ساعة/);
     } finally {
       await view.cleanup();
@@ -108,19 +129,27 @@ test("BarList shows empty label when empty and scales widths against the maximum
 test("StateNote prioritizes loading over error, shows error, or renders nothing", async () => {
   await withDom(async () => {
     const err = { message: "تعذّر التحميل" };
-    const loading = await renderNode(createElement(StateNote, { loading: true, error: err }));
+    const loading = await renderNode(
+      createElement(StateNote, { loading: true, error: err }),
+    );
     assert.equal(loading.container.textContent, "جارٍ التحميل…");
     await loading.cleanup();
 
-    const failed = await renderNode(createElement(StateNote, { loading: false, error: err }));
+    const failed = await renderNode(
+      createElement(StateNote, { loading: false, error: err }),
+    );
     assert.equal(failed.container.textContent, "تعذّر التحميل");
     await failed.cleanup();
 
-    const ok = await renderNode(createElement(StateNote, { loading: false, error: null }));
+    const ok = await renderNode(
+      createElement(StateNote, { loading: false, error: null }),
+    );
     assert.equal(ok.container.innerHTML, "");
     await ok.cleanup();
 
-    const empty = await renderNode(createElement(Empty, null, "لا توجد مساحات عمل"));
+    const empty = await renderNode(
+      createElement(Empty, null, "لا توجد مساحات عمل"),
+    );
     assert.equal(empty.container.textContent, "لا توجد مساحات عمل");
     await empty.cleanup();
   });

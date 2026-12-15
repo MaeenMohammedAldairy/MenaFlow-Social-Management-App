@@ -302,7 +302,10 @@ test("builds Gemini generateContent responseMimeType and responseSchema request 
   const mimeTypeOnlyBody = buildGeminiRequestBody({
     geminiResponseFormat: { text: { mimeType: "application/json" } },
   });
-  assert.equal(mimeTypeOnlyBody.generationConfig.responseMimeType, "application/json");
+  assert.equal(
+    mimeTypeOnlyBody.generationConfig.responseMimeType,
+    "application/json",
+  );
   assert.equal(mimeTypeOnlyBody.generationConfig.responseSchema, undefined);
   assert.throws(
     () =>
@@ -1152,10 +1155,7 @@ test("removes image-only text while preserving non-image answers", () => {
     "",
   );
   assert.equal(
-    finalizeMetaAutoReplyText(
-      "عذرا لاتتوفر صور لهذا المنتج حاليا",
-      true,
-    ),
+    finalizeMetaAutoReplyText("عذرا لاتتوفر صور لهذا المنتج حاليا", true),
     "",
   );
   assert.equal(
@@ -2216,10 +2216,7 @@ test("a workspace without AI budget pauses the reply instead of failing it", () 
     classifyMetaAutoReplyFailure("MISSING_AI_PROVIDER_KEY"),
     "skipped",
   );
-  assert.equal(
-    classifyMetaAutoReplyFailure("MISSING_OPENAI_KEY"),
-    "skipped",
-  );
+  assert.equal(classifyMetaAutoReplyFailure("MISSING_OPENAI_KEY"), "skipped");
   assert.equal(
     classifyMetaAutoReplyFailure("AI_MODEL_NAME_INVALID"),
     "skipped",
@@ -2233,7 +2230,10 @@ test("real delivery and provider failures still fail the job", () => {
     classifyMetaAutoReplyFailure("META_AUTO_REPLY_INVALID_RESPONSE"),
     "failed",
   );
-  assert.equal(classifyMetaAutoReplyFailure("META_AUTO_REPLY_FAILED"), "failed");
+  assert.equal(
+    classifyMetaAutoReplyFailure("META_AUTO_REPLY_FAILED"),
+    "failed",
+  );
   assert.equal(classifyMetaAutoReplyFailure(""), "failed");
 });
 
@@ -2249,7 +2249,10 @@ test("only paused or failed replies may be requeued", () => {
 });
 
 test("the Meta queue reads its own pause variable with the shared bounds", () => {
-  assert.equal(META_AUTO_REPLY_QUOTA_PAUSE_ENV_KEY, "META_AUTO_REPLY_QUOTA_PAUSE_MINUTES");
+  assert.equal(
+    META_AUTO_REPLY_QUOTA_PAUSE_ENV_KEY,
+    "META_AUTO_REPLY_QUOTA_PAUSE_MINUTES",
+  );
   assert.equal(metaAutoReplyLimitPauseMs({}), 30 * 60_000);
   assert.equal(
     metaAutoReplyLimitPauseMs({ META_AUTO_REPLY_QUOTA_PAUSE_MINUTES: "10" }),
@@ -2267,7 +2270,9 @@ test("the Meta queue reads its own pause variable with the shared bounds", () =>
   );
   // The WhatsApp variable must not leak into the Meta queue.
   assert.equal(
-    metaAutoReplyLimitPauseMs({ WHATSAPP_AUTO_REPLY_QUOTA_PAUSE_MINUTES: "100" }),
+    metaAutoReplyLimitPauseMs({
+      WHATSAPP_AUTO_REPLY_QUOTA_PAUSE_MINUTES: "100",
+    }),
     30 * 60_000,
   );
 });
@@ -2399,7 +2404,10 @@ test("clears search terms for browse queries and resolves feature/usage follow-u
     "تفاصيله؟",
   ]) {
     assert.equal(
-      metaPostSearchText(followUp, [...history, { role: "customer", text: followUp }]),
+      metaPostSearchText(followUp, [
+        ...history,
+        { role: "customer", text: followUp },
+      ]),
       "رف منظم",
       followUp,
     );
@@ -2426,14 +2434,8 @@ test("indexes meaningful 2-letter Arabic product nouns while skipping short part
       description: "تشحن عبر USB",
     },
   ];
-  assert.equal(
-    matchMetaAutoReplyProduct(catalog, "بكم. الرف")?.sku,
-    "SHELF-1",
-  );
-  assert.equal(
-    matchMetaAutoReplyProduct(catalog, "الولاعه")?.sku,
-    "LIGHTER-1",
-  );
+  assert.equal(matchMetaAutoReplyProduct(catalog, "بكم. الرف")?.sku, "SHELF-1");
+  assert.equal(matchMetaAutoReplyProduct(catalog, "الولاعه")?.sku, "LIGHTER-1");
 });
 
 test("matches verified structured facts without double-counting description text and exposes tied candidates", () => {
@@ -2461,13 +2463,11 @@ test("matches verified structured facts without double-counting description text
     },
   ];
   assert.equal(
-    matchMetaAutoReplyProduct(catalog, "عندكم شيء تايبسي مع كيبل مغناطيسي؟")?.sku,
+    matchMetaAutoReplyProduct(catalog, "عندكم شيء تايبسي مع كيبل مغناطيسي؟")
+      ?.sku,
     "L-1",
   );
-  assert.equal(
-    matchMetaAutoReplyProduct(catalog, "عندكم بالليزر؟"),
-    null,
-  );
+  assert.equal(matchMetaAutoReplyProduct(catalog, "عندكم بالليزر؟"), null);
 
   // Quoted verbatim features must not double-score over a product whose description holds the same text.
   const verbatimTie = resolveMetaAutoReplyProductMatch(
@@ -2505,7 +2505,10 @@ test("instructs model never to apologize for images unless customerRequestedImag
   );
   assert.match(instruction, /customerRequestedImages تساوي false/);
   assert.match(instruction, /فلا تذكر الصور ولا تعتذر عن عدم توفرها/);
-  assert.match(instruction, /role: "business" السابقة في conversation هي سياق محادثة فقط/);
+  assert.match(
+    instruction,
+    /role: "business" السابقة في conversation هي سياق محادثة فقط/,
+  );
   assert.match(instruction, /catalogProducts/);
   assert.match(instruction, /matchingProductCandidates/);
 
@@ -2539,32 +2542,16 @@ test("instructs model never to apologize for images unless customerRequestedImag
   assert.equal(serialized.isNewArrivalsQuery, true);
 });
 
-
 test("English requests like 'send me the price' are not image requests; real image requests still are", () => {
-  assert.equal(
-    requestedMetaProductImages("send me the price", []),
-    false,
-  );
-  assert.equal(
-    requestedMetaProductImages("show me the details", []),
-    false,
-  );
-  assert.equal(
-    requestedMetaProductImages("send me a photo of it", []),
-    true,
-  );
-  assert.equal(
-    requestedMetaProductImages("show me the pictures", []),
-    true,
-  );
+  assert.equal(requestedMetaProductImages("send me the price", []), false);
+  assert.equal(requestedMetaProductImages("show me the details", []), false);
+  assert.equal(requestedMetaProductImages("send me a photo of it", []), true);
+  assert.equal(requestedMetaProductImages("show me the pictures", []), true);
 });
 
 test("finalize keeps sentences that mix images with checkable facts", () => {
   assert.equal(
-    finalizeMetaAutoReplyText(
-      "السعر 6500 ريال وسأرسل لك الصور الآن.",
-      true,
-    ),
+    finalizeMetaAutoReplyText("السعر 6500 ريال وسأرسل لك الصور الآن.", true),
     "السعر 6500 ريال وسأرسل لك الصور الآن.",
   );
   assert.equal(
@@ -2574,10 +2561,8 @@ test("finalize keeps sentences that mix images with checkable facts", () => {
 });
 
 test("follow-up understanding resolves ambiguous references and falls back safely", async () => {
-  const {
-    attemptAutoReplyFollowUpUnderstanding,
-    isAutoReplyFollowUpMessage,
-  } = await import("./meta-auto-reply.ts");
+  const { attemptAutoReplyFollowUpUnderstanding, isAutoReplyFollowUpMessage } =
+    await import("./meta-auto-reply.ts");
   assert.equal(isAutoReplyFollowUpMessage("طيب كم سعره؟"), true);
   assert.equal(isAutoReplyFollowUpMessage("مرحبا"), false);
 
@@ -2655,9 +2640,7 @@ test("end to end: the reply path redacts secrets and withholds an invented price
   let captured = null;
   const withheld = await generateMetaAutoReply({
     workspaceId: "workspace-1",
-    context: [
-      { role: "customer", text: "سعره؟" },
-    ],
+    context: [{ role: "customer", text: "سعره؟" }],
     post: null,
     contactInfo: "",
     pageBusinessInfo: null,
@@ -2665,11 +2648,19 @@ test("end to end: the reply path redacts secrets and withholds an invented price
     isFirstCustomerMessage: false,
     platform: "facebook",
     kind: "message",
-    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    settings: {
+      language: "ar",
+      tone: "friendly_professional",
+      instructions: "",
+    },
     matchingProduct: product,
     aiProvider: async (options) => {
       captured = options;
-      return { content: "السعر 5200 ريال فقط.", model: "test", provider: "openai" };
+      return {
+        content: "السعر 5200 ريال فقط.",
+        model: "test",
+        provider: "openai",
+      };
     },
   });
   assert.match(withheld, /أؤكد|تقدر توضح/);
@@ -2688,14 +2679,25 @@ test("end to end: the reply path redacts secrets and withholds an invented price
     isFirstCustomerMessage: false,
     platform: "facebook",
     kind: "message",
-    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    settings: {
+      language: "ar",
+      tone: "friendly_professional",
+      instructions: "",
+    },
     matchingProduct: product,
     aiProvider: async (options) => {
       captured = options;
-      return { content: "السعر 6500 ريال وهي متوفرة.", model: "test", provider: "openai" };
+      return {
+        content: "السعر 6500 ريال وهي متوفرة.",
+        model: "test",
+        provider: "openai",
+      };
     },
   });
-  assert.equal(captured.openAiMessages[1].content.includes("967777123456"), false);
+  assert.equal(
+    captured.openAiMessages[1].content.includes("967777123456"),
+    false,
+  );
   assert.match(captured.openAiMessages[1].content, /6500/);
 });
 
@@ -2722,7 +2724,11 @@ test("end to end: a grounded reply passes through unchanged", async () => {
     isFirstCustomerMessage: false,
     platform: "facebook",
     kind: "message",
-    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    settings: {
+      language: "ar",
+      tone: "friendly_professional",
+      instructions: "",
+    },
     matchingProduct: product,
     aiProvider: async () => ({
       content: "السعر 6500 ريال وهي متوفرة.",

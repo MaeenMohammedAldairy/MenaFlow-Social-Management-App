@@ -164,6 +164,13 @@ export const menaWhatsAppGroups = pgTable(
       table.instanceName,
       table.parentGroupId,
     ),
+    // ON UPDATE CASCADE is deliberate, not a default left behind: the
+    // shared-instance migration renamed `instance_name` on the parent row
+    // (workspace id → phone number) and NO ACTION blocked that rename while
+    // child rows existed. Every WhatsApp FK in this folder carries the same
+    // clause for the same reason — see
+    // supabase/migrations/20261213220000_whatsapp_fk_on_update_cascade.sql and
+    // 20261214003601_whatsapp_group_fk_on_update_cascade.sql.
     foreignKey({
       columns: [table.workspaceId, table.instanceName],
       foreignColumns: [
@@ -171,12 +178,12 @@ export const menaWhatsAppGroups = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_groups_connection_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     foreignKey({
       columns: [table.parentGroupId, table.workspaceId, table.instanceName],
       foreignColumns: [table.id, table.workspaceId, table.instanceName],
       name: "mena_whatsapp_groups_parent_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_groups_kind_check",
       sql`${table.kind} IN ('community', 'announcement', 'group', 'unknown')`,
@@ -222,7 +229,7 @@ export const menaWhatsAppGroupJids = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_group_jids_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_group_jids_kind_check",
       sql`${table.kind} IN ('community', 'announcement', 'group', 'unknown')`,
@@ -341,7 +348,7 @@ export const menaWhatsAppDirectMessages = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_direct_messages_connection_fk",
-    }).onDelete("cascade"),
+    }).onDelete("cascade").onUpdate("cascade"),
     check(
       "mena_whatsapp_direct_messages_direction_check",
       sql`${table.direction} IN ('inbound', 'outbound')`,
@@ -455,7 +462,7 @@ export const menaWhatsAppDirectMessageMedia = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_direct_media_connection_fk",
-    }).onDelete("cascade"),
+    }).onDelete("cascade").onUpdate("cascade"),
     check(
       "mena_whatsapp_direct_media_index_check",
       sql`${table.mediaIndex} >= 0`,
@@ -531,7 +538,7 @@ export const menaWhatsAppGroupSelections = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_group_selections_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_group_selections_link_automation_check",
       sql`${table.linkAutomation} IN ('auto', 'suggest', 'manual')`,
@@ -591,7 +598,7 @@ export const menaWhatsAppSyncStates = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_sync_states_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
   ],
 );
 
@@ -669,7 +676,7 @@ export const menaWhatsAppMessages = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_messages_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_messages_media_group_source_check",
       sql`${table.mediaGroupSource} IS NULL OR ${table.mediaGroupSource} IN ('protocol_association', 'provider_album_container')`,
@@ -750,7 +757,7 @@ export const menaWhatsAppMessageMedia = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_message_media_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     index("mena_whatsapp_message_media_retry_idx").on(
       table.workspaceId,
       table.downloadStatus,

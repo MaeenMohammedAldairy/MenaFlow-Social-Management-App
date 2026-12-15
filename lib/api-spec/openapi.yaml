@@ -359,6 +359,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "402":
+          description: >-
+            The requested plan is paid and the workspace has no open paid period.
+            This deployment collects no payment, so a new paid period starts only
+            when MENA_ENABLE_SELF_SERVICE_PAID_PLANS is set; switching between two
+            paid plans inside an open period is not gated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "422":
           description: Unknown plan id
           content:
@@ -3641,7 +3651,27 @@ paths:
           description: Optional message category filter applied before pagination
           schema:
             type: string
-            enum: [all, actionable, media, image, video, album, text, processing, processed, issues, offers, unlinked, text_only, extracted, unanalyzed, failed, paused, waiting]
+            enum:
+              [
+                all,
+                actionable,
+                media,
+                image,
+                video,
+                album,
+                text,
+                processing,
+                processed,
+                issues,
+                offers,
+                unlinked,
+                text_only,
+                extracted,
+                unanalyzed,
+                failed,
+                paused,
+                waiting,
+              ]
         - name: additionalFilters
           in: query
           required: false
@@ -5001,6 +5031,72 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/WorkerTickError"
                   - $ref: "#/components/schemas/WorkerTickResponse"
+  /internal/worker-diagnostics:
+    get:
+      operationId: getWorkerDiagnostics
+      tags: [health]
+      summary: Read the verbose background-worker snapshot
+      description: >-
+        The counterpart of `GET /readyz`, which answers with no session and so
+        publishes no worker error text: a worker's `lastError` is a Drizzle
+        `Failed query: …` string, i.e. table and column names, and an
+        unauthenticated probe has no business exposing the schema.
+
+        Returns every registered worker with its interval, last run, duration,
+        consecutive error count, and the error text itself, plus the names of
+        the stale ones. It reads no workspace's records and returns no tenant
+        data, so it needs no session either.
+
+        Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or
+        `CRON_SECRET` when no dedicated name is configured), which is why it
+        carries no `bearerAuth` security. With no secret configured the route
+        answers 503 `TICK_DISABLED` rather than reporting anything.
+      responses:
+        "200":
+          description: The snapshot, error text included
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerDiagnosticsResponse"
+        "401":
+          description: No token, or a token that is not one of the configured secrets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickError"
+        "503":
+          description: The route is disabled because no secret is configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickError"
+    post:
+      operationId: getWorkerDiagnosticsPost
+      tags: [health]
+      summary: Read the verbose background-worker snapshot
+      description: >-
+        POST twin of `GET /internal/worker-diagnostics`, with identical
+        authentication and payload, for schedulers and monitors that only send
+        POST.
+      responses:
+        "200":
+          description: The snapshot, error text included
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerDiagnosticsResponse"
+        "401":
+          description: No token, or a token that is not one of the configured secrets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickError"
+        "503":
+          description: The route is disabled because no secret is configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickError"
   /posts/events:
     get:
       operationId: subscribeToPostEvents
@@ -6532,6 +6628,56 @@ components:
         action:
           type: string
           description: Remediation command shown when `missingSchema` is non-empty.
+    WorkerDiagnosticsResponse:
+      type: object
+      required: [workers, staleWorkers]
+      properties:
+        workers:
+          type: array
+          description: >-
+            One snapshot per worker loop in this process. Unlike the public
+            `/readyz`, each entry carries `lastError` and `lastErrorAt`: this
+            route is behind the worker-tick secret precisely because that text
+            is a Drizzle query string naming tables and columns.
+          items:
+            $ref: "#/components/schemas/WorkerSnapshot"
+        staleWorkers:
+          type: array
+          description: Names of loops that have missed several cycles.
+          items:
+            type: string
+    WorkerSnapshot:
+      type: object
+      required: [name, intervalMs, running, consecutiveErrors, stale]
+      properties:
+        name:
+          type: string
+        intervalMs:
+          type: integer
+        startedAt:
+          type: string
+          format: date-time
+        running:
+          type: boolean
+          description: True while a pass is in flight.
+        lastRunStartedAt:
+          type: string
+          format: date-time
+        lastRunFinishedAt:
+          type: string
+          format: date-time
+        lastRunDurationMs:
+          type: integer
+        consecutiveErrors:
+          type: integer
+        lastError:
+          type: string
+          description: The raw error text, including any database query it carried.
+        lastErrorAt:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
     WorkerTickResponse:
       type: object
       required:
@@ -6694,7 +6840,16 @@ components:
               type: integer
             remaining:
               type: integer
-          required: [visionGrouping, visionLimit, productExtraction, autoReply, content, unclassified, remaining]
+          required:
+            [
+              visionGrouping,
+              visionLimit,
+              productExtraction,
+              autoReply,
+              content,
+              unclassified,
+              remaining,
+            ]
         channels:
           type: integer
       required: [postsCreated, aiGenerations, channels]
@@ -6718,8 +6873,16 @@ components:
         canManagePlan:
           type: boolean
           description: True when the current member is the workspace owner and may switch plans.
+        source:
+          type: string
+          enum: [trial, plan, free]
+          description: Where today's limits come from. `plan` means an open paid period, so a switch to another paid plan is a tier change rather than a new paid activation.
         periodKey:
           type: string
+        periodStart:
+          type: string
+          format: date-time
+          nullable: true
         periodEnd:
           type: string
           format: date-time
@@ -6737,7 +6900,9 @@ components:
         - trialEndsAt
         - paymentAvailable
         - canManagePlan
+        - source
         - periodKey
+        - periodStart
         - periodEnd
         - usage
         - plans
@@ -8548,7 +8713,16 @@ components:
             processing:
               type: object
               description: Group messages received in 24 hours and image fingerprint coverage and latency.
-              required: [received, stored, failed, pending, analyzed, oldestSeconds, p95Seconds]
+              required:
+                [
+                  received,
+                  stored,
+                  failed,
+                  pending,
+                  analyzed,
+                  oldestSeconds,
+                  p95Seconds,
+                ]
               properties:
                 received: { type: integer }
                 stored: { type: integer }

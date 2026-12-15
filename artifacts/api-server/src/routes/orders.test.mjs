@@ -5,7 +5,10 @@ import { build } from "esbuild";
 async function loadOrdersRouter({ summaryRow, orderRows, createOutcome }) {
   const routes = [];
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (t, k) => t[k] ?? `${name}.${String(k)}` });
+    new Proxy(
+      { __table: name },
+      { get: (t, k) => t[k] ?? `${name}.${String(k)}` },
+    );
   const tables = Object.fromEntries(
     [
       "menaMetaInboxItems",
@@ -25,7 +28,10 @@ async function loadOrdersRouter({ summaryRow, orderRows, createOutcome }) {
       let tbl = "";
       const currentCall = ++selectIndex;
       const chain = {
-        from: (t) => { tbl = t.__table; return chain; },
+        from: (t) => {
+          tbl = t.__table;
+          return chain;
+        },
         where: () => chain,
         orderBy: () => chain,
         limit: () => chain,
@@ -86,7 +92,11 @@ async function loadOrdersRouter({ summaryRow, orderRows, createOutcome }) {
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, (args) => {
               const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              const hit = stubs[args.path]
+                ? args.path
+                : stubs[tail]
+                  ? tail
+                  : null;
               return hit ? { path: hit, namespace: "or-stub" } : undefined;
             });
             builder.onLoad({ filter: /.*/, namespace: "or-stub" }, (args) => ({
@@ -110,35 +120,80 @@ function makeRes() {
   return {
     statusCode: 200,
     body: undefined,
-    status(c) { this.statusCode = c; return this; },
-    json(b) { this.body = b; return this; },
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
   };
 }
 
 test("orders routes validate filters/cursors and map createWorkspaceOrder domain errors", async () => {
   const routes = await loadOrdersRouter({
-    summaryRow: { total: 4, draft: 2, confirmed: 1, preparing: 1, shipped: 0, completed: 0, cancelled: 0, metaDrafts: 1, whatsappDrafts: 1 },
-    orderRows: [{
-      id: "ord-1", orderNumber: "MF-1", customerName: "Ali", customerPhone: "777",
-      deliveryAddress: "Sanaa", notes: null, sourceMetaInboxItemId: null, sourcePlatform: null,
-      sourceConversationId: null, sourceWhatsAppInstanceName: null,
-      metaConfirmationStatus: null, metaConfirmationError: null, metaConfirmationSentAt: null,
-      whatsappConfirmationStatus: null, whatsappConfirmationError: null, whatsappConfirmationSentAt: null,
-      status: "draft", deliveryStatus: null, deliveryProvider: null, trackingNumber: null,
-      deliveryFee: null, collectionStatus: null, collectedAmount: null, deliveredAt: null,
-      currency: "YER", total: "100", createdAt: new Date("2026-12-08T10:00:00Z"), updatedAt: new Date("2026-12-08T10:00:00Z"),
-    }],
+    summaryRow: {
+      total: 4,
+      draft: 2,
+      confirmed: 1,
+      preparing: 1,
+      shipped: 0,
+      completed: 0,
+      cancelled: 0,
+      metaDrafts: 1,
+      whatsappDrafts: 1,
+    },
+    orderRows: [
+      {
+        id: "ord-1",
+        orderNumber: "MF-1",
+        customerName: "Ali",
+        customerPhone: "777",
+        deliveryAddress: "Sanaa",
+        notes: null,
+        sourceMetaInboxItemId: null,
+        sourcePlatform: null,
+        sourceConversationId: null,
+        sourceWhatsAppInstanceName: null,
+        metaConfirmationStatus: null,
+        metaConfirmationError: null,
+        metaConfirmationSentAt: null,
+        whatsappConfirmationStatus: null,
+        whatsappConfirmationError: null,
+        whatsappConfirmationSentAt: null,
+        status: "draft",
+        deliveryStatus: null,
+        deliveryProvider: null,
+        trackingNumber: null,
+        deliveryFee: null,
+        collectionStatus: null,
+        collectedAmount: null,
+        deliveredAt: null,
+        currency: "YER",
+        total: "100",
+        createdAt: new Date("2026-12-08T10:00:00Z"),
+        updatedAt: new Date("2026-12-08T10:00:00Z"),
+      },
+    ],
     createOutcome: { error: "INSUFFICIENT_STOCK" },
   });
 
-  const summaryHandler = routes.find((r) => r.method === "GET" && r.path === "/social/orders/summary").handler;
+  const summaryHandler = routes.find(
+    (r) => r.method === "GET" && r.path === "/social/orders/summary",
+  ).handler;
   const summaryRes = makeRes();
   await summaryHandler({}, summaryRes);
   assert.equal(summaryRes.body.draft, 2);
 
-  const listHandler = routes.find((r) => r.method === "GET" && r.path === "/social/orders").handler;
+  const listHandler = routes.find(
+    (r) => r.method === "GET" && r.path === "/social/orders",
+  ).handler;
   const badCursorRes = makeRes();
-  await listHandler({ query: { cursor: "not-valid-base64-json" } }, badCursorRes);
+  await listHandler(
+    { query: { cursor: "not-valid-base64-json" } },
+    badCursorRes,
+  );
   assert.equal(badCursorRes.statusCode, 400);
 
   const badStatusRes = makeRes();
@@ -150,7 +205,9 @@ test("orders routes validate filters/cursors and map createWorkspaceOrder domain
   assert.equal(okListRes.statusCode, 200);
   assert.equal(okListRes.body.orders.length, 1);
 
-  const createHandler = routes.find((r) => r.method === "POST" && r.path === "/social/orders").handler;
+  const createHandler = routes.find(
+    (r) => r.method === "POST" && r.path === "/social/orders",
+  ).handler;
   const badBodyRes = makeRes();
   await createHandler({ body: { valid: false } }, badBodyRes);
   assert.equal(badBodyRes.statusCode, 400);

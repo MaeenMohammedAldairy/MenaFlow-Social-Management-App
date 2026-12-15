@@ -46,7 +46,11 @@ test("the branch order is the product decision: a broken link outranks everythin
     whatsappConnecting: true,
     hasAnyConnection: false,
   });
-  assert.equal(withoutLoading.title, "تعذر التحقق", "a failed check outranks a lost authorisation");
+  assert.equal(
+    withoutLoading.title,
+    "تعذر التحقق",
+    "a failed check outranks a lost authorisation",
+  );
 
   const reauth = hero({
     accountNeedingReauthorization: { platform: "instagram", name: "إنستغرام" },
@@ -75,7 +79,10 @@ test("WhatsApp mid-handshake outranks WhatsApp broken, which outranks nothing li
 
   // Unavailable wins over "needs reconnecting" because it is the more specific
   // diagnosis: the provider cannot be reached at all.
-  const both = hero({ whatsappUnavailable: true, whatsappNeedsReconnection: true });
+  const both = hero({
+    whatsappUnavailable: true,
+    whatsappNeedsReconnection: true,
+  });
   assert.equal(both.primary.action, "manage-whatsapp");
 
   const reconnect = hero({ whatsappNeedsReconnection: true });
@@ -94,18 +101,28 @@ test("a retry in flight says so and cannot be tapped twice", () => {
   assert.equal(idle.primary.label, "إعادة المحاولة");
   assert.equal(idle.primary.disabled, false);
 
-  const retrying = hero({ connectionsUnavailable: true, retryingConnections: true });
+  const retrying = hero({
+    connectionsUnavailable: true,
+    retryingConnections: true,
+  });
   assert.equal(retrying.primary.label, "جارٍ التحقق…");
   assert.equal(retrying.primary.disabled, true);
 
   // A background refetch also disables it: two concurrent connection checks are
   // one request wasted and a spinner that lies about which tap caused it.
-  const fetching = hero({ connectionsUnavailable: true, connectionsFetching: true });
+  const fetching = hero({
+    connectionsUnavailable: true,
+    connectionsFetching: true,
+  });
   assert.equal(fetching.primary.disabled, true);
 });
 
 test("while the post list has not loaded the hero claims nothing about posts", () => {
-  const notReady = hero({ postsReady: false, postCount: 0, pendingPostStatus: null });
+  const notReady = hero({
+    postsReady: false,
+    postCount: 0,
+    pendingPostStatus: null,
+  });
   assert.equal(notReady.title, "جارٍ تحميل محتواك");
   // The button still creates content: it does not depend on the list having loaded.
   assert.equal(notReady.primary.action, "create-content");
@@ -167,7 +184,10 @@ test("every branch returns a complete hero", () => {
         `${JSON.stringify(overrides)} → ${field} فارغ`,
       );
     }
-    assert.ok(result.primary.label.trim().length > 0, JSON.stringify(overrides));
+    assert.ok(
+      result.primary.label.trim().length > 0,
+      JSON.stringify(overrides),
+    );
     assert.ok(result.primary.icon, JSON.stringify(overrides));
     assert.ok(result.primary.action, JSON.stringify(overrides));
     assert.equal(typeof result.primary.disabled, "boolean");

@@ -201,10 +201,7 @@ test("rejects invalid stock balances and audit reasons", () => {
     parseProductInput({ ...base, inventoryTracked: true, stockOnHand: -1 }),
     null,
   );
-  assert.equal(
-    parseProductInput({ ...base, lowStockThreshold: -1 }),
-    null,
-  );
+  assert.equal(parseProductInput({ ...base, lowStockThreshold: -1 }), null);
   assert.equal(
     parseProductInput({
       ...base,
@@ -214,10 +211,12 @@ test("rejects invalid stock balances and audit reasons", () => {
   );
 });
 
-
 test("a price without currency is rejected for every product status", () => {
   for (const status of ["draft", "active", "archived"]) {
-    assert.equal(parseProductInput({ ...validProduct, status, currency: null }), null);
+    assert.equal(
+      parseProductInput({ ...validProduct, status, currency: null }),
+      null,
+    );
   }
 });
 
@@ -234,7 +233,8 @@ test("parseProductInput normalizes Arabic-Indic digits and grouping commas in pr
 });
 
 test("verifiedAt requires explicit verification when product facts change", async () => {
-  const { productFactsChanged, resolveVerifiedAt } = await import("./product-validation.ts");
+  const { productFactsChanged, resolveVerifiedAt } =
+    await import("./product-validation.ts");
   const now = new Date("2026-12-04T12:00:00.000Z");
   const earlier = new Date("2026-12-01T12:00:00.000Z");
   const base = {
@@ -250,7 +250,10 @@ test("verifiedAt requires explicit verification when product facts change", asyn
   assert.equal(productFactsChanged(base, { ...base, price: "15" }), false);
   assert.equal(productFactsChanged(base, { ...base, price: "20" }), true);
   assert.equal(productFactsChanged(base, { ...base, mediaUrls: ["m2"] }), true);
-  assert.equal(productFactsChanged(base, { ...base, description: "وصف جديد" }), true);
+  assert.equal(
+    productFactsChanged(base, { ...base, description: "وصف جديد" }),
+    true,
+  );
 
   // Saving as active without verify clears verification on a fact edit.
   assert.equal(
@@ -266,12 +269,22 @@ test("verifiedAt requires explicit verification when product facts change", asyn
   );
   // Creating with status=active without verify stays unverified.
   assert.equal(
-    resolveVerifiedAt({ nextStatus: "active", factsChanged: true, explicitVerify: false, now }),
+    resolveVerifiedAt({
+      nextStatus: "active",
+      factsChanged: true,
+      explicitVerify: false,
+      now,
+    }),
     null,
   );
   // Explicit verify stamps now; untouched facts on an active product keep their stamp.
   assert.equal(
-    resolveVerifiedAt({ nextStatus: "active", factsChanged: true, explicitVerify: true, now }),
+    resolveVerifiedAt({
+      nextStatus: "active",
+      factsChanged: true,
+      explicitVerify: true,
+      now,
+    }),
     now,
   );
   assert.equal(
@@ -286,7 +299,12 @@ test("verifiedAt requires explicit verification when product facts change", asyn
     earlier,
   );
   assert.equal(
-    resolveVerifiedAt({ nextStatus: "draft", factsChanged: false, explicitVerify: true, now }),
+    resolveVerifiedAt({
+      nextStatus: "draft",
+      factsChanged: false,
+      explicitVerify: true,
+      now,
+    }),
     null,
   );
 });
@@ -297,7 +315,11 @@ test("parseProductInput carries the explicit verify flag through to the routes",
 
   // Regression: "حفظ واعتماد" sent verify:true but the parser dropped it, so a
   // draft saved as active ended "مفعّل" yet "غير معتمد" and unpublishable.
-  const verified = parseProductInput({ ...validProduct, status: "active", verify: true });
+  const verified = parseProductInput({
+    ...validProduct,
+    status: "active",
+    verify: true,
+  });
   assert.equal(verified?.verify, true);
   assert.equal(
     resolveVerifiedAt({
@@ -312,8 +334,14 @@ test("parseProductInput carries the explicit verify flag through to the routes",
   );
 
   // Absent or false means no verification request.
-  assert.equal("verify" in parseProductInput({ ...validProduct, status: "active" }), false);
-  assert.equal("verify" in parseProductInput({ ...validProduct, verify: false }), false);
+  assert.equal(
+    "verify" in parseProductInput({ ...validProduct, status: "active" }),
+    false,
+  );
+  assert.equal(
+    "verify" in parseProductInput({ ...validProduct, verify: false }),
+    false,
+  );
   // A non-boolean flag is a malformed request, not a silent "no".
   assert.equal(parseProductInput({ ...validProduct, verify: "true" }), null);
 });

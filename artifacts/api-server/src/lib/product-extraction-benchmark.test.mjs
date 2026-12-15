@@ -19,7 +19,10 @@ const cases = (await readFile(benchmarkUrl, "utf8"))
   .map((line) => JSON.parse(line));
 
 test("synthetic golden corpus replays field-by-field through grounding and rejects mutations", () => {
-  assert.ok(cases.length >= 14, "golden corpus covers the 6 originals + grouping/SKU journey edge cases");
+  assert.ok(
+    cases.length >= 14,
+    "golden corpus covers the 6 originals + grouping/SKU journey edge cases",
+  );
   for (const benchmarkCase of cases) {
     assertCorpusCaseDiscriminating(benchmarkCase);
   }

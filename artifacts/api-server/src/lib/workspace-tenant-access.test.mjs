@@ -30,8 +30,5 @@ test("publish verification and media retry fail closed without workspace context
     () => assertPostWorkspace(postFromWorkspaceB, ""),
     /WORKSPACE_CONTEXT_MISSING/,
   );
-  assert.throws(
-    () => assertWorkspaceContext(""),
-    /WORKSPACE_CONTEXT_MISSING/,
-  );
+  assert.throws(() => assertWorkspaceContext(""), /WORKSPACE_CONTEXT_MISSING/);
 });

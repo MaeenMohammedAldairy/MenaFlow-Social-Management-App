@@ -3,7 +3,10 @@
  * Kept only for pre-2026-10-20 databases; new DDL belongs in supabase/migrations/.
  */
 import pg from "pg";
-import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../lib/db/src/connection-url.ts";
+import {
+  assertAllowedDatabaseUrl,
+  parseDatabaseUrl,
+} from "../lib/db/src/connection-url.ts";
 
 const { Client } = pg;
 const tenantTables = [
@@ -21,10 +24,14 @@ const tenantTables = [
 
 function requireArguments() {
   if (!["--apply", "--report"].includes(process.argv[2])) {
-    throw new Error("Use --report or --apply; DATABASE_URL must be set explicitly.");
+    throw new Error(
+      "Use --report or --apply; DATABASE_URL must be set explicitly.",
+    );
   }
   if (!process.env.DATABASE_URL) {
-    throw new Error("DATABASE_URL must be set explicitly. No local env files are loaded.");
+    throw new Error(
+      "DATABASE_URL must be set explicitly. No local env files are loaded.",
+    );
   }
 }
 
@@ -59,7 +66,9 @@ async function ensureSchema(client) {
   `);
 
   for (const table of tenantTables) {
-    await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS workspace_id TEXT`);
+    await client.query(
+      `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS workspace_id TEXT`,
+    );
     const constraint = `${table}_workspace_fk`;
     await client.query(`
       DO $migration$
@@ -190,11 +199,15 @@ async function main() {
       const report = await reportOrphans(client);
       for (const { table, count } of report.counts) {
         if (count === 0) {
-          await client.query(`ALTER TABLE ${table} ALTER COLUMN workspace_id SET NOT NULL`);
+          await client.query(
+            `ALTER TABLE ${table} ALTER COLUMN workspace_id SET NOT NULL`,
+          );
         }
       }
       await client.query("COMMIT");
-      console.log("Workspace backfill completed. Orphan counts are row counts only:");
+      console.log(
+        "Workspace backfill completed. Orphan counts are row counts only:",
+      );
       console.log(JSON.stringify(report, null, 2));
     } catch (error) {
       await client.query("ROLLBACK");
@@ -206,6 +219,9 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("Workspace migration failed:", error instanceof Error ? error.message : "Unknown error");
+  console.error(
+    "Workspace migration failed:",
+    error instanceof Error ? error.message : "Unknown error",
+  );
   process.exitCode = 1;
 });

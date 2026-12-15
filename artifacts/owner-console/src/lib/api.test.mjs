@@ -18,7 +18,10 @@ test("readToken/writeToken round-trip in sessionStorage and survive blocked stor
     assert.equal(readToken(), "");
     writeToken("owner-secret");
     assert.equal(readToken(), "owner-secret");
-    assert.equal(window.sessionStorage.getItem("menaflow.owner.token"), "owner-secret");
+    assert.equal(
+      window.sessionStorage.getItem("menaflow.owner.token"),
+      "owner-secret",
+    );
     writeToken("");
     assert.equal(readToken(), "");
 
@@ -33,7 +36,10 @@ test("readToken/writeToken round-trip in sessionStorage and survive blocked stor
         throw new Error("SecurityError: storage disabled");
       },
     };
-    Object.defineProperty(window, "sessionStorage", { value: throwingStorage, configurable: true });
+    Object.defineProperty(window, "sessionStorage", {
+      value: throwingStorage,
+      configurable: true,
+    });
     assert.equal(readToken(), "");
     assert.doesNotThrow(() => writeToken("ignored"));
   });
@@ -51,12 +57,20 @@ test("apiGet always calls the same-origin /api/owner path and sends Bearer only 
 
   assert.equal(calls[0].url, "/api/owner/session");
   assert.equal(calls[0].init.credentials, "same-origin");
-  assert.deepEqual(calls[0].init.headers, { authorization: "Bearer secret-token" });
+  assert.deepEqual(calls[0].init.headers, {
+    authorization: "Bearer secret-token",
+  });
   assert.equal(calls[1].url, "/api/owner/alerts");
   assert.equal(calls[1].init.headers, undefined);
 
-  await assert.rejects(() => apiGet("https://evil.test/steal", "secret-token"), /Invalid owner-console API path/);
-  await assert.rejects(() => apiGet("//evil.test/steal", "secret-token"), /Invalid owner-console API path/);
+  await assert.rejects(
+    () => apiGet("https://evil.test/steal", "secret-token"),
+    /Invalid owner-console API path/,
+  );
+  await assert.rejects(
+    () => apiGet("//evil.test/steal", "secret-token"),
+    /Invalid owner-console API path/,
+  );
   assert.equal(calls.length, 2, "rejected paths must never hit fetch");
 });
 
@@ -136,7 +150,11 @@ test("useApi loads data, reloads on demand, and stops polling after unmount", as
         resolveSecond(jsonResponse(200, { workspaces: 99 }));
         await second;
       });
-      assert.equal(fetchMock.mock.callCount(), 2, "unmounted hook must not poll further");
+      assert.equal(
+        fetchMock.mock.callCount(),
+        2,
+        "unmounted hook must not poll further",
+      );
     } finally {
       globalThis.fetch = originalFetch;
       await act(async () => {

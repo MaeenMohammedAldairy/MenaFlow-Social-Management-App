@@ -209,9 +209,11 @@ export default tseslint.config(
       "no-console": "off",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
-      // Ratchet: ProductCatalogScreen (~4.1k code lines) and SourcesScreen
-      // (~2.5k) are already oversized; new features must extract components or
-      // hooks rather than grow a screen past this ceiling.
+      // Ratchet: WhatsAppGroupWorkspaceModal (~3.8k code lines), SourcesScreen
+      // (~3.6k), ProductCatalogScreen (~3.3k) and WhatsAppMessageGroupCard
+      // (~3.1k) are the four largest and all sit close to this ceiling; new
+      // features must extract components or hooks rather than grow a screen
+      // past it. The numbers are the current non-blank, non-comment counts.
       //
       // The ceiling moved from 3800 to 4200 when this file was first run through
       // Prettier: wrapping at 80 columns added lines without adding code. The

@@ -48,7 +48,9 @@ async function renderBanner(payloads, { token = "owner-token" } = {}) {
       });
     },
     async cleanup() {
-      await act(async () => { root.unmount(); });
+      await act(async () => {
+        root.unmount();
+      });
       container.remove();
       globalThis.fetch = originalFetch;
     },
@@ -116,7 +118,10 @@ test("AlertBanner uses warning tone when there are no critical alerts and hides 
 
 test("App passes the authenticated session token into AlertBanner", async () => {
   const { readFileSync } = await import("node:fs");
-  const appSource = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+  const appSource = readFileSync(
+    new URL("../App.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(appSource, /<AlertBanner\s+token=\{token\}\s*\/>/);
   assert.doesNotMatch(appSource, /<AlertBanner\s*\/>/);
 });

@@ -11,7 +11,10 @@ const groups = Array.from({ length: 63 }, (_, index) => `group-${index + 1}`);
 test("sync group pages are bounded and preserve order", () => {
   assert.equal(WHATSAPP_SYNC_GROUP_PAGE_SIZE, 25);
   assert.deepEqual(whatsappSyncGroupPage(groups, 0).items, groups.slice(0, 25));
-  assert.deepEqual(whatsappSyncGroupPage(groups, 1).items, groups.slice(25, 50));
+  assert.deepEqual(
+    whatsappSyncGroupPage(groups, 1).items,
+    groups.slice(25, 50),
+  );
   assert.deepEqual(whatsappSyncGroupPage(groups, 2).items, groups.slice(50));
 });
 

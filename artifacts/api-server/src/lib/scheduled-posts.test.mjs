@@ -14,10 +14,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import {
-  installDrizzleMock,
-  installFakeDb,
-} from "./test-support/fake-db.mjs";
+import { installDrizzleMock, installFakeDb } from "./test-support/fake-db.mjs";
 import {
   foreignProductMediaId,
   postRow,
@@ -140,8 +137,23 @@ test("only posts whose time has come are claimed", async () => {
     engineCalls.map((call) => call.post.id),
     ["due"],
   );
-  for (const id of ["later", "unscheduled", "approved", "draft", "publishing"]) {
-    assert.equal(row(id).status, id === "publishing" ? "publishing" : id === "approved" ? "approved" : id === "draft" ? "draft" : "scheduled");
+  for (const id of [
+    "later",
+    "unscheduled",
+    "approved",
+    "draft",
+    "publishing",
+  ]) {
+    assert.equal(
+      row(id).status,
+      id === "publishing"
+        ? "publishing"
+        : id === "approved"
+          ? "approved"
+          : id === "draft"
+            ? "draft"
+            : "scheduled",
+    );
   }
 });
 
@@ -149,13 +161,19 @@ test("a claimed post says it is being published, and its old error is cleared", 
   seed(scheduledPost({ id: "due", error: "محاولة سابقة فشلت" }));
   const seen = [];
   plan = async ({ post, channels, onResult }) => {
-    seen.push({ status: post.status, autoPublish: post.autoPublish, error: post.error });
+    seen.push({
+      status: post.status,
+      autoPublish: post.autoPublish,
+      error: post.error,
+    });
     return publishEverything({ channels, onResult });
   };
 
   await processScheduledPostsQueue();
 
-  assert.deepEqual(seen, [{ status: "publishing", autoPublish: true, error: null }]);
+  assert.deepEqual(seen, [
+    { status: "publishing", autoPublish: true, error: null },
+  ]);
 });
 
 test("a scheduled post goes to the channels on the post, never to the settings", async () => {
@@ -175,7 +193,12 @@ test("a scheduled post goes to the channels on the post, never to the settings",
   assert.equal(engineCalls[0].retryUncertain, false);
   assert.equal(engineCalls[0].autoPublish, true);
   // The claim does not rewrite the post's channels.
-  assert.deepEqual(row("due").channels, ["whatsapp", " Facebook ", "instagram", "tiktok"]);
+  assert.deepEqual(row("due").channels, [
+    "whatsapp",
+    " Facebook ",
+    "instagram",
+    "tiktok",
+  ]);
 });
 
 test("every channel published: the post is published, with no error and no alert", async () => {
@@ -210,7 +233,10 @@ test("each channel's result is on the row before the next channel is attempted",
   plan = async ({ channels, onResult }) => {
     await onResult("facebook", { status: "published", postId: "fb-1" });
     seenBeforeSecondChannel.push(structuredClone(row("due").publishResults));
-    await onResult("instagram", { status: "failed", reason: "Invalid parameter" });
+    await onResult("instagram", {
+      status: "failed",
+      reason: "Invalid parameter",
+    });
     return {
       facebook: { status: "published", postId: "fb-1" },
       instagram: { status: "failed", reason: "Invalid parameter" },
@@ -230,7 +256,10 @@ test("a channel that fails without throwing fails the post and alerts the worksp
   plan = async ({ channels, onResult }) => {
     const results = {
       facebook: { status: "published", postId: "fb-1" },
-      instagram: { status: "failed", reason: "META_PUBLISH_PERMISSION_MISSING:instagram_content_publish" },
+      instagram: {
+        status: "failed",
+        reason: "META_PUBLISH_PERMISSION_MISSING:instagram_content_publish",
+      },
     };
     for (const channel of channels) await onResult(channel, results[channel]);
     return results;
@@ -250,7 +279,8 @@ test("a channel that fails without throwing fails the post and alerts the worksp
     {
       postId: "due",
       workspaceId: "workspace-1",
-      message: "instagram: META_PUBLISH_PERMISSION_MISSING:instagram_content_publish",
+      message:
+        "instagram: META_PUBLISH_PERMISSION_MISSING:instagram_content_publish",
     },
   ]);
 });
@@ -271,9 +301,10 @@ test("an engine that throws fails the post with the thrown message", async () =>
   assert.deepEqual(post.publishResults, {
     facebook: { status: "published", postId: "fb-1" },
   });
-  assert.deepEqual(alerts.map((alert) => alert.message), [
-    "META_GRAPH_NETWORK_FAILED:media_publish",
-  ]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.message),
+    ["META_GRAPH_NETWORK_FAILED:media_publish"],
+  );
   assert.ok(
     logged.some((entry) => entry?.postId === "due"),
     "the throw is logged with the post id",
@@ -300,7 +331,10 @@ test("a post that lost its media between scheduling and its time goes back to re
   seed(
     scheduledPost({ id: "no-media", mediaUrls: [] }),
     scheduledPost({ id: "no-text", body: "   ", title: "  " }),
-    scheduledPost({ id: "foreign-media", mediaUrls: [foreignProductMediaId()] }),
+    scheduledPost({
+      id: "foreign-media",
+      mediaUrls: [foreignProductMediaId()],
+    }),
   );
 
   const summary = await processScheduledPostsQueue();
@@ -308,7 +342,10 @@ test("a post that lost its media between scheduling and its time goes back to re
   assert.deepEqual(summary, { processed: 3 });
   assert.deepEqual(engineCalls, []);
   assert.equal(row("no-media").status, "review");
-  assert.equal(row("no-media").error, "إنستغرام يتطلب صورة أو فيديو واحداً على الأقل قبل اعتماده أو نشره.");
+  assert.equal(
+    row("no-media").error,
+    "إنستغرام يتطلب صورة أو فيديو واحداً على الأقل قبل اعتماده أو نشره.",
+  );
   assert.equal(row("no-text").status, "review");
   assert.equal(row("no-text").error, "أضف نصاً للمنشور قبل اعتماده أو نشره.");
   assert.equal(row("foreign-media").status, "review");
@@ -409,9 +446,12 @@ test("posts of every workspace are due on the same pass, and each is announced o
     scheduledPost({ id: "b1", ownerId: "owner-2", workspaceId: "workspace-2" }),
   );
   const notified = [];
-  const unsubscribers = ["owner-1", "workspace-1", "owner-2", "workspace-2"].map(
-    (key) => subscribeToPostChanges(key, () => notified.push(key)),
-  );
+  const unsubscribers = [
+    "owner-1",
+    "workspace-1",
+    "owner-2",
+    "workspace-2",
+  ].map((key) => subscribeToPostChanges(key, () => notified.push(key)));
 
   try {
     const summary = await processScheduledPostsQueue();

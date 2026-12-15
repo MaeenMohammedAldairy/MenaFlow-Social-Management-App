@@ -21,7 +21,10 @@ const KEYS = [
  * Installs a jsdom window on globalThis for the duration of `fn`, restoring the
  * previous globals afterwards so parallel node:test files stay isolated.
  */
-export async function withDom(fn, { url = "https://console.menaflow.test/owner" } = {}) {
+export async function withDom(
+  fn,
+  { url = "https://console.menaflow.test/owner" } = {},
+) {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {
     url,
     pretendToBeVisual: true,

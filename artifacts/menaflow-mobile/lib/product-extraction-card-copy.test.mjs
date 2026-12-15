@@ -32,7 +32,10 @@ test("the card says how many of the photos were read", () => {
     "قُرئت 4 من 6 صورة — قد تنقص معلومة مكتوبة في الباقي.",
   );
   // Missing downloads are still part of the offer and were not read.
-  assert.equal(productExtractionVisionLine({ sent: 3, stored: 0, used: 0 }), "قُرئت 0 من 3 صورة — قد تنقص معلومة مكتوبة في الباقي.");
+  assert.equal(
+    productExtractionVisionLine({ sent: 3, stored: 0, used: 0 }),
+    "قُرئت 0 من 3 صورة — قد تنقص معلومة مكتوبة في الباقي.",
+  );
   assert.equal(productExtractionVisionLine({}), null);
   assert.equal(productExtractionVisionLine(null), null);
 });
@@ -41,7 +44,12 @@ test("the sizes of an advertisement are listed with their own prices", () => {
   assert.deepEqual(
     productExtractionVariants({
       variants: [
-        { label: "6 فتحات", price: "9000", priceLabel: "9,000 ريال يمني", quote: "ابو 6 خانات ب 9000 رياال" },
+        {
+          label: "6 فتحات",
+          price: "9000",
+          priceLabel: "9,000 ريال يمني",
+          quote: "ابو 6 خانات ب 9000 رياال",
+        },
         { label: "8 فتحات", price: "10500", priceLabel: "10,500 ريال يمني" },
         { label: "6 فتحات", price: "9500" },
         { label: "", price: "1" },
@@ -50,8 +58,18 @@ test("the sizes of an advertisement are listed with their own prices", () => {
       ],
     }),
     [
-      { label: "6 فتحات", price: "9000", priceLabel: "9,000 ريال يمني", quote: "ابو 6 خانات ب 9000 رياال" },
-      { label: "8 فتحات", price: "10500", priceLabel: "10,500 ريال يمني", quote: null },
+      {
+        label: "6 فتحات",
+        price: "9000",
+        priceLabel: "9,000 ريال يمني",
+        quote: "ابو 6 خانات ب 9000 رياال",
+      },
+      {
+        label: "8 فتحات",
+        price: "10500",
+        priceLabel: "10,500 ريال يمني",
+        quote: null,
+      },
     ],
   );
   assert.deepEqual(productExtractionVariants({}), []);
@@ -60,13 +78,15 @@ test("the sizes of an advertisement are listed with their own prices", () => {
 
 test("the notice after a reprocess says what was actually armed", () => {
   assert.equal(
-    productExtractionReprocessNotice([{ queued: true, reopened: 3, created: 1 }])
-      .tone,
+    productExtractionReprocessNotice([
+      { queued: true, reopened: 3, created: 1 },
+    ]).tone,
     "success",
   );
   assert.match(
-    productExtractionReprocessNotice([{ queued: true, reopened: 3, created: 1 }])
-      .message,
+    productExtractionReprocessNotice([
+      { queued: true, reopened: 3, created: 1 },
+    ]).message,
     /4/,
     "the merchant is told how many messages went back to the queue",
   );
@@ -108,11 +128,7 @@ test("a fact is shown with the label of its kind, and marked without a quote", (
   });
   assert.deepEqual(
     lines.map((line) => line.text),
-    [
-      "مزايا: 12 رأس تدليك",
-      "مزايا: شاحن سريع",
-      "مواصفات: مقاومة للماء IPX7",
-    ],
+    ["مزايا: 12 رأس تدليك", "مزايا: شاحن سريع", "مواصفات: مقاومة للماء IPX7"],
   );
   assert.deepEqual(
     lines.map((line) => line.verified),
@@ -120,16 +136,38 @@ test("a fact is shown with the label of its kind, and marked without a quote", (
     "the unverified lead is the one a publication must not repeat",
   );
   assert.equal(productExtractionFactLines(undefined).length, 0);
-  assert.equal(productExtractionFactLines({ features: "not a list" }).length, 0);
-  assert.equal(productExtractionFactLines({ features: [{ value: "  " }] }).length, 0);
+  assert.equal(
+    productExtractionFactLines({ features: "not a list" }).length,
+    0,
+  );
+  assert.equal(
+    productExtractionFactLines({ features: [{ value: "  " }] }).length,
+    0,
+  );
 });
 
-test('compare matching written SKU and name across sources without merging or treating buyer quotes as offers',async()=>{
-  const {comparableOffers}=await import('./product-extraction-card-copy.ts');
-  const row=(id,priceLabel,source=id)=>({id,classification:'product',status:'review',senderRole:'unknown',sources:[{text:'فرامة SK-7020',groupName:source,supplierKey:source}],extractedData:{name:'فرامة',sku:'SK-7020',priceLabel}});
-  const result=comparableOffers([row('a','10000 ريال'),row('b','9500 ريال'),row('c','8000','b'),{...row('d','10'),senderRole:'customer'}, {...row('x','10'),sources:[{supplierKey:'x',text:'فرامة'}]}]);
-  assert.deepEqual(result.get('a'),['b: 9500 ريال']);
-  assert.deepEqual(result.get('b'),['a: 10000 ريال']);
-  assert.equal(result.has('d'),false);
-  assert.equal(result.has('x'),false);
+test("compare matching written SKU and name across sources without merging or treating buyer quotes as offers", async () => {
+  const { comparableOffers } =
+    await import("./product-extraction-card-copy.ts");
+  const row = (id, priceLabel, source = id) => ({
+    id,
+    classification: "product",
+    status: "review",
+    senderRole: "unknown",
+    sources: [
+      { text: "فرامة SK-7020", groupName: source, supplierKey: source },
+    ],
+    extractedData: { name: "فرامة", sku: "SK-7020", priceLabel },
+  });
+  const result = comparableOffers([
+    row("a", "10000 ريال"),
+    row("b", "9500 ريال"),
+    row("c", "8000", "b"),
+    { ...row("d", "10"), senderRole: "customer" },
+    { ...row("x", "10"), sources: [{ supplierKey: "x", text: "فرامة" }] },
+  ]);
+  assert.deepEqual(result.get("a"), ["b: 9500 ريال"]);
+  assert.deepEqual(result.get("b"), ["a: 10000 ريال"]);
+  assert.equal(result.has("d"), false);
+  assert.equal(result.has("x"), false);
 });

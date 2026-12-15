@@ -6,7 +6,9 @@ import {
 } from "./background-worker-loop.ts";
 
 function delay(milliseconds) {
-  return new Promise((resolve) => { setTimeout(resolve, milliseconds); });
+  return new Promise((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
 }
 
 test("runs distinct queues independently and reuses a loop by name", async () => {
@@ -73,7 +75,10 @@ test("backs off while idle up to maxIdleIntervalMs and resets when busy", async 
   await delay(80);
   await loop.stop();
 
-  assert.ok(timestamps.length >= 3, `expected >= 3 runs, got ${timestamps.length}`);
+  assert.ok(
+    timestamps.length >= 3,
+    `expected >= 3 runs, got ${timestamps.length}`,
+  );
   const gaps = timestamps.slice(1).map((t, i) => t - timestamps[i]);
   assert.ok(
     gaps.some((gap) => gap >= 35),

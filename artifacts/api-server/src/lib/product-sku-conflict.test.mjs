@@ -8,7 +8,9 @@ import {
 } from "./product-validation.ts";
 
 test("several sizes from one advertisement get distinct SKUs", () => {
-  const skus = ["40", "42", "44"].map((label) => variantProductSku("23505", label));
+  const skus = ["40", "42", "44"].map((label) =>
+    variantProductSku("23505", label),
+  );
   assert.deepEqual(skus, ["23505-40", "23505-42", "23505-44"]);
   assert.equal(new Set(skus).size, skus.length);
 });
@@ -35,11 +37,16 @@ test("only the workspace SKU unique index counts as a SKU conflict", () => {
   assert.equal(isProductSkuConflict(driverError), true);
   // Drizzle wraps the driver error in `cause`.
   assert.equal(
-    isProductSkuConflict(Object.assign(new Error("Failed query"), { cause: driverError })),
+    isProductSkuConflict(
+      Object.assign(new Error("Failed query"), { cause: driverError }),
+    ),
     true,
   );
   assert.equal(
-    isProductSkuConflict({ code: "23505", constraint: "mena_products_workspace_id_key" }),
+    isProductSkuConflict({
+      code: "23505",
+      constraint: "mena_products_workspace_id_key",
+    }),
     false,
   );
   assert.equal(isProductSkuConflict(new Error("boom")), false);

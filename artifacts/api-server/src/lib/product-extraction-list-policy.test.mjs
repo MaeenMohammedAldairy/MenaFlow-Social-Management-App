@@ -24,7 +24,8 @@ test("no query at all is today's behaviour: everything but dismissed, newest fir
 
 test("classification accepts both real values and nothing else", () => {
   assert.equal(
-    parseProductExtractionListQuery({ classification: "product" }).classification,
+    parseProductExtractionListQuery({ classification: "product" })
+      .classification,
     "product",
   );
   assert.equal(
@@ -41,24 +42,32 @@ test("classification accepts both real values and nothing else", () => {
     parseProductExtractionListQuery({ classification: "   " }).classification,
     null,
   );
-  assert.deepEqual(parseProductExtractionListQuery({ classification: "maybe" }), {
-    ok: false,
-    error: "قيمة التصنيف غير صالحة.",
-  });
+  assert.deepEqual(
+    parseProductExtractionListQuery({ classification: "maybe" }),
+    {
+      ok: false,
+      error: "قيمة التصنيف غير صالحة.",
+    },
+  );
 });
 
 test("case is not part of the contract", () => {
   assert.deepEqual(
-    parseProductExtractionListQuery({ status: "REVIEW,Draft_Created" }).statuses,
+    parseProductExtractionListQuery({ status: "REVIEW,Draft_Created" })
+      .statuses,
     ["review", "draft_created"],
   );
-  assert.deepEqual(parseProductExtractionListQuery({ status: "DISMISSED" }).statuses, ["dismissed"]);
+  assert.deepEqual(
+    parseProductExtractionListQuery({ status: "DISMISSED" }).statuses,
+    ["dismissed"],
+  );
 });
 
 test("status is repeatable and comma separated, deduplicated, order preserved", () => {
   assert.deepEqual(
-    parseProductExtractionListQuery({ status: ["review", "possible_duplicate"] })
-      .statuses,
+    parseProductExtractionListQuery({
+      status: ["review", "possible_duplicate"],
+    }).statuses,
     ["review", "possible_duplicate"],
   );
   assert.deepEqual(
@@ -66,8 +75,14 @@ test("status is repeatable and comma separated, deduplicated, order preserved", 
       .statuses,
     ["review", "draft_created"],
   );
-  assert.deepEqual(parseProductExtractionListQuery({ status: " , " }).statuses, []);
-  assert.deepEqual(parseProductExtractionListQuery({ status: [] }).statuses, []);
+  assert.deepEqual(
+    parseProductExtractionListQuery({ status: " , " }).statuses,
+    [],
+  );
+  assert.deepEqual(
+    parseProductExtractionListQuery({ status: [] }).statuses,
+    [],
+  );
 });
 
 test("every product-update outcome can be filtered and counted", () => {
@@ -95,8 +110,14 @@ test("every product-update outcome can be filtered and counted", () => {
 });
 
 test("dismissed can be explicitly requested for recovery", () => {
-  assert.deepEqual(parseProductExtractionListQuery({ status: "dismissed" }).statuses, ["dismissed"]);
-  assert.deepEqual(parseProductExtractionListQuery({ status: "review,dismissed" }).statuses, ["review", "dismissed"]);
+  assert.deepEqual(
+    parseProductExtractionListQuery({ status: "dismissed" }).statuses,
+    ["dismissed"],
+  );
+  assert.deepEqual(
+    parseProductExtractionListQuery({ status: "review,dismissed" }).statuses,
+    ["review", "dismissed"],
+  );
 });
 
 test("an unknown status is rejected rather than silently ignored", () => {
@@ -229,7 +250,6 @@ test("a superseded version is history, not review work", () => {
   );
 });
 
-
 test("review tab counts exclude hidden history and non-product duplicates", () => {
   const counts = summarizeProductExtractionSuggestions([
     { classification: "not_product", status: "review", total: 4 },
@@ -242,9 +262,20 @@ test("review tab counts exclude hidden history and non-product duplicates", () =
   assert.equal(counts.total - counts.superseded, 7);
 });
 
-
 test("pagination never returns an offset the parser will clamp to a repeated page", () => {
-  assert.equal(buildProductExtractionPagination({ total: 12000, limit: 50, offset: 9950 }).nextOffset, 10000);
-  assert.equal(buildProductExtractionPagination({ total: 12000, limit: 50, offset: 10000 }).nextOffset, null);
-  assert.equal(buildProductExtractionPagination({ total: 12000, limit: 50, offset: 9990 }).nextOffset, null);
+  assert.equal(
+    buildProductExtractionPagination({ total: 12000, limit: 50, offset: 9950 })
+      .nextOffset,
+    10000,
+  );
+  assert.equal(
+    buildProductExtractionPagination({ total: 12000, limit: 50, offset: 10000 })
+      .nextOffset,
+    null,
+  );
+  assert.equal(
+    buildProductExtractionPagination({ total: 12000, limit: 50, offset: 9990 })
+      .nextOffset,
+    null,
+  );
 });

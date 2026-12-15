@@ -5,6 +5,7 @@ import { db } from "@workspace/db";
 import {
   backgroundWorkerSnapshots,
   staleBackgroundWorkers,
+  type BackgroundWorkerSnapshot,
 } from "../lib/background-worker-loop";
 import { logger } from "../lib/logger";
 import {
@@ -13,6 +14,34 @@ import {
 } from "../lib/schema-readiness.ts";
 
 const router: IRouter = Router();
+
+/**
+ * The worker fields a public probe may publish.
+ *
+ * `/readyz` answers with no session (it is mounted before the Clerk middleware
+ * and skipped by the API rate limiter), so it must not carry `lastError`: a
+ * worker's error text is a Drizzle `Failed query: …` string, i.e. table and
+ * column names, and an unauthenticated endpoint has no business publishing the
+ * schema. `consecutiveErrors` and `stale` say everything an orchestrator needs.
+ * The verbose snapshot — including `lastError` — lives at
+ * `GET|POST /api/internal/worker-diagnostics`, behind the worker-tick secret.
+ */
+const PUBLIC_WORKER_FIELDS = [
+  "name",
+  "intervalMs",
+  "running",
+  "lastRunStartedAt",
+  "lastRunFinishedAt",
+  "lastRunDurationMs",
+  "consecutiveErrors",
+  "stale",
+] as const;
+
+function publicWorkerSnapshot(snapshot: BackgroundWorkerSnapshot) {
+  return Object.fromEntries(
+    PUBLIC_WORKER_FIELDS.map((field) => [field, snapshot[field]]),
+  );
+}
 
 router.get("/healthz", (_req, res) => {
   const data = HealthCheckResponse.parse({ status: "ok" });
@@ -35,8 +64,9 @@ router.get("/readyz", async (req, res) => {
     // a platform can alert on a non-empty array. It is deliberately not a 503 —
     // every resumed instance reads stale until its first pass lands, and a probe
     // that flaps on cold starts trains nobody to read it.
-    const workers = backgroundWorkerSnapshots();
-    const staleWorkers = staleBackgroundWorkers(workers);
+    const snapshots = backgroundWorkerSnapshots();
+    const workers = snapshots.map(publicWorkerSnapshot);
+    const staleWorkers = staleBackgroundWorkers(snapshots);
     // `?strict=1` turns stale workers into a 503. The default stays a 200
     // because a cold-starting instance is stale until its first pass lands
     // and a flapping probe teaches nobody to read it — but an external uptime

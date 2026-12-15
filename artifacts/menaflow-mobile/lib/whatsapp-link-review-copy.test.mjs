@@ -26,13 +26,25 @@ import {
 
 test("Finding 14: link evidence chips explain the pairing in Arabic without raw English codes", () => {
   assert.equal(describeLinkRuleAr("model_or_sku"), "تطابق كود الموديل أو SKU");
-  assert.equal(describeLinkRuleAr(null, "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW"), "نفس المُرسل والتوقيت فقط");
+  assert.equal(
+    describeLinkRuleAr(null, "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW"),
+    "نفس المُرسل والتوقيت فقط",
+  );
   const chips = linkEvidenceChips({
     rule: "unambiguous_album",
     confidence: 0.9,
-    evidence: { rule: "unambiguous_album", gapMs: 20_000, sharedSkus: ["code:23505"] },
+    evidence: {
+      rule: "unambiguous_album",
+      gapMs: 20_000,
+      sharedSkus: ["code:23505"],
+    },
   });
-  assert.deepEqual(chips, ["ألبوم واحد بلا التباس", "code:23505", "بفارق 20 ث بعد النص", "درجة المطابقة 90 من 100"]);
+  assert.deepEqual(chips, [
+    "ألبوم واحد بلا التباس",
+    "code:23505",
+    "بفارق 20 ث بعد النص",
+    "درجة المطابقة 90 من 100",
+  ]);
   assert.equal(formatGapAr(-90_000), "بفارق 1.5 د قبل النص");
 });
 
@@ -44,8 +56,16 @@ test("Finding 14: per-photo uncheck excludes unchecked photos from accept batch"
     decision: "accepted",
   });
   assert.deepEqual(decisions, [
-    { firstMessageId: "text-1", secondMessageId: "photo-1", decision: "accepted" },
-    { firstMessageId: "text-1", secondMessageId: "photo-3", decision: "accepted" },
+    {
+      firstMessageId: "text-1",
+      secondMessageId: "photo-1",
+      decision: "accepted",
+    },
+    {
+      firstMessageId: "text-1",
+      secondMessageId: "photo-3",
+      decision: "accepted",
+    },
   ]);
   assert.deepEqual(
     buildCheckedPhotoDecisions({
@@ -72,18 +92,37 @@ test("Finding 14: sender and automation labels are Arabic", () => {
   assert.equal(linkAutomationLabelAr("auto"), "ربط تلقائي");
   assert.equal(linkAutomationLabelAr("suggest"), "اقتراحات فقط");
   assert.equal(linkAutomationLabelAr("manual"), "ربط يدوي");
-  assert.equal(formatSenderIdentity({ senderKey: "phone:967777123456", phoneDigits: "967777123456" }), "+967777123456");
-  assert.equal(formatSenderIdentity({ senderKey: "lid:184920173645", lidId: "184920173645" }), "معرّف خصوصية (18492017…)");
+  assert.equal(
+    formatSenderIdentity({
+      senderKey: "phone:967777123456",
+      phoneDigits: "967777123456",
+    }),
+    "+967777123456",
+  );
+  assert.equal(
+    formatSenderIdentity({
+      senderKey: "lid:184920173645",
+      lidId: "184920173645",
+    }),
+    "معرّف خصوصية (18492017…)",
+  );
 });
 
 test("Finding 14: relative media fallback resolves to absolute URL for expo-image", async () => {
-  const { absoluteLinkReviewMediaUrl } = await import("./whatsapp-link-review-copy.ts");
+  const { absoluteLinkReviewMediaUrl } =
+    await import("./whatsapp-link-review-copy.ts");
   assert.equal(
-    absoluteLinkReviewMediaUrl("/api/social/whatsapp/media/m1", "localhost:5000"),
+    absoluteLinkReviewMediaUrl(
+      "/api/social/whatsapp/media/m1",
+      "localhost:5000",
+    ),
     "http://localhost:5000/api/social/whatsapp/media/m1",
   );
   assert.equal(
-    absoluteLinkReviewMediaUrl("https://cdn.example.com/api/social/whatsapp/public-media/m1?expires=1", "app.example.com"),
+    absoluteLinkReviewMediaUrl(
+      "https://cdn.example.com/api/social/whatsapp/public-media/m1?expires=1",
+      "app.example.com",
+    ),
     "https://cdn.example.com/api/social/whatsapp/public-media/m1?expires=1",
   );
 });
@@ -130,7 +169,13 @@ test("buildAcceptLinkDecisions sends a single edge for confirmed albums (full or
     isConfirmedAlbum: true,
   });
   assert.deepEqual(fullAlbum, {
-    decisions: [{ firstMessageId: "text-1", secondMessageId: "photo-2", decision: "accepted" }],
+    decisions: [
+      {
+        firstMessageId: "text-1",
+        secondMessageId: "photo-2",
+        decision: "accepted",
+      },
+    ],
     excludedMessageIds: [],
   });
 
@@ -143,7 +188,13 @@ test("buildAcceptLinkDecisions sends a single edge for confirmed albums (full or
     isConfirmedAlbum: true,
   });
   assert.deepEqual(partialAlbum, {
-    decisions: [{ firstMessageId: "text-1", secondMessageId: "photo-2", decision: "accepted" }],
+    decisions: [
+      {
+        firstMessageId: "text-1",
+        secondMessageId: "photo-2",
+        decision: "accepted",
+      },
+    ],
     excludedMessageIds: ["photo-1"],
   });
 
@@ -167,8 +218,16 @@ test("buildAcceptLinkDecisions sends a single edge for confirmed albums (full or
     isConfirmedAlbum: false,
   });
   assert.deepEqual(nonAlbum.decisions, [
-    { firstMessageId: "text-1", secondMessageId: "photo-1", decision: "accepted" },
-    { firstMessageId: "text-1", secondMessageId: "photo-3", decision: "accepted" },
+    {
+      firstMessageId: "text-1",
+      secondMessageId: "photo-1",
+      decision: "accepted",
+    },
+    {
+      firstMessageId: "text-1",
+      secondMessageId: "photo-3",
+      decision: "accepted",
+    },
   ]);
   assert.deepEqual(nonAlbum.excludedMessageIds, ["photo-2"]);
 });
@@ -226,11 +285,16 @@ test("a chunk that fails is reported alone and stops the run without replaying s
     secondMessageId: `second-${index}`,
   }));
   const requested = [];
-  const outcome = await runLinkReviewDecisionBatches(decisions, async (chunk) => {
-    requested.push(chunk.length);
-    if (requested.length === 2) throw new Error("network down");
-    return { results: chunk.map(() => ({ ok: true, contentBundleId: "b-1" })) };
-  });
+  const outcome = await runLinkReviewDecisionBatches(
+    decisions,
+    async (chunk) => {
+      requested.push(chunk.length);
+      if (requested.length === 2) throw new Error("network down");
+      return {
+        results: chunk.map(() => ({ ok: true, contentBundleId: "b-1" })),
+      };
+    },
+  );
 
   // 100 decisions at 25 per request: 4 chunks, the second threw.
   assert.deepEqual(requested, [25, 25]);
@@ -251,13 +315,16 @@ test("a chunk that fails is reported alone and stops the run without replaying s
 
 test("per-item failures keep the rest of the chunk and surface their server bundle id", async () => {
   const decisions = ["a", "b", "c"].map((id) => ({ id }));
-  const outcome = await runLinkReviewDecisionBatches(decisions, async (chunk) => ({
-    results: chunk.map((item) =>
-      item.id === "b"
-        ? { ok: false, code: "ASSOCIATION_DECISION_CONFLICT" }
-        : { ok: true, contentBundleId: `bundle-${item.id}` },
-    ),
-  }));
+  const outcome = await runLinkReviewDecisionBatches(
+    decisions,
+    async (chunk) => ({
+      results: chunk.map((item) =>
+        item.id === "b"
+          ? { ok: false, code: "ASSOCIATION_DECISION_CONFLICT" }
+          : { ok: true, contentBundleId: `bundle-${item.id}` },
+      ),
+    }),
+  );
 
   assert.equal(outcome.succeeded.length, 2);
   assert.equal(outcome.failed.length, 1);
@@ -268,7 +335,10 @@ test("per-item failures keep the rest of the chunk and surface their server bund
 });
 
 test("partial-batch copy names both counts in Arabic and stays silent on full success", () => {
-  assert.equal(describeLinkReviewBatchOutcome({ succeeded: [], failed: [] }), null);
+  assert.equal(
+    describeLinkReviewBatchOutcome({ succeeded: [], failed: [] }),
+    null,
+  );
   const partial = describeLinkReviewBatchOutcome({
     succeeded: [1, 2, 3],
     failed: [1, 2],
@@ -279,80 +349,163 @@ test("partial-batch copy names both counts in Arabic and stays silent on full su
   assert.match(total, /تعذّر تطبيق قرار واحد/);
 });
 
-test('only direct pending siblings share the same review card; mixed albums stand alone', async () => {
-  const { groupProductReviews } = await import('./whatsapp-link-review-copy.ts');
-  const item = {groupId:'g',sourceMessage:{id:'anchor'}};
-  const items = [item, {...item, groupId:'other'}, {...item}, {...item, evidence:{note:'vision_conflict'}}];
-  assert.deepEqual(groupProductReviews(items, true).map((group) => group.length), [2,1,1]);
+test("only direct pending siblings share the same review card; mixed albums stand alone", async () => {
+  const { groupProductReviews } =
+    await import("./whatsapp-link-review-copy.ts");
+  const item = { groupId: "g", sourceMessage: { id: "anchor" } };
+  const items = [
+    item,
+    { ...item, groupId: "other" },
+    { ...item },
+    { ...item, evidence: { note: "vision_conflict" } },
+  ];
+  assert.deepEqual(
+    groupProductReviews(items, true).map((group) => group.length),
+    [2, 1, 1],
+  );
   assert.equal(groupProductReviews(items, false).length, 4);
-  assert.ok(linkEvidenceChips({evidence:{note:'mixed_album'}})[0].includes('تعارض'));
+  assert.ok(
+    linkEvidenceChips({ evidence: { note: "mixed_album" } })[0].includes(
+      "تعارض",
+    ),
+  );
 });
 
-test('large albums expose partial analysis and keep every photo selectable', () => {
-  const chips = linkEvidenceChips({evidence:{note:'incomplete_album',analyzedImages:8,expectedImages:20}});
+test("large albums expose partial analysis and keep every photo selectable", () => {
+  const chips = linkEvidenceChips({
+    evidence: {
+      note: "incomplete_album",
+      analyzedImages: 8,
+      expectedImages: 20,
+    },
+  });
   assert.match(chips[0], /غير مكتمل/);
-  assert.ok(chips.includes('الصور المحللة: 8 من 20'));
-  const ids = Array.from({length:48},(_,i)=>`img-${i}`);
-  const decisions = buildCheckedPhotoDecisions({sourceMessageId:'ad',candidateMessageIds:ids,excludedMessageIds:new Set(['img-45']),decision:'accepted'});
-  assert.deepEqual(chunkLinkReviewDecisions(decisions).map(batch=>batch.length),[25,22]);
-  assert.ok(decisions.every(d=>d.secondMessageId!=='img-45'));
+  assert.ok(chips.includes("الصور المحللة: 8 من 20"));
+  const ids = Array.from({ length: 48 }, (_, i) => `img-${i}`);
+  const decisions = buildCheckedPhotoDecisions({
+    sourceMessageId: "ad",
+    candidateMessageIds: ids,
+    excludedMessageIds: new Set(["img-45"]),
+    decision: "accepted",
+  });
+  assert.deepEqual(
+    chunkLinkReviewDecisions(decisions).map((batch) => batch.length),
+    [25, 22],
+  );
+  assert.ok(decisions.every((d) => d.secondMessageId !== "img-45"));
 });
 
 test("group approval and bulk approval reject any selected empty album", () => {
-  const album = { id: "a", sourceMessage: {id: "offer"}, candidateMessageIds: ["one", "two", "one"], candidateMessage: {id: "one"} };
-  const single = { ...album, id: "b", candidateMessageIds: ["three"], candidateMessage: {id: "three"} };
+  const album = {
+    id: "a",
+    sourceMessage: { id: "offer" },
+    candidateMessageIds: ["one", "two", "one"],
+    candidateMessage: { id: "one" },
+  };
+  const single = {
+    ...album,
+    id: "b",
+    candidateMessageIds: ["three"],
+    candidateMessage: { id: "three" },
+  };
   const unchecked = { a: { one: true, two: true } };
   assert.equal(canAcceptReviews([], {}), false);
   assert.equal(canAcceptReviews([album, single], unchecked), false);
   assert.equal(canAcceptReviews([single], unchecked), true);
   assert.equal(canAcceptReviews([album, single], { a: { one: true } }), true);
-  const {ids, checked, anchor} = reviewPhotoSelection(album, { one: true });
+  const { ids, checked, anchor } = reviewPhotoSelection(album, { one: true });
   assert.deepEqual(ids, ["one", "two"]);
-  const plan = buildAcceptLinkDecisions({sourceMessageId: "offer", candidateMessageId: anchor, candidateMessageIds: ids, checkedMessageIds: checked});
-  assert.deepEqual(plan.decisions.map(d => d.secondMessageId), ["two"]);
+  const plan = buildAcceptLinkDecisions({
+    sourceMessageId: "offer",
+    candidateMessageId: anchor,
+    candidateMessageIds: ids,
+    checkedMessageIds: checked,
+  });
+  assert.deepEqual(
+    plan.decisions.map((d) => d.secondMessageId),
+    ["two"],
+  );
   assert.deepEqual(plan.excludedMessageIds, ["one"]);
 });
 
 test("review selection resolves media owners, never file IDs, and refuses missing or self links", () => {
-  const item = {id:"r", sourceMessage:{id:"ad"}, candidateMessageIds:[], candidateMessage:{id:"a",media:[{id:"f1",messageId:"a"},{id:"f2",messageId:"b"}]}};
-  assert.deepEqual(reviewPhotoSelection(item, {a:true}).checked, ["b"]);
-  assert.equal(canAcceptReviews([item], {r:{a:true,b:true}}), false);
-  assert.equal(canAcceptReviews([{...item,candidateMessage:null}], {}), false);
-  assert.equal(canAcceptReviews([{...item,candidateMessage:{id:"ad"}}], {}), false);
+  const item = {
+    id: "r",
+    sourceMessage: { id: "ad" },
+    candidateMessageIds: [],
+    candidateMessage: {
+      id: "a",
+      media: [
+        { id: "f1", messageId: "a" },
+        { id: "f2", messageId: "b" },
+      ],
+    },
+  };
+  assert.deepEqual(reviewPhotoSelection(item, { a: true }).checked, ["b"]);
+  assert.equal(canAcceptReviews([item], { r: { a: true, b: true } }), false);
+  assert.equal(
+    canAcceptReviews([{ ...item, candidateMessage: null }], {}),
+    false,
+  );
+  assert.equal(
+    canAcceptReviews([{ ...item, candidateMessage: { id: "ad" } }], {}),
+    false,
+  );
 });
 
 test("review actions identify the suggestion and count selected message IDs", () => {
   assert.equal(linkActionLabel(1, 1), "ربط الرسالتين");
   assert.notEqual(linkActionLabel(3, 3), linkActionLabel(2, 3));
   assert.match(linkActionLabel(0, 3), /المحدّد/);
-  assert.equal(linkRejectionSummary("عرض\nساعة", "صورة", "2"), "الاقتراح 2 · عرض ساعة ↔ صورة");
+  assert.equal(
+    linkRejectionSummary("عرض\nساعة", "صورة", "2"),
+    "الاقتراح 2 · عرض ساعة ↔ صورة",
+  );
   assert.match(linkRejectionSummary("عرض".repeat(40), "صورة"), /… ↔ صورة$/);
 });
 
 test("link evidence handles nearby sender aliases and does not invent a reason", () => {
-  assert.equal(describeLinkRuleAr("same_sender_nearby"), describeLinkRuleAr(null, "nearby_same_sender"));
+  assert.equal(
+    describeLinkRuleAr("same_sender_nearby"),
+    describeLinkRuleAr(null, "nearby_same_sender"),
+  );
   assert.match(describeLinkRuleAr(null, "unknown"), /لا تتوفر/);
 });
 
 test("link notices distinguish approvals from other decisions and name only failed links", () => {
   assert.equal(describeLinkSuccess(3), "تم اعتماد 3 روابط بنجاح.");
   assert.equal(describeLinkSuccess(2), "تم اعتماد رابطين بنجاح.");
-  assert.equal(describeLinkReviewBatchOutcome({ succeeded: [1], failed: [2, 3] }, true),
-    "تم اعتماد رابط واحد. تعذّر اعتماد رابطين.");
-  assert.equal(describeLinkReviewBatchOutcome({ succeeded: [], failed: [1, 2, 3] }, true),
-    "تعذّر اعتماد 3 روابط.");
+  assert.equal(
+    describeLinkReviewBatchOutcome({ succeeded: [1], failed: [2, 3] }, true),
+    "تم اعتماد رابط واحد. تعذّر اعتماد رابطين.",
+  );
+  assert.equal(
+    describeLinkReviewBatchOutcome({ succeeded: [], failed: [1, 2, 3] }, true),
+    "تعذّر اعتماد 3 روابط.",
+  );
 });
 
-test('album reading hints are bounded and use only known labels', () => {
-  const chips = linkEvidenceChips({evidence:{imageRoles:{x:'specs',y:'specs',z:'size',w:'untrusted'}}});
-  assert.ok(chips.includes('محتوى محتمل: مواصفات · مقاسات'));
-  assert.ok(!chips.join('').includes('untrusted'));
+test("album reading hints are bounded and use only known labels", () => {
+  const chips = linkEvidenceChips({
+    evidence: {
+      imageRoles: { x: "specs", y: "specs", z: "size", w: "untrusted" },
+    },
+  });
+  assert.ok(chips.includes("محتوى محتمل: مواصفات · مقاسات"));
+  assert.ok(!chips.join("").includes("untrusted"));
 });
 
-test('a conflict cannot be hidden by a high score and OCR units stay distinct', async () => {
-  const {reviewTier} = await import('./whatsapp-link-review-copy.ts');
-  assert.equal(reviewTier({confidence:0.98,evidence:{note:'mixed_album'}}),'conflict');
-  assert.equal(reviewTier({confidence:0.76}),'strong');
-  assert.equal(reviewTier({confidence:0.6}),'review');
-  assert.ok(linkEvidenceChips({evidence:{specifications:{speedRPM:6800,batteryMAh:600}}}).includes('من الصور: 6800 RPM · 600 mAh'));
+test("a conflict cannot be hidden by a high score and OCR units stay distinct", async () => {
+  const { reviewTier } = await import("./whatsapp-link-review-copy.ts");
+  assert.equal(
+    reviewTier({ confidence: 0.98, evidence: { note: "mixed_album" } }),
+    "conflict",
+  );
+  assert.equal(reviewTier({ confidence: 0.76 }), "strong");
+  assert.equal(reviewTier({ confidence: 0.6 }), "review");
+  assert.ok(
+    linkEvidenceChips({
+      evidence: { specifications: { speedRPM: 6800, batteryMAh: 600 } },
+    }).includes("من الصور: 6800 RPM · 600 mAh"),
+  );
 });

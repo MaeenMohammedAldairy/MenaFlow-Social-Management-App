@@ -35,7 +35,12 @@ test("parseStoredStudioState preserves valid stored state", () => {
 });
 
 test("parseStoredStudioState recovers gracefully from corrupt JSON or invalid shapes", () => {
-  for (const bad of ["{corrupt-json", "null", "[]", JSON.stringify({ posts: "not-array" })]) {
+  for (const bad of [
+    "{corrupt-json",
+    "null",
+    "[]",
+    JSON.stringify({ posts: "not-array" }),
+  ]) {
     const result = parseStoredStudioState(bad, fallback);
     assert.equal(result.recovered, true);
     assert.deepEqual(result.state, fallback);

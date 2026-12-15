@@ -21,7 +21,11 @@ test("a registered store receives the request", () => {
   } finally {
     unregister();
   }
-  assert.equal(requestPostsSync(), false, "unregistering detaches the listener");
+  assert.equal(
+    requestPostsSync(),
+    false,
+    "unregistering detaches the listener",
+  );
 });
 
 test("registering null detaches", () => {

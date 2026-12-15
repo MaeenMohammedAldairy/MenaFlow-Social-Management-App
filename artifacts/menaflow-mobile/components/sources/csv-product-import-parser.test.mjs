@@ -24,7 +24,9 @@ test("parses quoted CSV fields and maps products to drafts", () => {
 });
 
 test("accepts Arabic headers and semicolon-delimited files", () => {
-  const [row] = parseProductRows("اسم المنتج;رمز المنتج;التوفر\nحقيبة;B-1;متوفر");
+  const [row] = parseProductRows(
+    "اسم المنتج;رمز المنتج;التوفر\nحقيبة;B-1;متوفر",
+  );
 
   assert.equal(row.error, undefined);
   assert.equal(row.product.name, "حقيبة");

@@ -50,7 +50,8 @@ const migrationSql = readdirSync(migrationsDir)
 // stops at the first ");" silently truncates the body and hides its columns.
 function createdTables(sql) {
   const created = new Map();
-  const open = /CREATE TABLE (?:IF NOT EXISTS )?(?:"?public"?\.)?"?([a-z_]+)"?\s*\(/g;
+  const open =
+    /CREATE TABLE (?:IF NOT EXISTS )?(?:"?public"?\.)?"?([a-z_]+)"?\s*\(/g;
   for (const match of sql.matchAll(open)) {
     let depth = 1;
     let index = match.index + match[0].length;
@@ -118,7 +119,9 @@ function typedDeleteList() {
   assert.notEqual(end, -1, "the typed delete loop is not closed");
   const identifiers = deletionSource
     .slice(start, end)
-    .match(/\bmena[A-Za-z]+|\b(?:posts|products|productPosts|productExtractionSources|productExtractionSuggestions|productPublicationJobs|pushNotificationOutbox|whatsappProductExtractionJobs|workspaceSubscriptionUsage|workspaceSubscriptions|workspaceDeletionRequests|workspaceMembers|workspaceOnboarding)\b/g);
+    .match(
+      /\bmena[A-Za-z]+|\b(?:posts|products|productPosts|productExtractionSources|productExtractionSuggestions|productPublicationJobs|pushNotificationOutbox|whatsappProductExtractionJobs|workspaceSubscriptionUsage|workspaceSubscriptions|workspaceDeletionRequests|workspaceMembers|workspaceOnboarding)\b/g,
+    );
   return new Set(
     (identifiers ?? []).map((name) => drizzleNames.get(name)).filter(Boolean),
   );

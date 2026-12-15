@@ -45,7 +45,10 @@ test("a number the merchant spelled out internationally is not thrown away", () 
   // whether the number exists, so an "invalid" verdict from the library is passed
   // through rather than turned into a rejection at the keyboard.
   const parsed = parseWhatsAppPhoneNumber("+9665612", SA);
-  assert.ok(parsed, "a + number must be returned even when the library calls it invalid");
+  assert.ok(
+    parsed,
+    "a + number must be returned even when the library calls it invalid",
+  );
   assert.equal(parsed.number, "+9665612");
 });
 
@@ -66,7 +69,11 @@ test("the default country comes from the device locale", () => {
   assert.equal(deviceCountryFromLocale("ar-SA"), "SA");
   assert.equal(deviceCountryFromLocale("en-US"), "US");
   assert.equal(deviceCountryFromLocale("ar-SA-u-nu-latn"), "SA");
-  assert.equal(deviceCountryFromLocale("ar"), undefined, "no region in the locale");
+  assert.equal(
+    deviceCountryFromLocale("ar"),
+    undefined,
+    "no region in the locale",
+  );
   assert.equal(deviceCountryFromLocale(null), undefined);
   assert.equal(deviceCountryFromLocale(undefined), undefined);
   // An unknown region must not be handed to libphonenumber as a country code.

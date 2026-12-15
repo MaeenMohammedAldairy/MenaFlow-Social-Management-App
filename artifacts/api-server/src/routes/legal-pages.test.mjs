@@ -19,11 +19,17 @@ import {
 const app = express();
 app.use("/api", legal);
 const server = app.listen(0, "127.0.0.1");
-await new Promise((resolve) => {server.once("listening", resolve)});
+await new Promise((resolve) => {
+  server.once("listening", resolve);
+});
 const { port } = server.address();
 const get = async (path) => {
   const res = await fetch(`http://127.0.0.1:${port}${path}`);
-  return { status: res.status, type: res.headers.get("content-type"), body: await res.text() };
+  return {
+    status: res.status,
+    type: res.headers.get("content-type"),
+    body: await res.text(),
+  };
 };
 test.after(() => server.close());
 
@@ -42,7 +48,12 @@ for (const path of ["/api/legal/privacy", "/api/privacy"]) {
 }
 
 test("terms and data-deletion pages exist too, and the short aliases work", async () => {
-  for (const path of ["/api/legal/terms", "/api/terms", "/api/legal/deletion", "/api/data-deletion"]) {
+  for (const path of [
+    "/api/legal/terms",
+    "/api/terms",
+    "/api/legal/deletion",
+    "/api/data-deletion",
+  ]) {
     const res = await get(path);
     assert.equal(res.status, 200, path);
     assert.match(res.type, /text\/html/, path);

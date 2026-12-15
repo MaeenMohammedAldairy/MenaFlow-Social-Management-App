@@ -8,7 +8,10 @@ import {
 
 test("the namespace names both the user and the workspace", () => {
   assert.equal(
-    workspaceStorageNamespace("user_2abc", "1f0d0a5e-6a1e-4d3a-9a2b-7c8d9e0f1a2b"),
+    workspaceStorageNamespace(
+      "user_2abc",
+      "1f0d0a5e-6a1e-4d3a-9a2b-7c8d9e0f1a2b",
+    ),
     "user:user_2abc:ws:1f0d0a5e-6a1e-4d3a-9a2b-7c8d9e0f1a2b",
   );
 });
@@ -48,7 +51,11 @@ test("namespaces that are not workspace-scoped have no legacy key", () => {
   // belongs to a signed-in user of this device.
   assert.equal(legacyStudioStorageKey(null), null);
   assert.equal(legacyStudioStorageKey("local"), null);
-  assert.equal(legacyStudioStorageKey("user:user_2abc"), null, "already the legacy shape");
+  assert.equal(
+    legacyStudioStorageKey("user:user_2abc"),
+    null,
+    "already the legacy shape",
+  );
 });
 
 test("every workspace of a user carries preferences from the same legacy key", () => {

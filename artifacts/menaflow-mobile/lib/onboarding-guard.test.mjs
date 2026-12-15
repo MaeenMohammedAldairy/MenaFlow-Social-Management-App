@@ -39,7 +39,12 @@ test("the intro stage matches /setup exactly, never by suffix", () => {
 });
 
 test("once everything is done, nothing redirects", () => {
-  for (const pathname of ["/", "/inbox/x", "/more/orders", "/connect-accounts"]) {
+  for (const pathname of [
+    "/",
+    "/inbox/x",
+    "/more/orders",
+    "/connect-accounts",
+  ]) {
     assert.equal(onboardingRedirectTarget(pathname, DONE), null, pathname);
   }
 });
@@ -89,7 +94,11 @@ test("nothing is ever bounced to /connect-accounts once setup is completed", () 
   // The redirect target no longer exists in the guard's vocabulary: deferring a
   // platform is guidance (dashboard checklist + hero CTA), not a gate.
   for (const status of [SOCIAL_DUE, DONE]) {
-    for (const pathname of [...PRODUCT_SCREENS, "/connect-accounts", "/setup"]) {
+    for (const pathname of [
+      ...PRODUCT_SCREENS,
+      "/connect-accounts",
+      "/setup",
+    ]) {
       assert.notEqual(
         onboardingRedirectTarget(pathname, status),
         "/connect-accounts",
@@ -101,7 +110,12 @@ test("nothing is ever bounced to /connect-accounts once setup is completed", () 
 
 test("the account linking subflow is reachable after the business step", () => {
   const inProgress = { ...INTRO, currentStep: 1 };
-  for (const path of ["/setup", "/connect-accounts", "/whatsapp-setup", "/inbox/reply-settings"]) {
+  for (const path of [
+    "/setup",
+    "/connect-accounts",
+    "/whatsapp-setup",
+    "/inbox/reply-settings",
+  ]) {
     assert.equal(onboardingRedirectTarget(path, inProgress), null, path);
   }
   assert.equal(onboardingRedirectTarget("/", inProgress), "/setup");
@@ -111,7 +125,10 @@ test("the account linking subflow is reachable after the business step", () => {
 test("linked account details are reachable without opening unrelated account routes", () => {
   for (const status of [{ ...INTRO, currentStep: 1 }, SOCIAL_DUE]) {
     for (const platform of ["facebook", "instagram", "whatsapp"]) {
-      assert.equal(onboardingRedirectTarget(`/account/${platform}`, status), null);
+      assert.equal(
+        onboardingRedirectTarget(`/account/${platform}`, status),
+        null,
+      );
     }
   }
   // During the funnel the product screens (including the profile) still lead

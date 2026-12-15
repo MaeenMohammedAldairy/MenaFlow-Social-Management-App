@@ -49,7 +49,13 @@ test("every attempt refused is stated as a refusal with the recorded reason", ()
 
 test("a mixed window reports both halves instead of hiding the refusals", () => {
   const headline = webhookAttemptHeadline(
-    { ...healthy, acceptedCount: 9, rejectedCount: 3, lastRejectedEvent: "META_WEBHOOK_REJECTED_SIGNATURE", lastRejectedHint: "التوقيع غير صالح." },
+    {
+      ...healthy,
+      acceptedCount: 9,
+      rejectedCount: 3,
+      lastRejectedEvent: "META_WEBHOOK_REJECTED_SIGNATURE",
+      lastRejectedHint: "التوقيع غير صالح.",
+    },
     formatters,
   );
   // The accepted half is a throttled sample, so the sentence reports the total
@@ -148,7 +154,10 @@ test("nonsensical counts cannot produce a negative or invented number", () => {
   // More refusals than attempts is impossible; the headline still reports the
   // refusal because the recorded rejection is the fact worth acting on.
   assert.match(
-    webhookAttemptHeadline({ ...healthy, count: 4, rejectedCount: 99 }, formatters),
+    webhookAttemptHeadline(
+      { ...healthy, count: 4, rejectedCount: 99 },
+      formatters,
+    ),
     /رُفضت/,
   );
   // Three rows: the refusal is counted, but no reason row is invented when the

@@ -34,7 +34,10 @@ test("every reason code can be explained and recorded", () => {
 });
 
 test("the code list has no duplicates and no unknown members", () => {
-  assert.equal(new Set(EXTRACTION_REASON_CODES).size, EXTRACTION_REASON_CODES.length);
+  assert.equal(
+    new Set(EXTRACTION_REASON_CODES).size,
+    EXTRACTION_REASON_CODES.length,
+  );
   for (const code of EXTRACTION_REASON_CODES) {
     assert.ok(isExtractionReasonCode(code), `${code} rejects itself`);
   }
@@ -85,13 +88,19 @@ test("legacy last_error values keep the meanings they already had", () => {
     ["WHATSAPP_MEDIA_DOWNLOAD_PENDING", "WAITING_MEDIA"],
     ["WHATSAPP_MEDIA_DOWNLOAD_FAILED", "FAILED_MEDIA_UNRECOVERABLE"],
     ["WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT", "WAITING_ASSOCIATION"],
-    ["WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE", "FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE"],
+    [
+      "WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE",
+      "FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE",
+    ],
     ["PRODUCT_EXTRACTION_INVALID_RESPONSE", "FAILED_MODEL_RESPONSE"],
     ["PRODUCT_VISION_TIMEOUT", "FAILED_MODEL_RESPONSE"],
     ["GEMINI_429", "FAILED_MODEL_RESPONSE"],
     ["OPENAI_500", "FAILED_MODEL_RESPONSE"],
     ["MISSING_OPENAI_KEY", "FAILED_MODEL_RESPONSE"],
-    ['Failed query: insert into "mena_product_extraction_suggestions"', "FAILED_PERSISTENCE"],
+    [
+      'Failed query: insert into "mena_product_extraction_suggestions"',
+      "FAILED_PERSISTENCE",
+    ],
     ["something else entirely", "FAILED_PERSISTENCE"],
   ];
   for (const [lastError, expected] of cases) {
@@ -105,9 +114,18 @@ test("legacy last_error values keep the meanings they already had", () => {
 test("an album that finished and one that timed out are different successes", () => {
   // Both are successes — the offer was read either way — but the merchant's
   // sentence is not the same, and neither may be confused with lost photos.
-  assert.equal(extractionEventForReason("RECORDED_ALBUM_COMPLETE"), "EXTRACTION_SUCCEEDED");
-  assert.equal(extractionEventForReason("RECORDED_ALBUM_SEALED_PARTIAL"), "EXTRACTION_SUCCEEDED");
-  assert.equal(extractionEventForReason("RECORDED_MEDIA_PARTIAL"), "EXTRACTION_SUCCEEDED");
+  assert.equal(
+    extractionEventForReason("RECORDED_ALBUM_COMPLETE"),
+    "EXTRACTION_SUCCEEDED",
+  );
+  assert.equal(
+    extractionEventForReason("RECORDED_ALBUM_SEALED_PARTIAL"),
+    "EXTRACTION_SUCCEEDED",
+  );
+  assert.equal(
+    extractionEventForReason("RECORDED_MEDIA_PARTIAL"),
+    "EXTRACTION_SUCCEEDED",
+  );
   assert.notEqual(
     extractionReasonMessage("RECORDED_ALBUM_COMPLETE"),
     extractionReasonMessage("RECORDED_ALBUM_SEALED_PARTIAL"),
@@ -119,27 +137,70 @@ test("an album that finished and one that timed out are different successes", ()
   );
 });
 
-
 test("database errors preserve a safe SQLSTATE without saving SQL or parameters", () => {
-  const error = new Error('Failed query: insert into products values (private)', { cause: { code: "23505", detail: "private" } });
+  const error = new Error(
+    "Failed query: insert into products values (private)",
+    { cause: { code: "23505", detail: "private" } },
+  );
   assert.equal(safeExtractionFailureMessage(error), "DATABASE_ERROR:23505");
-  assert.equal(reasonCodeFromLastError(safeExtractionFailureMessage(error)), "FAILED_PERSISTENCE");
-  assert.equal(safeExtractionFailureMessage(new Error("Failed query: private")), "DATABASE_ERROR");
-  assert.equal(safeExtractionFailureMessage(new Error("Failed query: private", { cause: { code: "secret" } })), "DATABASE_ERROR");
-  assert.equal(safeExtractionFailureMessage(new Error("PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE")), "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE");
+  assert.equal(
+    reasonCodeFromLastError(safeExtractionFailureMessage(error)),
+    "FAILED_PERSISTENCE",
+  );
+  assert.equal(
+    safeExtractionFailureMessage(new Error("Failed query: private")),
+    "DATABASE_ERROR",
+  );
+  assert.equal(
+    safeExtractionFailureMessage(
+      new Error("Failed query: private", { cause: { code: "secret" } }),
+    ),
+    "DATABASE_ERROR",
+  );
+  assert.equal(
+    safeExtractionFailureMessage(
+      new Error("PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE"),
+    ),
+    "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE",
+  );
 });
 
 test("database diagnostics expose only allowlisted metadata, never SQL or values", () => {
-  const error = Object.assign(new Error('Failed query: private', {
-    cause: { code: '22P02', message: 'invalid input syntax for type numeric: "private-value"' },
-  }), { query: 'insert into "mena_product_extraction_suggestions" ("extracted_data") values ($1)', params: ['private-value'] });
+  const error = Object.assign(
+    new Error("Failed query: private", {
+      cause: {
+        code: "22P02",
+        message: 'invalid input syntax for type numeric: "private-value"',
+      },
+    }),
+    {
+      query:
+        'insert into "mena_product_extraction_suggestions" ("extracted_data") values ($1)',
+      params: ["private-value"],
+    },
+  );
   assert.deepEqual(extractionDatabaseDiagnostic(error), {
-    operation: 'insert', table: 'mena_product_extraction_suggestions', inputType: 'numeric',
+    operation: "insert",
+    table: "mena_product_extraction_suggestions",
+    inputType: "numeric",
   });
-  const hostile = Object.assign(new Error('Failed query: secret', {
-    cause: { message: 'invalid input syntax for type private-secret: "private-value"' },
-  }), { query: 'select * from "private-secret"', params: ['private-value'] });
-  assert.deepEqual(extractionDatabaseDiagnostic(hostile), { operation: 'select', table: null, inputType: null });
-  assert.equal(extractionDatabaseDiagnostic(new Error('private')), null);
-  assert.deepEqual(extractionDatabaseDiagnostic(new Error('Failed query: private')), {operation: null, table: null, inputType: null});
+  const hostile = Object.assign(
+    new Error("Failed query: secret", {
+      cause: {
+        message:
+          'invalid input syntax for type private-secret: "private-value"',
+      },
+    }),
+    { query: 'select * from "private-secret"', params: ["private-value"] },
+  );
+  assert.deepEqual(extractionDatabaseDiagnostic(hostile), {
+    operation: "select",
+    table: null,
+    inputType: null,
+  });
+  assert.equal(extractionDatabaseDiagnostic(new Error("private")), null);
+  assert.deepEqual(
+    extractionDatabaseDiagnostic(new Error("Failed query: private")),
+    { operation: null, table: null, inputType: null },
+  );
 });

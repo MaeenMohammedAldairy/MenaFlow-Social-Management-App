@@ -62,7 +62,7 @@ pnpm test:pg   # الاختبارات مع MENAFLOW_REQUIRE_PG=true (تتطلب 
 
 ### اختبارات PostgreSQL الحقيقية
 
-اختبارات `*.postgres.test.mjs` ومُحفِّز الحصص وألبومات واتساب تتصل بقاعدة فعلية عبر `lib/test-support/pg-test-harness.mjs`:
+اختبارات `*.postgres.test.mjs` ومُحفِّز الحصص وألبومات واتساب تتصل بقاعدة فعلية عبر `artifacts/api-server/src/lib/test-support/pg-test-harness.mjs`:
 
 - محلياً: تقرأ `MENAFLOW_TEST_DATABASE_URL` (أو `WHATSAPP_TEST_DATABASE_URL`) الموجّهة إلى خادم PostgreSQL محلي مثل `postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test`، أو `MENAFLOW_TEST_PG_SOCKET=/run/postgresql` لمقبس Unix محلي؛ وتُتخطّى اختبارات PG بوضوح إن لم يُضبط أيٌّ منها. (`DATABASE_URL` الإنتاجية لا تُستخدم للاختبارات عمداً.)
 - لمنع التخطي الصامت محلياً: `MENAFLOW_REQUIRE_PG=true pnpm test` (يفشل عند غياب قاعدة PG بدل التخطي).
@@ -70,7 +70,7 @@ pnpm test:pg   # الاختبارات مع MENAFLOW_REQUIRE_PG=true (تتطلب 
   ```sh
   MENAFLOW_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test node scripts/verify-migrations.mjs
   ```
-- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات PG الـ18 (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
+- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات PG الـ27 (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
 
 ### توليد العقود والمخططات (لا تُعدَّل المخرجات يدوياً)
 
@@ -95,6 +95,7 @@ pnpm --filter @workspace/db run generate         # فحص انحراف لقطة 
 | --- | --- |
 | [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) | شرح معماري شامل بالعربية: من الإقلاع إلى الطوابير والحصص والنشر والردود الآلية |
 | [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) | حدود الحزم، نقاط الدخول، سياسة البيئة، وأوامر البناء والاختبار |
+| [`docs/TESTING.md`](docs/TESTING.md) | كيف تُشغَّل الاختبارات، الأنماط الثلاثة، وبوابات منع الانحدار |
 | [`docs/SUPABASE_DATABASE_SETUP.md`](docs/SUPABASE_DATABASE_SETUP.md) | تهيئة Supabase والترحيلات ونقل وسائط واتساب (`--apply`) |
 | [`docs/PRODUCTION_DEPLOYMENT.md`](docs/PRODUCTION_DEPLOYMENT.md) | تشغيل الإنتاج، Docker Compose، العمال، Clerk proxy، النسخ الاحتياطي |
 | [`docs/POSTHOG_ANALYTICS.md`](docs/POSTHOG_ANALYTICS.md) | تحليلات المنتج PostHog (اختيارية ومعطّلة افتراضياً): الإعداد والأحداث والخصوصية |
@@ -104,6 +105,6 @@ pnpm --filter @workspace/db run generate         # فحص انحراف لقطة 
 
 ## ملاحظات صريحة
 
-- **الدفع غير موصول بعد:** خطط Starter/Growth معروضة بلا مزوّد دفع أو تفعيل يدوي من لوحة المالك؛ لا تُقدَّم كخطط قابلة للشراء قبل ربط الدفع وwebhooks التجديد والإلغاء.
+- **الدفع غير موصول بعد:** خطط Starter/Growth معروضة بلا مزوّد دفع؛ التفعيل اليدوي موجود في لوحة المالك (`POST /owner/workspaces/:id/subscription`)، بينما `POST /api/subscription/plan` يرفض بدء فترة مدفوعة جديدة بـ`402 PLAN_PAID_REQUIRES_PAYMENT` ما لم يضبط المشغّل `MENA_ENABLE_SELF_SERVICE_PAID_PLANS` لتسوية خارج التطبيق. لا تُقدَّم كخطط قابلة للشراء قبل ربط الدفع وwebhooks التجديد والإلغاء.
 - **حذف مساحة العمل:** يسجّل `POST /api/workspaces/current/deletion-request` طلب حذف قابل للتدقيق، وبعد انقضاء مهلة السماح (30 يوماً) ينفّذ العامل `workspace-deletion` التدمير تلقائياً (فك ويبهوك Meta، حذف مثيلات Evolution، مسح وسائط التخزين، وحذف صفوف المساحة وحسابات Clerk غير المنتمية لمساحة أخرى)؛ يُوصى بالتصدير المسبق قبل انقضاء المهلة.
 - `.agents/` تعليمات عمل لوكلاء التطوير وليست كود تشغيل.

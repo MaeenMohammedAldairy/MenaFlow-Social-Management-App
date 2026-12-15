@@ -17,12 +17,30 @@ test("outside production nothing is trusted by default", () => {
 });
 
 test("an explicit override wins over the default", () => {
-  assert.equal(resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "false" }), false);
-  assert.equal(resolveTrustProxy({ NODE_ENV: "development", MENA_TRUST_PROXY: "true" }), 1);
-  assert.equal(resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "2" }), 2);
-  assert.equal(resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: " 3 " }), 3);
-  assert.equal(resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "off" }), false);
-  assert.equal(resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "" }), 1);
+  assert.equal(
+    resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "false" }),
+    false,
+  );
+  assert.equal(
+    resolveTrustProxy({ NODE_ENV: "development", MENA_TRUST_PROXY: "true" }),
+    1,
+  );
+  assert.equal(
+    resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "2" }),
+    2,
+  );
+  assert.equal(
+    resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: " 3 " }),
+    3,
+  );
+  assert.equal(
+    resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "off" }),
+    false,
+  );
+  assert.equal(
+    resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: "" }),
+    1,
+  );
 });
 
 test("trusting an unbounded chain is refused", () => {
@@ -30,7 +48,8 @@ test("trusting an unbounded chain is refused", () => {
   // bounded hop count is the only accepted form.
   for (const value of ["6", "-1", "1.5", "loopback", "yes", "abc"]) {
     assert.throws(
-      () => resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: value }),
+      () =>
+        resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: value }),
       /MENA_TRUST_PROXY/,
       value,
     );
@@ -40,7 +59,10 @@ test("trusting an unbounded chain is refused", () => {
 test("the accepted hop range is 1 to 5", () => {
   for (const hops of [1, 2, 3, 4, 5]) {
     assert.equal(
-      resolveTrustProxy({ NODE_ENV: "production", MENA_TRUST_PROXY: String(hops) }),
+      resolveTrustProxy({
+        NODE_ENV: "production",
+        MENA_TRUST_PROXY: String(hops),
+      }),
       hops,
     );
   }

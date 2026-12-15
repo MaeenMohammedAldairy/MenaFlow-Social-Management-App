@@ -12,7 +12,21 @@ import { mock } from "node:test";
 
 const drizzle = await import("drizzle-orm");
 const {
-  and, eq, inArray, isNotNull, isNull, lt, lte, gt, gte, ne, notExists, or, sql, asc, desc,
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  gt,
+  gte,
+  ne,
+  notExists,
+  or,
+  sql,
+  asc,
+  desc,
 } = drizzle;
 
 const truePredicate = () => true;
@@ -20,8 +34,14 @@ const column = (name) => name;
 const operators = {
   ...drizzle,
   eq: (field, value) => (row) => row[field] === value,
-  and: (...predicates) => (row) => predicates.every((predicate) => !predicate || predicate(row)),
-  or: (...predicates) => (row) => predicates.some((predicate) => predicate && predicate(row)),
+  and:
+    (...predicates) =>
+    (row) =>
+      predicates.every((predicate) => !predicate || predicate(row)),
+  or:
+    (...predicates) =>
+    (row) =>
+      predicates.some((predicate) => predicate && predicate(row)),
   inArray: (field, values) => (row) => values.includes(row[field]),
   ne: (field, value) => (row) => row[field] !== value,
   lt: (field, value) => (row) => row[field] != null && row[field] < value,
@@ -39,36 +59,72 @@ mock.module("drizzle-orm", { namedExports: operators });
 
 const store = new Map();
 const tableNames = [
-  "menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia",
-  "menaWhatsAppMessages", "menaProductExtractionEvents", "menaProductMatchCandidates",
-  "productExtractionSources", "productExtractionSuggestions", "products",
-  "whatsappProductExtractionJobs", "workspaces", "menaWhatsAppContentAssociations",
+  "menaWhatsAppGroupSelections",
+  "menaWhatsAppGroups",
+  "menaWhatsAppMessageMedia",
+  "menaWhatsAppMessages",
+  "menaProductExtractionEvents",
+  "menaProductMatchCandidates",
+  "productExtractionSources",
+  "productExtractionSuggestions",
+  "products",
+  "whatsappProductExtractionJobs",
+  "workspaces",
+  "menaWhatsAppContentAssociations",
 ];
-const table = (name) => new Proxy({ __tableName: name }, {
-  get: (target, property) => property === "__tableName"
-    ? name
-    : typeof property === "string"
-      ? column(property)
-      : Reflect.get(target, property),
-});
+const table = (name) =>
+  new Proxy(
+    { __tableName: name },
+    {
+      get: (target, property) =>
+        property === "__tableName"
+          ? name
+          : typeof property === "string"
+            ? column(property)
+            : Reflect.get(target, property),
+    },
+  );
 const rowsFor = (name) => {
   if (!store.has(name)) store.set(name, []);
   return store.get(name);
 };
-const tables = Object.fromEntries(tableNames.map((name) => [name, table(name)]));
+const tables = Object.fromEntries(
+  tableNames.map((name) => [name, table(name)]),
+);
 
 const inserts = [];
 class Query {
-  constructor(name = "") { this.name = name; this.predicate = truePredicate; }
-  from(source) { this.name = source.__tableName; return this; }
-  leftJoin() { return this; }
-  where(predicate) { this.predicate = predicate; return this; }
-  orderBy() { return this; }
-  limit(count) { this.max = count; return this; }
-  for() { return this; }
+  constructor(name = "") {
+    this.name = name;
+    this.predicate = truePredicate;
+  }
+  from(source) {
+    this.name = source.__tableName;
+    return this;
+  }
+  leftJoin() {
+    return this;
+  }
+  where(predicate) {
+    this.predicate = predicate;
+    return this;
+  }
+  orderBy() {
+    return this;
+  }
+  limit(count) {
+    this.max = count;
+    return this;
+  }
+  for() {
+    return this;
+  }
   then(resolve, reject) {
     const rows = rowsFor(this.name).filter((row) => this.predicate(row));
-    return Promise.resolve(this.max ? rows.slice(0, this.max) : rows).then(resolve, reject);
+    return Promise.resolve(this.max ? rows.slice(0, this.max) : rows).then(
+      resolve,
+      reject,
+    );
   }
 }
 const db = {
@@ -78,7 +134,10 @@ const db = {
       where: (predicate) => {
         const touched = [];
         for (const row of rowsFor(source.__tableName)) {
-          if (predicate(row)) { Object.assign(row, changes); touched.push({ ...row }); }
+          if (predicate(row)) {
+            Object.assign(row, changes);
+            touched.push({ ...row });
+          }
         }
         const result = Promise.resolve(touched);
         result.returning = () => Promise.resolve(touched);
@@ -122,7 +181,9 @@ function seedAssociation(left, right, decision, contentBundleId) {
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
   });
 }
-function reset() { store.clear(); }
+function reset() {
+  store.clear();
+}
 
 test("unknown message resolves to null", async () => {
   reset();
@@ -149,20 +210,44 @@ test("standalone message with no stored links resolves to itself only", async ()
 
 test("confirmed provider album groups all siblings without any association rows", async () => {
   reset();
-  seedMessage({ id: "img-1", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
-  seedMessage({ id: "img-2", mediaGroupId: "album-1", mediaGroupSource: "provider_album_container" });
-  seedMessage({ id: "img-3", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({
+    id: "img-1",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
+  seedMessage({
+    id: "img-2",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "provider_album_container",
+  });
+  seedMessage({
+    id: "img-3",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
   seedMessage({ id: "other" });
   const resolved = await resolveProductGroup(workspaceId, "img-1");
-  assert.deepEqual([...(resolved?.memberIds ?? [])].sort(), ["img-1", "img-2", "img-3"]);
+  assert.deepEqual([...(resolved?.memberIds ?? [])].sort(), [
+    "img-1",
+    "img-2",
+    "img-3",
+  ]);
   assert.equal(resolved?.bundleId, null);
   assert.equal(resolved?.conflict, false);
 });
 
 test("unconfirmed album metadata is ignored for grouping", async () => {
   reset();
-  seedMessage({ id: "img-1", mediaGroupId: "album-1", mediaGroupSource: "provider_hint" });
-  seedMessage({ id: "img-2", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({
+    id: "img-1",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "provider_hint",
+  });
+  seedMessage({
+    id: "img-2",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
   const resolved = await resolveProductGroup(workspaceId, "img-1");
   assert.deepEqual(resolved?.memberIds, ["img-1"]);
 });
@@ -192,9 +277,17 @@ test("album sibling accepted into another bundle reports a conflict instead of g
   reset();
   // P1 is itself accepted into bundle-B; P2 shares the confirmed album but is accepted into bundle-C.
   seedMessage({ id: "caption-1", mediaGroupId: null });
-  seedMessage({ id: "photo-1", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({
+    id: "photo-1",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
   seedMessage({ id: "caption-2", mediaGroupId: null });
-  seedMessage({ id: "photo-2", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({
+    id: "photo-2",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
   seedAssociation("photo-1", "caption-1", "accepted", "bundle-b");
   seedAssociation("photo-2", "caption-2", "accepted", "bundle-c");
   const resolved = await resolveProductGroup(workspaceId, "photo-1");
@@ -206,17 +299,36 @@ test("album sibling accepted into another bundle reports a conflict instead of g
 test("album siblings unified under the same bundle id resolve cleanly without conflict", async () => {
   reset();
   seedMessage({ id: "caption-1", mediaGroupId: null });
-  seedMessage({ id: "container", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
-  seedMessage({ id: "photo-1", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
-  seedMessage({ id: "photo-2", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
-  seedMessage({ id: "photo-3", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({
+    id: "container",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
+  seedMessage({
+    id: "photo-1",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
+  seedMessage({
+    id: "photo-2",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
+  seedMessage({
+    id: "photo-3",
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  });
   seedAssociation("container", "photo-2", "accepted", "bundle-unified");
   seedAssociation("caption-1", "photo-1", "accepted", "bundle-unified");
   const resolved = await resolveProductGroup(workspaceId, "caption-1");
   assert.equal(resolved?.conflict, false);
   assert.equal(resolved?.bundleId, "bundle-unified");
-  assert.deepEqual(
-    [...(resolved?.memberIds ?? [])].sort(),
-    ["caption-1", "container", "photo-1", "photo-2", "photo-3"],
-  );
+  assert.deepEqual([...(resolved?.memberIds ?? [])].sort(), [
+    "caption-1",
+    "container",
+    "photo-1",
+    "photo-2",
+    "photo-3",
+  ]);
 });

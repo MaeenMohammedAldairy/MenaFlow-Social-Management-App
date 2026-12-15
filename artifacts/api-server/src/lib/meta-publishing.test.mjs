@@ -18,10 +18,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock, test } from "node:test";
 
-import {
-  installDrizzleMock,
-  installFakeDb,
-} from "./test-support/fake-db.mjs";
+import { installDrizzleMock, installFakeDb } from "./test-support/fake-db.mjs";
 import { workspaceMediaKey } from "./product-utils.ts";
 
 const WORKSPACE = "workspace-1";
@@ -135,7 +132,9 @@ function useGraph(handler) {
       body = Object.fromEntries(
         [...init.body.entries()].map(([key, value]) => [
           key,
-          typeof value === "string" ? value : `file:${value.name}:${value.size}`,
+          typeof value === "string"
+            ? value
+            : `file:${value.name}:${value.size}`,
         ]),
       );
     }
@@ -164,7 +163,10 @@ const graphError = (message, code, status = 400) =>
 function routes(...entries) {
   return (call) => {
     for (const [matcher, respond] of entries) {
-      if (matcher === call.path || (matcher instanceof RegExp && matcher.test(call.path))) {
+      if (
+        matcher === call.path ||
+        (matcher instanceof RegExp && matcher.test(call.path))
+      ) {
         const response = respond(call);
         if (response) return response;
       }
@@ -235,7 +237,9 @@ test("a text post is published to the page feed and its permalink is read back",
     ),
   );
   try {
-    const { output, recorded, events } = await publish({ channels: ["facebook"] });
+    const { output, recorded, events } = await publish({
+      channels: ["facebook"],
+    });
 
     assert.deepEqual(output.facebook, {
       status: "published",
@@ -266,7 +270,14 @@ test("a text post is published to the page feed and its permalink is read back",
 test("the title is the message when the post has no body", async () => {
   const graph = useGraph(
     routes(
-      [`${PAGE}/feed`, (call) => ok({ post_id: call.body.message === "عنوان المنشور" ? "page-1_101" : "wrong" })],
+      [
+        `${PAGE}/feed`,
+        (call) =>
+          ok({
+            post_id:
+              call.body.message === "عنوان المنشور" ? "page-1_101" : "wrong",
+          }),
+      ],
       ["page-1_101", () => ok({})],
     ),
   );
@@ -297,7 +308,10 @@ test("a single photo is uploaded with the caption and published", async () => {
   );
   try {
     const { output } = await publish({
-      row: postRow({ mediaUrls: [productMedia("jpg")], channels: ["facebook"] }),
+      row: postRow({
+        mediaUrls: [productMedia("jpg")],
+        channels: ["facebook"],
+      }),
     });
     assert.deepEqual(output.facebook, {
       status: "published",
@@ -323,12 +337,21 @@ test("an album uploads unpublished photos, attaches them to one post, and report
       [
         `${PAGE}/feed`,
         (call) => {
-          assert.equal(call.body["attached_media[0]"], JSON.stringify({ media_fbid: "photo-1" }));
-          assert.equal(call.body["attached_media[1]"], JSON.stringify({ media_fbid: "photo-2" }));
+          assert.equal(
+            call.body["attached_media[0]"],
+            JSON.stringify({ media_fbid: "photo-1" }),
+          );
+          assert.equal(
+            call.body["attached_media[1]"],
+            JSON.stringify({ media_fbid: "photo-2" }),
+          );
           return ok({ post_id: "page-1_200" });
         },
       ],
-      ["page-1_200", () => ok({ permalink_url: "https://facebook.com/page-1/posts/200" })],
+      [
+        "page-1_200",
+        () => ok({ permalink_url: "https://facebook.com/page-1/posts/200" }),
+      ],
     ),
   );
   try {
@@ -348,7 +371,10 @@ test("an album uploads unpublished photos, attaches them to one post, and report
     assert.ok(uploads.every((body) => body.published === "false"));
     assert.equal(output.facebook.status, "published");
     assert.equal(output.facebook.postId, "page-1_200");
-    assert.equal(output.facebook.reason, "FACEBOOK_UNSUPPORTED_MEDIA_OMITTED:2");
+    assert.equal(
+      output.facebook.reason,
+      "FACEBOOK_UNSUPPORTED_MEDIA_OMITTED:2",
+    );
   } finally {
     graph.restore();
   }
@@ -369,7 +395,10 @@ test("a lone MP4 is uploaded as a video", async () => {
   );
   try {
     const { output } = await publish({
-      row: postRow({ mediaUrls: [productMedia("mp4", "video")], channels: ["facebook"] }),
+      row: postRow({
+        mediaUrls: [productMedia("mp4", "video")],
+        channels: ["facebook"],
+      }),
     });
     assert.equal(output.facebook.status, "published");
     assert.equal(output.facebook.postId, "video-1");
@@ -382,7 +411,10 @@ test("media Facebook cannot use at all fails the channel without calling Meta", 
   const graph = useGraph(routes());
   try {
     const { output, recorded, events } = await publish({
-      row: postRow({ mediaUrls: [productMedia("webp")], channels: ["facebook"] }),
+      row: postRow({
+        mediaUrls: [productMedia("webp")],
+        channels: ["facebook"],
+      }),
     });
     assert.deepEqual(output.facebook, {
       status: "failed",
@@ -446,7 +478,10 @@ test("a network failure leaves the channel unknown and names the stage", async (
     assert.equal(output.facebook.status, "unknown");
     // The stage is derived from the endpoint shape; any endpoint containing a
     // slash that is not a container call is labelled `container_status`.
-    assert.equal(output.facebook.reason, "META_GRAPH_NETWORK_FAILED:container_status");
+    assert.equal(
+      output.facebook.reason,
+      "META_GRAPH_NETWORK_FAILED:container_status",
+    );
     assert.deepEqual(eventTypes(events, "facebook"), [
       "publish_attempt_started",
       "publish_uncertain",
@@ -548,7 +583,10 @@ test("a carousel creates and checks every child before the container", async () 
       [/^child-\d$/, () => ok({ status_code: "FINISHED" })],
       ["container-2", () => ok({ status_code: "FINISHED" })],
       [`${INSTAGRAM}/media_publish`, () => ok({ id: "ig-post-2" })],
-      ["ig-post-2", () => ok({ permalink: "https://instagram.com/p/carousel/" })],
+      [
+        "ig-post-2",
+        () => ok({ permalink: "https://instagram.com/p/carousel/" }),
+      ],
     ),
   );
   try {
@@ -582,12 +620,18 @@ test("a container Meta reports as errored fails without a publish call", async (
   const graph = useGraph(
     routes(
       [`${INSTAGRAM}/media`, () => ok({ id: "container-3" })],
-      ["container-3", () => ok({ status_code: "ERROR", status: "Unsupported" })],
+      [
+        "container-3",
+        () => ok({ status_code: "ERROR", status: "Unsupported" }),
+      ],
     ),
   );
   try {
     const { output } = await publish({
-      row: postRow({ mediaUrls: [productMedia("jpg")], channels: ["instagram"] }),
+      row: postRow({
+        mediaUrls: [productMedia("jpg")],
+        channels: ["instagram"],
+      }),
     });
     assert.deepEqual(output.instagram, {
       status: "failed",
@@ -647,7 +691,10 @@ test("one channel's failure does not cancel the other's success (BR-06)", async 
   const graph = useGraph(
     routes(
       [`${PAGE}/feed`, () => ok({ id: "page-1_400" })],
-      ["page-1_400", () => ok({ permalink_url: "https://facebook.com/page-1/posts/400" })],
+      [
+        "page-1_400",
+        () => ok({ permalink_url: "https://facebook.com/page-1/posts/400" }),
+      ],
     ),
   );
   try {
@@ -664,7 +711,10 @@ test("one channel's failure does not cancel the other's success (BR-06)", async 
       "publish_attempt_started",
       "publish_failed",
     ]);
-    assert.equal(events.find((event) => event.channel === "instagram").accountId, INSTAGRAM);
+    assert.equal(
+      events.find((event) => event.channel === "instagram").accountId,
+      INSTAGRAM,
+    );
   } finally {
     graph.restore();
   }
@@ -737,7 +787,12 @@ test("a confirmed Facebook retry verifies first and adopts the post it finds", a
     routes([
       `${PAGE}/published_posts`,
       (call) => {
-        assert.equal(call.query.since, String(Math.floor(Date.parse("2026-12-01T10:00:00.000Z") / 1000) - 60));
+        assert.equal(
+          call.query.since,
+          String(
+            Math.floor(Date.parse("2026-12-01T10:00:00.000Z") / 1000) - 60,
+          ),
+        );
         return ok({
           data: [
             { id: "page-1_600", message: "منشور آخر", permalink_url: "x" },
@@ -757,7 +812,10 @@ test("a confirmed Facebook retry verifies first and adopts the post it finds", a
       row: postRow({
         channels: ["facebook"],
         publishResults: {
-          facebook: { status: "unknown", attemptedAt: "2026-12-01T10:00:00.000Z" },
+          facebook: {
+            status: "unknown",
+            attemptedAt: "2026-12-01T10:00:00.000Z",
+          },
         },
       }),
       retryUncertain: true,
@@ -800,7 +858,10 @@ test("a confirmed Facebook retry publishes when verification finds nothing", asy
       row: postRow({
         channels: ["facebook"],
         publishResults: {
-          facebook: { status: "unknown", attemptedAt: "2026-12-01T10:00:00.000Z" },
+          facebook: {
+            status: "unknown",
+            attemptedAt: "2026-12-01T10:00:00.000Z",
+          },
         },
       }),
       retryUncertain: true,
@@ -833,7 +894,10 @@ test("a confirmed Facebook retry stays uncertain when the page cannot be searche
       row: postRow({
         channels: ["facebook"],
         publishResults: {
-          facebook: { status: "unknown", attemptedAt: "2026-12-01T10:00:00.000Z" },
+          facebook: {
+            status: "unknown",
+            attemptedAt: "2026-12-01T10:00:00.000Z",
+          },
         },
       }),
       retryUncertain: true,
@@ -969,7 +1033,10 @@ test("an uncertain channel stays uncertain when the connection cannot publish", 
       row: postRow({
         channels: ["instagram"],
         publishResults: {
-          instagram: { status: "unknown", attemptedAt: "2026-12-01T10:00:00.000Z" },
+          instagram: {
+            status: "unknown",
+            attemptedAt: "2026-12-01T10:00:00.000Z",
+          },
         },
       }),
       retryUncertain: true,
@@ -1024,7 +1091,11 @@ test("metaPublishPreflightIssue decides each case on its own", () => {
   assert.equal(metaPublishPreflightIssue("instagram", verified(), now), null);
   // No expiry recorded is the normal case for a long-lived page token.
   assert.equal(
-    metaPublishPreflightIssue("facebook", verified({ accessTokenExpiresAt: null }), now),
+    metaPublishPreflightIssue(
+      "facebook",
+      verified({ accessTokenExpiresAt: null }),
+      now,
+    ),
     null,
   );
   assert.equal(
@@ -1106,8 +1177,7 @@ test("a post that is no longer in the workspace is refused", async () => {
   db.state.tables.posts = [];
   db.state.tables.menaMetaConnections = [connectionRow()];
   await assert.rejects(
-    () =>
-      publishPostToMeta(postRow(), ["facebook"], async () => {}, WORKSPACE),
+    () => publishPostToMeta(postRow(), ["facebook"], async () => {}, WORKSPACE),
     /POST_NOT_IN_WORKSPACE/,
   );
 });
@@ -1137,8 +1207,16 @@ test("media that cannot be resolved fails every channel with the media reason", 
     assert.equal(graph.calls.length, 0);
     // No attempt marker: nothing was sent, so nothing is uncertain.
     assert.deepEqual(recorded, [
-      { channel: "facebook", status: "failed", reason: "PRODUCT_MEDIA_UNAVAILABLE" },
-      { channel: "instagram", status: "failed", reason: "PRODUCT_MEDIA_UNAVAILABLE" },
+      {
+        channel: "facebook",
+        status: "failed",
+        reason: "PRODUCT_MEDIA_UNAVAILABLE",
+      },
+      {
+        channel: "instagram",
+        status: "failed",
+        reason: "PRODUCT_MEDIA_UNAVAILABLE",
+      },
     ]);
   } finally {
     graph.restore();
@@ -1156,9 +1234,14 @@ test("auto-publish attempts are attributed to the system, manual ones to the own
     const manual = await publish({ channels: ["facebook"] });
     assert.ok(manual.events.every((event) => event.actorId === OWNER));
 
-    const automatic = await publish({ channels: ["facebook"], autoPublish: true });
+    const automatic = await publish({
+      channels: ["facebook"],
+      autoPublish: true,
+    });
     assert.ok(
-      automatic.events.every((event) => event.actorId === "system:auto-publish"),
+      automatic.events.every(
+        (event) => event.actorId === "system:auto-publish",
+      ),
     );
   } finally {
     graph.restore();

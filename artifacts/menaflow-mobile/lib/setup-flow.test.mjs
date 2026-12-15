@@ -35,7 +35,6 @@ test("local-auth mode has no workspace row to gate", () => {
   );
 });
 
-
 const ALL_KNOWN = { canEditBusinessInfo: true, connectionsStateKnown: true };
 
 const steps = (overrides = {}) => {
@@ -89,8 +88,11 @@ test("an unknown connections state discounts the accounts step instead of counti
     steps({ accounts: false, "first-post": false }),
     { canEditBusinessInfo: true, connectionsStateKnown: false },
   );
-  assert.equal(progress.visibleKeys.includes("accounts"), true,
-    "the step stays on the card so it can still be tapped");
+  assert.equal(
+    progress.visibleKeys.includes("accounts"),
+    true,
+    "the step stays on the card so it can still be tapped",
+  );
   assert.equal(progress.requiredKeys.includes("accounts"), false);
   assert.deepEqual(progress.requiredKeys, ["business-info", "first-post"]);
   // business-info is done, first-post is not, and accounts is not counted at all.
@@ -110,10 +112,10 @@ test("an unknown connections state cannot hide a finished checklist either", () 
 });
 
 test("business-info a member cannot complete is hidden, not shown pre-checked", () => {
-  const progress = setupChecklistProgress(
-    steps({ "business-info": false }),
-    { canEditBusinessInfo: false, connectionsStateKnown: true },
-  );
+  const progress = setupChecklistProgress(steps({ "business-info": false }), {
+    canEditBusinessInfo: false,
+    connectionsStateKnown: true,
+  });
   assert.equal(progress.visibleKeys.includes("business-info"), false);
   assert.equal(progress.requiredKeys.includes("business-info"), false);
   assert.deepEqual([progress.completed, progress.total], [2, 2]);
@@ -159,7 +161,10 @@ test("an unresolved workspace falls back to the unscoped key instead of throwing
   // The dashboard renders before a workspace resolves; it must read *a* key,
   // and the pre-scoping key is what it read then.
   for (const missing of [null, undefined, "", "   "]) {
-    assert.equal(setupChecklistDismissedKey(missing), SETUP_CHECKLIST_DISMISSED_KEY);
+    assert.equal(
+      setupChecklistDismissedKey(missing),
+      SETUP_CHECKLIST_DISMISSED_KEY,
+    );
   }
 });
 
@@ -193,7 +198,10 @@ test("a loading or failed connections query does not disable a connected merchan
   // every cold start and every flaky network, for a merchant who *is* connected.
   for (const known of [false]) {
     for (const hasEligibleConnection of [false, true]) {
-      const availability = publishingAvailability({ known, hasEligibleConnection });
+      const availability = publishingAvailability({
+        known,
+        hasEligibleConnection,
+      });
       assert.equal(availability, "unknown");
       assert.equal(publishingBlocked(availability), false);
     }

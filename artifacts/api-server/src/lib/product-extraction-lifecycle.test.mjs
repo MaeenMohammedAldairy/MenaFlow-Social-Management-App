@@ -37,9 +37,8 @@ const {
   productExtractionStuckStatuses,
   FRESH_WORK_JOB_STATUS,
 } = await import("./product-extraction-lifecycle.ts");
-const { requiresReasonForTransition, EXTRACTION_REASON_CODES } = await import(
-  "./product-extraction-reasons.ts"
-);
+const { requiresReasonForTransition, EXTRACTION_REASON_CODES } =
+  await import("./product-extraction-reasons.ts");
 
 /**
  * The seven values `mena_whatsapp_product_extraction_jobs_status_check` allows,
@@ -99,7 +98,10 @@ test("a wait does not spend an attempt; a failure does", () => {
   // again later, the wait refunds that attempt — otherwise five minutes of
   // photos arriving slowly dead-letters a bundle for no fault of its own, and
   // the merchant's re-run button is the only way back.
-  assert.equal(describeProductExtractionStatus("waiting_media").spendsAttempt, false);
+  assert.equal(
+    describeProductExtractionStatus("waiting_media").spendsAttempt,
+    false,
+  );
   assert.equal(
     describeProductExtractionStatus("waiting_association").spendsAttempt,
     false,
@@ -151,7 +153,13 @@ test("every wait names the event that releases it", () => {
     describeProductExtractionStatus("waiting_association").releaseEvent,
     "whatsapp-association-decided",
   );
-  for (const status of ["pending", "processing", "complete", "review", "failed"]) {
+  for (const status of [
+    "pending",
+    "processing",
+    "complete",
+    "review",
+    "failed",
+  ]) {
     assert.equal(
       describeProductExtractionStatus(status).releaseEvent,
       null,
@@ -221,7 +229,10 @@ test("a re-check never starves fresh work", () => {
     source.indexOf("for (const job of jobs)"),
   );
   assert.match(claim, /orderBy\(/);
-  assert.match(claim, /case when .*status.* = \$\{FRESH_WORK_JOB_STATUS\} then 0 else 1 end/);
+  assert.match(
+    claim,
+    /case when .*status.* = \$\{FRESH_WORK_JOB_STATUS\} then 0 else 1 end/,
+  );
   assert.match(claim, /asc\(whatsappProductExtractionJobs\.createdAt\)/);
 });
 
@@ -278,7 +289,9 @@ test("a deleted album member seals the job instead of parking it on a photo that
   // The seal branch has to accept the new state. Parking it would leave the job
   // in `waiting_media` forever, which is precisely what the state was added to
   // prevent, so this guard is about the failure coming back, not about style.
-  const sealStart = source.indexOf('albumCompletion === "sealed_partial" \u007c\u007c');
+  const sealStart = source.indexOf(
+    'albumCompletion === "sealed_partial" \u007c\u007c',
+  );
   const sealEnd = source.indexOf("const mediaGate = decideWhatsAppMediaGate");
   assert.ok(
     sealStart >= 0 && sealEnd > sealStart,
@@ -291,7 +304,10 @@ test("a deleted album member seals the job instead of parking it on a photo that
     "the deleted state must be inside the sealing branch, not the waiting one",
   );
   // And the recorded reason names it, so the card stops calling it a deadline.
-  assert.match(source, /albumCompletion === "sealed_member_deleted"\s*\n\s*\? "RECORDED_ALBUM_MEMBER_DELETED"/);
+  assert.match(
+    source,
+    /albumCompletion === "sealed_member_deleted"\s*\n\s*\? "RECORDED_ALBUM_MEMBER_DELETED"/,
+  );
 });
 
 test("a failed album download is named instead of parking the job on it", () => {
@@ -307,11 +323,16 @@ test("a failed album download is named instead of parking the job on it", () => 
   );
   // `unknown` is a verdict, not a limbo: it seals like the other incomplete
   // endings instead of being rewritten into `awaiting_media`.
-  const sealStart = source.indexOf('albumCompletion === "sealed_partial" \u007c\u007c');
+  const sealStart = source.indexOf(
+    'albumCompletion === "sealed_partial" \u007c\u007c',
+  );
   const sealEnd = source.indexOf("const mediaGate = decideWhatsAppMediaGate");
   const seal = source.slice(sealStart, sealEnd);
   assert.match(seal, /albumCompletion === "unknown"/);
-  assert.match(seal, /RECORDED_ALBUM_MEDIA_UNKNOWN|PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_UNKNOWN/);
+  assert.match(
+    seal,
+    /RECORDED_ALBUM_MEDIA_UNKNOWN|PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_UNKNOWN/,
+  );
   assert.doesNotMatch(
     source,
     /albumCompletion === "unknown"\) \{\s*\/\/[\s\S]{0,200}?"awaiting_media"/,
@@ -332,7 +353,10 @@ test("an orphaned album photo ends with a reason a person can see", () => {
   // confirmed source, so reaching them would only produce a misleading offer.
   const orphanAt = source.indexOf('messageType === "albumMediaUnresolved"');
   const groupAt = source.indexOf("const group = await resolveProductGroup");
-  assert.ok(orphanAt >= 0 && groupAt > orphanAt, "the orphan check must precede grouping");
+  assert.ok(
+    orphanAt >= 0 && groupAt > orphanAt,
+    "the orphan check must precede grouping",
+  );
 });
 
 test("a merge between two bundles is reported instead of replaced silently", () => {
@@ -369,7 +393,10 @@ test("a bundle read walks only its own component, not the whole group", () => {
     source.indexOf("async function affectedAssociationMessageIds"),
     source.indexOf("export async function getWhatsAppContentBundle"),
   );
-  assert.match(affected, /walkAcceptedComponent\(transaction, scope, endpoints\)/);
+  assert.match(
+    affected,
+    /walkAcceptedComponent\(transaction, scope, endpoints\)/,
+  );
 });
 
 test("a source read has a tiebreaker, so the same bundle is numbered the same way twice", () => {
@@ -380,7 +407,9 @@ test("a source read has a tiebreaker, so the same bundle is numbered the same wa
   // Match each `.orderBy(` up to the statement's semicolon: the argument list
   // contains nested parentheses (`asc(...)`, `sql\`...\``), so stopping at the
   // first `)` would cut the clause short and lose the tiebreakers.
-  const orderings = [...source.matchAll(/\.orderBy\(([\s\S]{0,500}?);/g)].map((m) => m[1]);
+  const orderings = [...source.matchAll(/\.orderBy\(([\s\S]{0,500}?);/g)].map(
+    (m) => m[1],
+  );
   const sourceOrders = orderings.filter((clause) =>
     clause.includes("menaWhatsAppMessages.messageTimestamp"),
   );
@@ -401,8 +430,13 @@ test("a source read has a tiebreaker, so the same bundle is numbered the same wa
 
 test("the manual reprocess route requests a manual rerun rather than group growth", () => {
   const route = read("../routes/product-extractions.ts");
-  const start = route.indexOf('"/social/products/whatsapp-extractions/:id/reprocess"');
-  const end = route.indexOf('"/social/products/whatsapp-extractions/:id/propose-update"', start);
+  const start = route.indexOf(
+    '"/social/products/whatsapp-extractions/:id/reprocess"',
+  );
+  const end = route.indexOf(
+    '"/social/products/whatsapp-extractions/:id/propose-update"',
+    start,
+  );
   assert.ok(start >= 0 && end > start);
   assert.match(route.slice(start, end), /requestWhatsAppProductGroupReview\(/);
 });

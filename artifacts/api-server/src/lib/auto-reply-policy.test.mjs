@@ -14,7 +14,10 @@ import {
   resolveAutoReplyHourlyLimit,
   resolveAutoReplyLimitPauseMs,
 } from "./auto-reply-policy.ts";
-import { metaAutoReplyHourlyLimit, metaAutoReplyLimitPauseMs } from "./meta-auto-reply.ts";
+import {
+  metaAutoReplyHourlyLimit,
+  metaAutoReplyLimitPauseMs,
+} from "./meta-auto-reply.ts";
 import {
   whatsAppAutoReplyHourlyLimit,
   whatsAppAutoReplyQuotaPauseMs,
@@ -47,17 +50,26 @@ test("an unusable value falls back rather than retrying in a tight loop", () => 
       raw,
     );
   }
-  assert.equal(resolveAutoReplyLimitPauseMs(KEY, { [KEY]: undefined }), 30 * 60_000);
+  assert.equal(
+    resolveAutoReplyLimitPauseMs(KEY, { [KEY]: undefined }),
+    30 * 60_000,
+  );
 });
 
 test("a parsed value is clamped to the shared bounds", () => {
   assert.equal(autoReplyLimitPauseMinMinutes, 5);
   assert.equal(autoReplyLimitPauseMaxMinutes, 120);
   assert.equal(resolveAutoReplyLimitPauseMs(KEY, { [KEY]: "1" }), 5 * 60_000);
-  assert.equal(resolveAutoReplyLimitPauseMs(KEY, { [KEY]: "600" }), 120 * 60_000);
+  assert.equal(
+    resolveAutoReplyLimitPauseMs(KEY, { [KEY]: "600" }),
+    120 * 60_000,
+  );
   assert.equal(resolveAutoReplyLimitPauseMs(KEY, { [KEY]: "90" }), 90 * 60_000);
   // Whole minutes, truncated like the other readers in these modules.
-  assert.equal(resolveAutoReplyLimitPauseMs(KEY, { [KEY]: "12.9" }), 12 * 60_000);
+  assert.equal(
+    resolveAutoReplyLimitPauseMs(KEY, { [KEY]: "12.9" }),
+    12 * 60_000,
+  );
 });
 
 test("the upper bound stays inside the shortest reply window", () => {
@@ -79,7 +91,11 @@ test("each queue's reader binds its own variable to the shared pause bounds", ()
     metaAutoReplyLimitPauseMs({ [META_KEY]: "45" }),
   );
   for (const raw of ["abc", "0", "-15", ""]) {
-    assert.equal(whatsAppAutoReplyQuotaPauseMs({ [KEY]: raw }), 30 * 60_000, raw);
+    assert.equal(
+      whatsAppAutoReplyQuotaPauseMs({ [KEY]: raw }),
+      30 * 60_000,
+      raw,
+    );
   }
   assert.equal(whatsAppAutoReplyQuotaPauseMs({ [KEY]: "1" }), 5 * 60_000);
   // A pause longer than this would eat the 12-hour reply window, so the event
@@ -102,11 +118,21 @@ test("both queues debounce a burst into one reply", () => {
 test("the hourly ceiling per conversation defaults to twelve and caps at one hundred", () => {
   assert.equal(autoReplyDefaultHourlyLimit, 12);
   assert.equal(resolveAutoReplyHourlyLimit(HOURLY_KEY, {}), 12);
-  assert.equal(resolveAutoReplyHourlyLimit(HOURLY_KEY, { [HOURLY_KEY]: "5" }), 5);
-  assert.equal(resolveAutoReplyHourlyLimit(HOURLY_KEY, { [HOURLY_KEY]: "1000" }), 100);
+  assert.equal(
+    resolveAutoReplyHourlyLimit(HOURLY_KEY, { [HOURLY_KEY]: "5" }),
+    5,
+  );
+  assert.equal(
+    resolveAutoReplyHourlyLimit(HOURLY_KEY, { [HOURLY_KEY]: "1000" }),
+    100,
+  );
   assert.equal(autoReplyHourlyLimitCeiling, 100);
   for (const raw of ["0", "-3", "nonsense", ""]) {
-    assert.equal(resolveAutoReplyHourlyLimit(HOURLY_KEY, { [HOURLY_KEY]: raw }), 12, raw);
+    assert.equal(
+      resolveAutoReplyHourlyLimit(HOURLY_KEY, { [HOURLY_KEY]: raw }),
+      12,
+      raw,
+    );
   }
   // Each queue reads its own variable, so tuning one leaves the other alone.
   assert.equal(whatsAppAutoReplyHourlyLimit({ [HOURLY_KEY]: "7" }), 7);
@@ -130,9 +156,8 @@ test("the tone vocabulary is the one the settings screens offer", () => {
 });
 
 test("truncateAutoReplyText caps at the last sentence break instead of failing", async () => {
-  const { truncateAutoReplyText, autoReplyMaxReplyLength } = await import(
-    "./auto-reply-policy.ts"
-  );
+  const { truncateAutoReplyText, autoReplyMaxReplyLength } =
+    await import("./auto-reply-policy.ts");
   assert.equal(truncateAutoReplyText("قصير"), "قصير");
   const long = "جملة أولى. " + "كلمة ".repeat(700) + "نهاية.";
   const truncated = truncateAutoReplyText(long);

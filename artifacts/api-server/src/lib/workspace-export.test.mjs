@@ -8,9 +8,20 @@ test("workspace-export includes country and never exposes encrypted ciphertexts 
     "utf8",
   );
   assert.ok(source.includes("country: workspaces.country"));
-  assert.ok(!source.includes(".from(menaWhatsAppDirectMessages)") || source.includes("senderName: menaWhatsAppDirectMessages.senderName"));
-  assert.ok(!source.includes(".from(menaWhatsAppOrderIntakes)") || source.includes("draftOrderId: menaWhatsAppOrderIntakes.draftOrderId"));
-  assert.ok(!source.includes(".from(menaWhatsAppMessageMedia)") || source.includes("downloadStatus: menaWhatsAppMessageMedia.downloadStatus"));
+  assert.ok(
+    !source.includes(".from(menaWhatsAppDirectMessages)") ||
+      source.includes("senderName: menaWhatsAppDirectMessages.senderName"),
+  );
+  assert.ok(
+    !source.includes(".from(menaWhatsAppOrderIntakes)") ||
+      source.includes("draftOrderId: menaWhatsAppOrderIntakes.draftOrderId"),
+  );
+  assert.ok(
+    !source.includes(".from(menaWhatsAppMessageMedia)") ||
+      source.includes(
+        "downloadStatus: menaWhatsAppMessageMedia.downloadStatus",
+      ),
+  );
   assert.doesNotMatch(
     source,
     /menaWhatsAppDirectMessages\.(encryptedRemoteJid|encryptedTextBody)/,

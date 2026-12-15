@@ -59,7 +59,8 @@ test("a fresh direct customer message with replies on is queued", () => {
 
 test("each unmet condition is refused with its own reason", () => {
   assert.equal(
-    shouldQueueWhatsAppAutoReply(input({ eventName: "MESSAGES_UPDATE" })).reason,
+    shouldQueueWhatsAppAutoReply(input({ eventName: "MESSAGES_UPDATE" }))
+      .reason,
     "not_message_upsert",
   );
   assert.equal(
@@ -85,12 +86,16 @@ test("each unmet condition is refused with its own reason", () => {
 });
 
 test("a customer message nobody will answer tells the merchant", () => {
-  const disabled = shouldQueueWhatsAppAutoReply(input({ autoReplyEnabled: false }));
+  const disabled = shouldQueueWhatsAppAutoReply(
+    input({ autoReplyEnabled: false }),
+  );
   assert.equal(disabled.shouldQueue, false);
   assert.equal(disabled.reason, "auto_reply_disabled");
   assert.equal(disabled.notifyMerchant, true);
 
-  const optedOut = shouldQueueWhatsAppAutoReply(input({ customerOptedOut: true }));
+  const optedOut = shouldQueueWhatsAppAutoReply(
+    input({ customerOptedOut: true }),
+  );
   assert.equal(optedOut.reason, "customer_opted_out");
   assert.equal(optedOut.notifyMerchant, true);
 });
@@ -157,7 +162,10 @@ test("the decision matches the rule that was written inline, for every combinati
         for (const isDirectIncoming of booleans) {
           for (const isPhoneJid of booleans) {
             for (const hasMessageCandidate of booleans) {
-              for (const ageMs of [60_000, whatsAppAutoReplyDefaultMaxAgeMs + 1]) {
+              for (const ageMs of [
+                60_000,
+                whatsAppAutoReplyDefaultMaxAgeMs + 1,
+              ]) {
                 for (const customerMessageText of ["كم السعر؟", "", null]) {
                   for (const remoteMessageId of ["3EB0", "", null]) {
                     const candidate = input({
@@ -175,7 +183,11 @@ test("the decision matches the rule that was written inline, for every combinati
                     const legacy = legacyRule(candidate);
                     const context = JSON.stringify(candidate);
                     assert.equal(decision.shouldQueue, legacy.queued, context);
-                    assert.equal(decision.notifyMerchant, legacy.notify, context);
+                    assert.equal(
+                      decision.notifyMerchant,
+                      legacy.notify,
+                      context,
+                    );
                   }
                 }
               }

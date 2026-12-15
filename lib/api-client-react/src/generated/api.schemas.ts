@@ -1073,6 +1073,29 @@ export interface ReadinessResponse {
   action?: string;
 }
 
+export interface WorkerSnapshot {
+  name: string;
+  intervalMs: number;
+  startedAt?: string;
+  /** True while a pass is in flight. */
+  running: boolean;
+  lastRunStartedAt?: string;
+  lastRunFinishedAt?: string;
+  lastRunDurationMs?: number;
+  consecutiveErrors: number;
+  /** The raw error text, including any database query it carried. */
+  lastError?: string;
+  lastErrorAt?: string;
+  stale: boolean;
+}
+
+export interface WorkerDiagnosticsResponse {
+  /** One snapshot per worker loop in this process. Unlike the public `/readyz`, each entry carries `lastError` and `lastErrorAt`: this route is behind the worker-tick secret precisely because that text is a Drizzle query string naming tables and columns. */
+  workers: WorkerSnapshot[];
+  /** Names of loops that have missed several cycles. */
+  staleWorkers: string[];
+}
+
 export type WorkerTickResponseFailedItem = {
   name: string;
   error: string;
@@ -1367,6 +1390,18 @@ export const SubscriptionOverviewStatus = {
   free: 'free',
 } as const;
 
+/**
+ * Where today's limits come from. `plan` means an open paid period, so a switch to another paid plan is a tier change rather than a new paid activation.
+ */
+export type SubscriptionOverviewSource = typeof SubscriptionOverviewSource[keyof typeof SubscriptionOverviewSource];
+
+
+export const SubscriptionOverviewSource = {
+  trial: 'trial',
+  plan: 'plan',
+  free: 'free',
+} as const;
+
 export interface SubscriptionOverview {
   planId: SubscriptionOverviewPlanId;
   planName: string;
@@ -1376,7 +1411,11 @@ export interface SubscriptionOverview {
   paymentAvailable: boolean;
   /** True when the current member is the workspace owner and may switch plans. */
   canManagePlan: boolean;
+  /** Where today's limits come from. `plan` means an open paid period, so a switch to another paid plan is a tier change rather than a new paid activation. */
+  source: SubscriptionOverviewSource;
   periodKey: string;
+  /** @nullable */
+  periodStart: string | null;
   /** @nullable */
   periodEnd: string | null;
   usage: SubscriptionUsage;

@@ -43,7 +43,7 @@ const mockSources = {
       return {undone:true,groupMembershipChanged:true};
     };
   `,
-  "logger": `export const logger={error:(context,message)=>globalThis.__associationRouteTest.logs.push([context,message])};`,
+  logger: `export const logger={error:(context,message)=>globalThis.__associationRouteTest.logs.push([context,message])};`,
 };
 
 async function withRoute(run) {
@@ -52,15 +52,25 @@ async function withRoute(run) {
   state.logs.length = 0;
   state.errorCode = null;
   state.canWrite = true;
-  const dir = await mkdtemp(path.join(here, ".whatsapp-association-route-test-"));
+  const dir = await mkdtemp(
+    path.join(here, ".whatsapp-association-route-test-"),
+  );
   const outfile = path.join(dir, "route.mjs");
   const plugin = {
     name: "isolated-association-route-dependencies",
     setup(builder) {
       builder.onResolve({ filter: /.*/ }, (args) => {
-        if (path.resolve(args.path) === path.join(here, "whatsapp-content-associations.ts")) return null;
+        if (
+          path.resolve(args.path) ===
+          path.join(here, "whatsapp-content-associations.ts")
+        )
+          return null;
         const base = path.basename(args.path).replace(/\.ts$/, "");
-        const name = mockSources[args.path] ? args.path : mockSources[base] ? base : null;
+        const name = mockSources[args.path]
+          ? args.path
+          : mockSources[base]
+            ? base
+            : null;
         return name ? { path: name, namespace: "mock" } : null;
       });
       builder.onLoad({ filter: /.*/, namespace: "mock" }, (args) => ({
@@ -88,10 +98,17 @@ async function withRoute(run) {
     app.use(express.json());
     app.use("/api", route);
     server = app.listen(0, "127.0.0.1");
-    await new Promise((resolve) => {server.once("listening", resolve)});
-    await run(`http://127.0.0.1:${server.address().port}/api/social/whatsapp/content-associations`);
+    await new Promise((resolve) => {
+      server.once("listening", resolve);
+    });
+    await run(
+      `http://127.0.0.1:${server.address().port}/api/social/whatsapp/content-associations`,
+    );
   } finally {
-    if (server) await new Promise((resolve, reject) => {server.close((error) => error ? reject(error) : resolve())});
+    if (server)
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
     delete globalThis.__associationRouteTest;
     await rm(dir, { recursive: true, force: true });
   }
@@ -103,15 +120,29 @@ test("association mutations require a product writer role", async () => {
     for (const method of ["POST", "DELETE"]) {
       const response = await fetch(url, {
         method,
-        headers: { "content-type": "application/json", "x-workspace": "workspace" },
-        body: JSON.stringify({ firstMessageId: "a", secondMessageId: "b", decision: "accepted" }),
+        headers: {
+          "content-type": "application/json",
+          "x-workspace": "workspace",
+        },
+        body: JSON.stringify({
+          firstMessageId: "a",
+          secondMessageId: "b",
+          decision: "accepted",
+        }),
       });
       assert.equal(response.status, 403);
     }
     const batch = await fetch(`${url}/batch`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-workspace": "workspace" },
-      body: JSON.stringify({ decisions: [{ firstMessageId: "a", secondMessageId: "b", decision: "accepted" }] }),
+      headers: {
+        "content-type": "application/json",
+        "x-workspace": "workspace",
+      },
+      body: JSON.stringify({
+        decisions: [
+          { firstMessageId: "a", secondMessageId: "b", decision: "accepted" },
+        ],
+      }),
     });
     assert.equal(batch.status, 403);
     assert.equal(state.calls.length, 0);
@@ -122,7 +153,10 @@ test("DELETE association route validates ids, records user scope, and maps a mis
   await withRoute(async (url) => {
     const invalid = await fetch(url, {
       method: "DELETE",
-      headers: { "content-type": "application/json", "x-workspace": "workspace" },
+      headers: {
+        "content-type": "application/json",
+        "x-workspace": "workspace",
+      },
       body: JSON.stringify({ firstMessageId: "same", secondMessageId: "same" }),
     });
     assert.equal(invalid.status, 400);
@@ -135,10 +169,16 @@ test("DELETE association route validates ids, records user scope, and maps a mis
         "x-workspace": "workspace",
         "x-user": "merchant-user",
       },
-      body: JSON.stringify({ firstMessageId: "photo", secondMessageId: "caption" }),
+      body: JSON.stringify({
+        firstMessageId: "photo",
+        secondMessageId: "caption",
+      }),
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { undone: true, groupMembershipChanged: true });
+    assert.deepEqual(await response.json(), {
+      undone: true,
+      groupMembershipChanged: true,
+    });
     assert.deepEqual(state.calls[0], {
       operation: "undo",
       input: {
@@ -152,8 +192,14 @@ test("DELETE association route validates ids, records user scope, and maps a mis
     state.errorCode = "ASSOCIATION_DECISION_NOT_FOUND";
     const missing = await fetch(url, {
       method: "DELETE",
-      headers: { "content-type": "application/json", "x-workspace": "workspace" },
-      body: JSON.stringify({ firstMessageId: "photo", secondMessageId: "caption" } ),
+      headers: {
+        "content-type": "application/json",
+        "x-workspace": "workspace",
+      },
+      body: JSON.stringify({
+        firstMessageId: "photo",
+        secondMessageId: "caption",
+      }),
     });
     assert.equal(missing.status, 404);
     assert.equal((await missing.json()).code, "ASSOCIATION_DECISION_NOT_FOUND");
@@ -162,27 +208,51 @@ test("DELETE association route validates ids, records user scope, and maps a mis
 
 test("POST supports dismissed and reset decisions, and DELETE mode=reset clears any state", async () => {
   await withRoute(async (url) => {
-    const headers = { "content-type": "application/json", "x-workspace": "workspace", "x-user": "admin-user" };
+    const headers = {
+      "content-type": "application/json",
+      "x-workspace": "workspace",
+      "x-user": "admin-user",
+    };
     const dismissed = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ firstMessageId: "text", secondMessageId: "photo", decision: "dismissed" }),
+      body: JSON.stringify({
+        firstMessageId: "text",
+        secondMessageId: "photo",
+        decision: "dismissed",
+      }),
     });
     assert.equal(dismissed.status, 200);
-    assert.deepEqual(await dismissed.json(), { decision: "dismissed", contentBundleId: null });
+    assert.deepEqual(await dismissed.json(), {
+      decision: "dismissed",
+      contentBundleId: null,
+    });
 
     const reset = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ firstMessageId: "text", secondMessageId: "photo", decision: "reset" }),
+      body: JSON.stringify({
+        firstMessageId: "text",
+        secondMessageId: "photo",
+        decision: "reset",
+      }),
     });
     assert.equal(reset.status, 200);
-    assert.deepEqual(await reset.json(), { decision: "undecided", contentBundleId: null, reset: true, groupMembershipChanged: false });
+    assert.deepEqual(await reset.json(), {
+      decision: "undecided",
+      contentBundleId: null,
+      reset: true,
+      groupMembershipChanged: false,
+    });
 
     const deleteReset = await fetch(url, {
       method: "DELETE",
       headers,
-      body: JSON.stringify({ firstMessageId: "text", secondMessageId: "photo", mode: "reset" }),
+      body: JSON.stringify({
+        firstMessageId: "text",
+        secondMessageId: "photo",
+        mode: "reset",
+      }),
     });
     assert.equal(deleteReset.status, 200);
     assert.equal(state.calls.at(-1).operation, "reset");
@@ -190,7 +260,11 @@ test("POST supports dismissed and reset decisions, and DELETE mode=reset clears 
     const bad = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ firstMessageId: "text", secondMessageId: "photo", decision: "maybe" }),
+      body: JSON.stringify({
+        firstMessageId: "text",
+        secondMessageId: "photo",
+        decision: "maybe",
+      }),
     });
     assert.equal(bad.status, 400);
   });
@@ -198,13 +272,19 @@ test("POST supports dismissed and reset decisions, and DELETE mode=reset clears 
 
 test("POST /batch enforces 1..25 valid items and returns per-item results", async () => {
   await withRoute(async (url) => {
-    const headers = { "content-type": "application/json", "x-workspace": "workspace", "x-user": "merchant-user" };
+    const headers = {
+      "content-type": "application/json",
+      "x-workspace": "workspace",
+      "x-user": "merchant-user",
+    };
     const tooLarge = await fetch(`${url}/batch`, {
       method: "POST",
       headers,
       body: JSON.stringify({
         decisions: Array.from({ length: 26 }, (_, index) => ({
-          firstMessageId: `a-${index}`, secondMessageId: `b-${index}`, decision: "accepted",
+          firstMessageId: `a-${index}`,
+          secondMessageId: `b-${index}`,
+          decision: "accepted",
         })),
       }),
     });
@@ -224,7 +304,10 @@ test("POST /batch enforces 1..25 valid items and returns per-item results", asyn
     assert.equal(ok.status, 200);
     const body = await ok.json();
     assert.equal(body.applied, 3);
-    assert.deepEqual(body.results.map((item) => item.decision), ["accepted", "dismissed", "undecided"]);
+    assert.deepEqual(
+      body.results.map((item) => item.decision),
+      ["accepted", "dismissed", "undecided"],
+    );
     assert.equal(state.calls.at(-1).operation, "batch");
     assert.equal(state.calls.at(-1).input.decidedBy, "merchant-user");
   });

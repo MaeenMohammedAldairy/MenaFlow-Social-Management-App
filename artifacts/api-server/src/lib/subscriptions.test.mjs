@@ -2,9 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
 
-async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage, channels, notifyCalls }) {
+async function loadSubscriptions({
+  subscriptionRow,
+  updateReturning,
+  selectUsage,
+  channels,
+  notifyCalls,
+}) {
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (target, key) => target[key] ?? `${name}.${String(key)}` });
+    new Proxy(
+      { __table: name },
+      { get: (target, key) => target[key] ?? `${name}.${String(key)}` },
+    );
   const tables = Object.fromEntries(
     [
       "menaMetaConnections",
@@ -21,7 +30,10 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
         select: () => {
           let tbl = "";
           const chain = {
-            from: (t) => { tbl = t.__table; return chain; },
+            from: (t) => {
+              tbl = t.__table;
+              return chain;
+            },
             where: () => chain,
             for: () => chain,
             limit: () => chain,
@@ -34,7 +46,9 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
           };
           return chain;
         },
-        insert: () => ({ values: () => ({ onConflictDoNothing: async () => undefined }) }),
+        insert: () => ({
+          values: () => ({ onConflictDoNothing: async () => undefined }),
+        }),
         update: () => ({
           set: (values) => {
             dbOps.updateSets.push(values);
@@ -47,7 +61,10 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
     select: () => {
       let tbl = "";
       const chain = {
-        from: (t) => { tbl = t.__table; return chain; },
+        from: (t) => {
+          tbl = t.__table;
+          return chain;
+        },
         where: () => chain,
         limit: () => chain,
         then: (resolve) => {
@@ -73,10 +90,12 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
   globalThis.__subsTest = {
     db: dbOps,
     tables,
-    notifyQuotaExhausted: async (p) => { notifyCalls.push(p); },
+    notifyQuotaExhausted: async (p) => {
+      notifyCalls.push(p);
+    },
   };
   const stubs = {
-    "logger": `export const logger = { warn() {} };`,
+    logger: `export const logger = { warn() {} };`,
     "drizzle-orm": `export const and=(...a)=>a, eq=(...a)=>a, gt=(...a)=>a, lt=(...a)=>a, sql=(s,...v)=>({s,v});`,
     "@workspace/db": `
       const f = globalThis.__subsTest;
@@ -141,10 +160,13 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
                     : null;
               return hit ? { path: hit, namespace: "subs-stub" } : undefined;
             });
-            builder.onLoad({ filter: /.*/, namespace: "subs-stub" }, (args) => ({
-              contents: stubs[args.path],
-              loader: "js",
-            }));
+            builder.onLoad(
+              { filter: /.*/, namespace: "subs-stub" },
+              (args) => ({
+                contents: stubs[args.path],
+                loader: "js",
+              }),
+            );
           },
         },
       ],
@@ -174,9 +196,13 @@ test("consumeSubscriptionUsage grants under limit, notifies when exhausted, and 
     updateReturning: [{ used: 4 }],
     notifyCalls: allowedNotify,
   });
-  const grant = await allowed.mod.consumeSubscriptionUsage("ws1", "aiGenerations", {
-    purpose: "vision_grouping",
-  });
+  const grant = await allowed.mod.consumeSubscriptionUsage(
+    "ws1",
+    "aiGenerations",
+    {
+      purpose: "vision_grouping",
+    },
+  );
   assert.deepEqual(grant, {
     allowed: true,
     used: 4,
@@ -218,7 +244,10 @@ test("consumeSubscriptionUsage grants under limit, notifies when exhausted, and 
     selectUsage: { aiGenerations: 10, postsCreated: 0 },
     notifyCalls: deniedNotify,
   });
-  const outcome = await denied.mod.consumeSubscriptionUsage("ws1", "aiGenerations");
+  const outcome = await denied.mod.consumeSubscriptionUsage(
+    "ws1",
+    "aiGenerations",
+  );
   assert.deepEqual(outcome, {
     allowed: false,
     used: 10,
@@ -235,17 +264,26 @@ test("consumeSubscriptionUsage grants under limit, notifies when exhausted, and 
   const channelCheck = await loadSubscriptions({
     subscriptionRow: freeSub,
     updateReturning: [],
-    channels: { meta: { pageId: "p1", instagramUserId: null }, whatsapp: false },
+    channels: {
+      meta: { pageId: "p1", instagramUserId: null },
+      whatsapp: false,
+    },
     notifyCalls: [],
   });
-  assert.deepEqual(await channelCheck.mod.canConnectChannel("ws1", "facebook"), {
-    allowed: true,
-    used: 1,
-    limit: 1,
-  });
-  assert.deepEqual(await channelCheck.mod.canConnectChannel("ws1", "whatsapp"), {
-    allowed: false,
-    used: 1,
-    limit: 1,
-  });
+  assert.deepEqual(
+    await channelCheck.mod.canConnectChannel("ws1", "facebook"),
+    {
+      allowed: true,
+      used: 1,
+      limit: 1,
+    },
+  );
+  assert.deepEqual(
+    await channelCheck.mod.canConnectChannel("ws1", "whatsapp"),
+    {
+      allowed: false,
+      used: 1,
+      limit: 1,
+    },
+  );
 });

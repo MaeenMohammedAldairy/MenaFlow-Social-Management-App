@@ -9,8 +9,14 @@ import {
 } from "./workspace-middleware.ts";
 
 const memberships = new Map([
-  ["user-a", [{ workspaceId: "workspace-a", workspaceName: "A", role: "owner" }]],
-  ["user-b", [{ workspaceId: "workspace-b", workspaceName: "B", role: "owner" }]],
+  [
+    "user-a",
+    [{ workspaceId: "workspace-a", workspaceName: "A", role: "owner" }],
+  ],
+  [
+    "user-b",
+    [{ workspaceId: "workspace-b", workspaceName: "B", role: "owner" }],
+  ],
 ]);
 
 const repository = {
@@ -64,7 +70,9 @@ async function withApi(operation) {
   try {
     return await operation(`http://127.0.0.1:${address.port}`);
   } finally {
-    await new Promise((resolve) => {server.close(resolve)});
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   }
 }
 
@@ -86,7 +94,10 @@ test("workspace API middleware rejects missing auth and denies another user's wo
       },
     });
     assert.equal(foreignWorkspace.status, 403);
-    assert.equal((await foreignWorkspace.json()).code, "WORKSPACE_ACCESS_DENIED");
+    assert.equal(
+      (await foreignWorkspace.json()).code,
+      "WORKSPACE_ACCESS_DENIED",
+    );
   });
 });
 

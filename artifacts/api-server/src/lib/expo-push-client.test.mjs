@@ -27,7 +27,9 @@ function message(token) {
 }
 
 test("chunkPushMessages splits at Expo's documented batch limit", () => {
-  const messages = Array.from({ length: 250 }, (_, index) => message(`t${index}`));
+  const messages = Array.from({ length: 250 }, (_, index) =>
+    message(`t${index}`),
+  );
   const chunks = chunkPushMessages(messages);
 
   assert.deepEqual(
@@ -42,9 +44,15 @@ test("chunkPushMessages splits at Expo's documented batch limit", () => {
 });
 
 test("toPushMessage sets an Android channel and nothing platform-specific for iOS", () => {
-  const notification = { title: "طلب جديد", body: "طلب من أحمد", data: { route: "/x" } };
+  const notification = {
+    title: "طلب جديد",
+    body: "طلب من أحمد",
+    data: { route: "/x" },
+  };
 
-  const android = toPushMessage("token-a", notification, { platform: "android" });
+  const android = toPushMessage("token-a", notification, {
+    platform: "android",
+  });
   const ios = toPushMessage("token-i", notification, { platform: "ios" });
 
   assert.equal(android.channelId, "menaflow-alerts");
@@ -73,17 +81,25 @@ test("the access token is sent only when one exists", () => {
 });
 
 test("tickets are matched to tokens by index", () => {
-  const messages = [message("ok-token"), message("dead-token"), message("weird-token")];
+  const messages = [
+    message("ok-token"),
+    message("dead-token"),
+    message("weird-token"),
+  ];
   const result = classifyPushResponse(
     {
       data: [
         { status: "ok", id: "ticket-1" },
         {
           status: "error",
-          message: "\"dead-token\" is not a registered push notification token",
+          message: '"dead-token" is not a registered push notification token',
           details: { error: "DeviceNotRegistered" },
         },
-        { status: "error", message: "Something new", details: { error: "BrandNewCode" } },
+        {
+          status: "error",
+          message: "Something new",
+          details: { error: "BrandNewCode" },
+        },
       ],
     },
     messages,
@@ -100,7 +116,15 @@ test("tickets are matched to tokens by index", () => {
 
 test("MessageTooBig is permanent, so it is not retried forever", () => {
   const result = classifyPushResponse(
-    { data: [{ status: "error", message: "too big", details: { error: "MessageTooBig" } }] },
+    {
+      data: [
+        {
+          status: "error",
+          message: "too big",
+          details: { error: "MessageTooBig" },
+        },
+      ],
+    },
     [message("t1")],
   );
 
@@ -110,7 +134,10 @@ test("MessageTooBig is permanent, so it is not retried forever", () => {
 });
 
 test("a malformed Expo response does not look like success", () => {
-  const result = classifyPushResponse({ unexpected: true }, [message("t1"), message("t2")]);
+  const result = classifyPushResponse({ unexpected: true }, [
+    message("t1"),
+    message("t2"),
+  ]);
 
   assert.equal(result.accepted, 0);
   assert.equal(result.requestError, "EXPO_RESPONSE_MISSING_DATA");
@@ -142,7 +169,10 @@ test("429 reports the retry window instead of guessing one", async () => {
 test("a 5xx and a dropped request both leave the batch retryable", async () => {
   const serverError = await sendPushBatch([message("t1")], {
     fetchImpl: async () =>
-      fakeResponse({ status: 503, body: { errors: [{ message: "upstream down" }] } }),
+      fakeResponse({
+        status: 503,
+        body: { errors: [{ message: "upstream down" }] },
+      }),
   });
   assert.equal(serverError.requestError, "upstream down");
   assert.deepEqual(serverError.retryable, ["t1"]);
@@ -185,7 +215,9 @@ test("an empty batch never reaches the network", async () => {
 });
 
 test("a batch above the limit is a programming error, not a silent truncation", async () => {
-  const tooMany = Array.from({ length: 101 }, (_, index) => message(`t${index}`));
+  const tooMany = Array.from({ length: 101 }, (_, index) =>
+    message(`t${index}`),
+  );
 
   await assert.rejects(
     () => sendPushBatch(tooMany, { fetchImpl: async () => fakeResponse({}) }),
@@ -196,7 +228,14 @@ test("a batch above the limit is a programming error, not a silent truncation", 
 test("a successful send reports the accepted count", async () => {
   const result = await sendPushBatch([message("t1"), message("t2")], {
     fetchImpl: async () =>
-      fakeResponse({ body: { data: [{ status: "ok", id: "a" }, { status: "ok", id: "b" }] } }),
+      fakeResponse({
+        body: {
+          data: [
+            { status: "ok", id: "a" },
+            { status: "ok", id: "b" },
+          ],
+        },
+      }),
   });
 
   assert.equal(result.accepted, 2);
@@ -205,7 +244,10 @@ test("a successful send reports the accepted count", async () => {
 });
 
 test("missing tickets are retryable without retrying accepted recipients", () => {
-  const result = classifyPushResponse({ data: [{ status: "ok", id: "a" }] }, [message("t1"), message("t2")]);
+  const result = classifyPushResponse({ data: [{ status: "ok", id: "a" }] }, [
+    message("t1"),
+    message("t2"),
+  ]);
   assert.equal(result.accepted, 1);
   assert.deepEqual(result.retryable, ["t2"]);
   assert.equal(result.requestError, "EXPO_RESPONSE_TICKET_COUNT_MISMATCH");
@@ -214,8 +256,19 @@ test("missing tickets are retryable without retrying accepted recipients", () =>
 });
 
 test("accepted tickets retain their IDs and associated tokens for receipt tracking", () => {
-  const result = classifyPushResponse({ data: [{ status: "ok", id: "ticket-a" }, { status: "ok", id: "ticket-b" }] }, [message("a"), message("b")]);
-  assert.deepEqual(result.acceptedTickets, [{ id: "ticket-a", token: "a" }, { id: "ticket-b", token: "b" }]);
+  const result = classifyPushResponse(
+    {
+      data: [
+        { status: "ok", id: "ticket-a" },
+        { status: "ok", id: "ticket-b" },
+      ],
+    },
+    [message("a"), message("b")],
+  );
+  assert.deepEqual(result.acceptedTickets, [
+    { id: "ticket-a", token: "a" },
+    { id: "ticket-b", token: "b" },
+  ]);
 });
 
 test("receipt fetch sends the IDs, honours 429 Retry-After, and rejects invalid responses", async () => {
@@ -257,12 +310,20 @@ test("receipt fetch sends the IDs, honours 429 Retry-After, and rejects invalid 
       error.retryAfterSeconds === 90,
   );
   await assert.rejects(
-    fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ body: { data: [] } }) }),
-    (error) => error instanceof ExpoReceiptLookupError && error.code === "EXPO_RECEIPTS_INVALID_RESPONSE",
+    fetchPushReceipts(["a"], {
+      fetchImpl: async () => fakeResponse({ body: { data: [] } }),
+    }),
+    (error) =>
+      error instanceof ExpoReceiptLookupError &&
+      error.code === "EXPO_RECEIPTS_INVALID_RESPONSE",
   );
   await assert.rejects(
-    fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ status: 503 }) }),
-    (error) => error instanceof ExpoReceiptLookupError && error.code === "EXPO_RECEIPTS_HTTP_503",
+    fetchPushReceipts(["a"], {
+      fetchImpl: async () => fakeResponse({ status: 503 }),
+    }),
+    (error) =>
+      error instanceof ExpoReceiptLookupError &&
+      error.code === "EXPO_RECEIPTS_HTTP_503",
   );
   await assert.rejects(
     fetchPushReceipts(["a"], {

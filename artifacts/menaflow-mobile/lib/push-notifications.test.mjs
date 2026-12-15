@@ -19,7 +19,12 @@ async function loadMobilePush({
   onUnregister = async () => {},
 } = {}) {
   const storage = new Map(initialStorage);
-  const calls = { register: [], unregister: [], requestPermissions: 0, channels: [] };
+  const calls = {
+    register: [],
+    unregister: [],
+    requestPermissions: 0,
+    channels: [],
+  };
 
   globalThis.__mobilePushTest = {
     isDevice,
@@ -91,7 +96,9 @@ async function loadMobilePush({
 
   try {
     const result = await build({
-      entryPoints: [new URL("./push-notifications.ts", import.meta.url).pathname],
+      entryPoints: [
+        new URL("./push-notifications.ts", import.meta.url).pathname,
+      ],
       bundle: true,
       platform: "node",
       format: "esm",
@@ -131,7 +138,9 @@ test("registerDeviceForPush accepts iOS PROVISIONAL permission, stores syncedAt,
   assert.equal(calls.requestPermissions, 0);
   assert.equal(calls.register.length, 1);
 
-  const parsed = mod.parseStoredPushTokenState(storage.get("menaflow.push-token"));
+  const parsed = mod.parseStoredPushTokenState(
+    storage.get("menaflow.push-token"),
+  );
   assert.equal(parsed?.token, "ExponentPushToken[mobile-token-123456]");
   assert.ok(typeof parsed?.syncedAt === "number" && parsed.syncedAt > 0);
 

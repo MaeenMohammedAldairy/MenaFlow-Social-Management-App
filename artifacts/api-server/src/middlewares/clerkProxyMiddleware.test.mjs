@@ -22,21 +22,25 @@ test("getClerkProxyHost trusts the edge proxy's last x-forwarded-host hop, not t
     "menaflow.example",
   );
   assert.equal(
-    getClerkProxyHost({ headers: { "x-forwarded-host": "evil.com@menaflow.example" } }),
+    getClerkProxyHost({
+      headers: { "x-forwarded-host": "evil.com@menaflow.example" },
+    }),
     undefined,
   );
 });
 
 test("allowedClerkProxyHosts derives hosts only from configured HTTPS origins", () => {
   const hosts = allowedClerkProxyHosts({
-    MENA_CORS_ORIGINS: "https://app.menaflow.example,http://insecure.example,bad",
+    MENA_CORS_ORIGINS:
+      "https://app.menaflow.example,http://insecure.example,bad",
     MENA_PUBLIC_MEDIA_BASE_URL: "https://api.menaflow.example:443/",
     MENA_CLERK_PROXY_HOSTS: "menaflow.example, evil.com@x",
   });
-  assert.deepEqual(
-    [...hosts].sort(),
-    ["api.menaflow.example", "app.menaflow.example", "menaflow.example"],
-  );
+  assert.deepEqual([...hosts].sort(), [
+    "api.menaflow.example",
+    "app.menaflow.example",
+    "menaflow.example",
+  ]);
 });
 
 test("production Clerk proxy rejects unallowed hosts with 403 before proxying", async () => {
@@ -65,7 +69,11 @@ test("production Clerk proxy rejects unallowed hosts with 403 before proxying", 
           },
           json(payload) {
             this.body = payload;
-            resolve({ statusCode: this.statusCode, body: this.body, nextCalled: false });
+            resolve({
+              statusCode: this.statusCode,
+              body: this.body,
+              nextCalled: false,
+            });
             return this;
           },
         };

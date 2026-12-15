@@ -41,7 +41,12 @@ test("a price without a currency keeps its number, and nothing is invented", () 
 test("the sizes of an advertisement are read from its stored variants", () => {
   assert.deepEqual(
     storedProductVariants([
-      { label: "6 فتحات", price: "9000", rawPriceText: "9000", quote: "ابو 6 خانات ب 9000 رياال" },
+      {
+        label: "6 فتحات",
+        price: "9000",
+        rawPriceText: "9000",
+        quote: "ابو 6 خانات ب 9000 رياال",
+      },
       { label: "8 فتحات", price: "10500" },
       { label: "6 فتحات", price: "9500" },
       { label: "", price: "1" },
@@ -50,7 +55,12 @@ test("the sizes of an advertisement are read from its stored variants", () => {
       null,
     ]),
     [
-      { label: "6 فتحات", price: "9000", rawPriceText: "9000", quote: "ابو 6 خانات ب 9000 رياال" },
+      {
+        label: "6 فتحات",
+        price: "9000",
+        rawPriceText: "9000",
+        quote: "ابو 6 خانات ب 9000 رياال",
+      },
     ],
   );
   assert.deepEqual(storedProductVariants(undefined), []);
@@ -61,11 +71,18 @@ test("a request names the sizes it wants, or none", () => {
   assert.deepEqual(requestedVariantLabels(undefined), []);
   assert.deepEqual(requestedVariantLabels(null), []);
   assert.deepEqual(requestedVariantLabels([]), []);
-  assert.deepEqual(requestedVariantLabels([" 8 فتحات ", "6 فتحات", "8 فتحات"]), [
-    "8 فتحات",
+  assert.deepEqual(
+    requestedVariantLabels([" 8 فتحات ", "6 فتحات", "8 فتحات"]),
+    ["8 فتحات", "6 فتحات"],
+  );
+  for (const invalid of [
     "6 فتحات",
-  ]);
-  for (const invalid of ["6 فتحات", [7], [""], [null], Array(21).fill("x"), ["x".repeat(81)]]) {
+    [7],
+    [""],
+    [null],
+    Array(21).fill("x"),
+    ["x".repeat(81)],
+  ]) {
     assert.equal(requestedVariantLabels(invalid), null);
   }
 });
@@ -84,7 +101,10 @@ test("a size is written into the product name, once", () => {
 });
 
 test("a suggestion remembers every product created from it", () => {
-  assert.deepEqual(createdProductIds({ createdProductIds: ["a", "b", "", 3] }), ["a", "b"]);
+  assert.deepEqual(
+    createdProductIds({ createdProductIds: ["a", "b", "", 3] }),
+    ["a", "b"],
+  );
   assert.deepEqual(createdProductIds({ createdProductIds: "a" }), []);
   assert.deepEqual(createdProductIds(null), []);
 });
@@ -147,7 +167,11 @@ const ready = {
 
 test("review reasons: each unanswered question is named, not summarised", () => {
   assert.deepEqual(
-    productReviewReasons(kitchen).map((item) => [item.code, item.field, item.blocking]),
+    productReviewReasons(kitchen).map((item) => [
+      item.code,
+      item.field,
+      item.blocking,
+    ]),
     [
       ["price_unquoted", "price", true],
       ["missing_currency", "currency", true],
@@ -161,7 +185,10 @@ test("review reasons: each unanswered question is named, not summarised", () => 
 
 test("review reasons: sizes with their own prices ask for a size", () => {
   const reasons = productReviewReasons(wardrobe);
-  assert.deepEqual(reasons.map((item) => item.code), ["choose_variant", "currency_from_country"]);
+  assert.deepEqual(
+    reasons.map((item) => item.code),
+    ["choose_variant", "currency_from_country"],
+  );
   assert.equal(reasons[0].field, "variant");
   assert.match(reasons[1].message, /دولة المتجر/);
   // A rial the country settled is not a confirmed currency.
@@ -175,18 +202,61 @@ test("review reasons: nothing left to answer means one tap is enough", () => {
   assert.equal(canBulkApproveProductSuggestion(ready), true);
   // Bulk approval attaches the source photos; with none there is nothing to
   // bulk-approve, though one tap may still create the draft.
-  assert.equal(canBulkApproveProductSuggestion({ ...ready, sourceMediaCount: 0 }), false);
-  assert.equal(canQuickApproveProductSuggestion({ ...ready, sourceMediaCount: 0 }), true);
+  assert.equal(
+    canBulkApproveProductSuggestion({ ...ready, sourceMediaCount: 0 }),
+    false,
+  );
+  assert.equal(
+    canQuickApproveProductSuggestion({ ...ready, sourceMediaCount: 0 }),
+    true,
+  );
 });
 
 test("review reasons: a guessed answer is never a quick approval", () => {
   const cases = [
-    [{ ...ready, extractedData: { ...ready.extractedData, priceStatus: "ambiguous" } }, "price_ambiguous"],
-    [{ ...ready, extractedData: { ...ready.extractedData, price: null, priceStatus: "missing" } }, "missing_price"],
-    [{ ...ready, extractedData: { ...ready.extractedData, currency: null } }, "missing_currency"],
-    [{ ...ready, extractedData: { ...ready.extractedData, currencyDerivedFromCountry: true } }, "currency_from_country"],
-    [{ ...ready, extractedData: { ...ready.extractedData, availability: "unknown" } }, "missing_availability"],
-    [{ ...ready, extractedData: { ...ready.extractedData, name: null } }, "missing_name"],
+    [
+      {
+        ...ready,
+        extractedData: { ...ready.extractedData, priceStatus: "ambiguous" },
+      },
+      "price_ambiguous",
+    ],
+    [
+      {
+        ...ready,
+        extractedData: {
+          ...ready.extractedData,
+          price: null,
+          priceStatus: "missing",
+        },
+      },
+      "missing_price",
+    ],
+    [
+      { ...ready, extractedData: { ...ready.extractedData, currency: null } },
+      "missing_currency",
+    ],
+    [
+      {
+        ...ready,
+        extractedData: {
+          ...ready.extractedData,
+          currencyDerivedFromCountry: true,
+        },
+      },
+      "currency_from_country",
+    ],
+    [
+      {
+        ...ready,
+        extractedData: { ...ready.extractedData, availability: "unknown" },
+      },
+      "missing_availability",
+    ],
+    [
+      { ...ready, extractedData: { ...ready.extractedData, name: null } },
+      "missing_name",
+    ],
     [{ ...ready, sourceMediaPreviewsComplete: false }, "media_unreadable"],
     [{ ...ready, mediaState: "partial" }, "media_partial"],
     [{ ...ready, mediaState: "pending" }, "media_pending"],
@@ -195,7 +265,10 @@ test("review reasons: a guessed answer is never a quick approval", () => {
   ];
   for (const [input, code] of cases) {
     const reasons = productReviewReasons(input);
-    assert.ok(reasons.some((item) => item.code === code && item.blocking), code);
+    assert.ok(
+      reasons.some((item) => item.code === code && item.blocking),
+      code,
+    );
     assert.equal(canQuickApproveProductSuggestion(input), false, code);
   }
 });
@@ -204,7 +277,11 @@ test("review reasons: things worth a look but not worth blocking", () => {
   const reasons = productReviewReasons({
     ...ready,
     senderRole: "customer",
-    extractedData: { ...ready.extractedData, description: null, generated_sku: true },
+    extractedData: {
+      ...ready.extractedData,
+      description: null,
+      generated_sku: true,
+    },
   });
   assert.deepEqual(
     reasons.map((item) => [item.code, item.blocking]),
@@ -214,7 +291,10 @@ test("review reasons: things worth a look but not worth blocking", () => {
       ["generated_sku", false],
     ],
   );
-  assert.equal(canQuickApproveProductSuggestion({ ...ready, senderRole: "customer" }), true);
+  assert.equal(
+    canQuickApproveProductSuggestion({ ...ready, senderRole: "customer" }),
+    true,
+  );
 });
 
 test("review reasons: a message with no product has nothing to answer", () => {
@@ -223,11 +303,17 @@ test("review reasons: a message with no product has nothing to answer", () => {
   assert.equal(canQuickApproveProductSuggestion(notProduct), false);
   assert.equal(canBulkApproveProductSuggestion(notProduct), false);
   // Nor does a suggestion that already became a draft.
-  assert.equal(canQuickApproveProductSuggestion({ ...ready, status: "draft_created" }), false);
+  assert.equal(
+    canQuickApproveProductSuggestion({ ...ready, status: "draft_created" }),
+    false,
+  );
 });
 
 test("model-read images and unverified variants require opening the editor", () => {
-  for (const change of [{ visionUsed: true }, { extractedData: { ...ready.extractedData, unverifiedVariants: true } }]) {
+  for (const change of [
+    { visionUsed: true },
+    { extractedData: { ...ready.extractedData, unverifiedVariants: true } },
+  ]) {
     const input = { ...ready, ...change };
     assert.equal(canQuickApproveProductSuggestion(input), false);
     assert.ok(productReviewReasons(input).some((reason) => reason.blocking));
@@ -235,13 +321,23 @@ test("model-read images and unverified variants require opening the editor", () 
 });
 
 test("availability evidence rejects negation and mixed or unknown statements", async () => {
-  const { supportedAvailability } = await import("./product-extraction-evidence.ts");
-  for (const quote of ["غير متوفرة", "not in stock", "not available", "sold out", "مو متوفر"]) {
+  const { supportedAvailability } =
+    await import("./product-extraction-evidence.ts");
+  for (const quote of [
+    "غير متوفرة",
+    "not in stock",
+    "not available",
+    "sold out",
+    "مو متوفر",
+  ]) {
     assert.equal(supportedAvailability("in_stock", quote), false, quote);
     assert.equal(supportedAvailability("out_of_stock", quote), true, quote);
   }
   assert.equal(supportedAvailability("in_stock", "متوفرة الآن"), true);
   assert.equal(supportedAvailability("preorder", "طلب مسبق"), true);
-  assert.equal(supportedAvailability("in_stock", "غير متوفر سابقاً ومتوفر الآن"), false);
+  assert.equal(
+    supportedAvailability("in_stock", "غير متوفر سابقاً ومتوفر الآن"),
+    false,
+  );
   assert.equal(supportedAvailability("in_stock", "السعر 125 ريال"), false);
 });

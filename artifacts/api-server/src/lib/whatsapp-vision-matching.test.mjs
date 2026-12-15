@@ -40,7 +40,13 @@ function text(id, body, overrides = {}) {
 }
 
 function image(id, overrides = {}) {
-  return { id, timestampMs: T0, fingerprint: fingerprint(), senderId: SENDER, ...overrides };
+  return {
+    id,
+    timestampMs: T0,
+    fingerprint: fingerprint(),
+    senderId: SENDER,
+    ...overrides,
+  };
 }
 
 function only(decisions) {
@@ -66,10 +72,15 @@ test("a photo of another sender is never matched to this sender's ad", () => {
   const decision = only(
     matchWhatsAppImagesToTexts(
       [text("ad", "مشط كهربائي للشعر 15000 ريال")],
-      [image("photo", {
-        senderId: "967777000002@s.whatsapp.net",
-        fingerprint: fingerprint({ visibleText: "مشط", category: "مشط كهربائي" }),
-      })],
+      [
+        image("photo", {
+          senderId: "967777000002@s.whatsapp.net",
+          fingerprint: fingerprint({
+            visibleText: "مشط",
+            category: "مشط كهربائي",
+          }),
+        }),
+      ],
     ),
   );
   assert.equal(decision.decision, "orphan");
@@ -79,11 +90,17 @@ test("a photo of another sender is never matched to this sender's ad", () => {
 test("a printed brand without corroboration is review-only even inside the wide window", () => {
   const decision = only(
     matchWhatsAppImagesToTexts(
-      [text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", { timestampMs: T0 })],
-      [image("photo", {
-        timestampMs: T0 + VISION_AUTO_LINK_MAX_AFTER_MS - MINUTE,
-        fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
-      })],
+      [
+        text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", {
+          timestampMs: T0,
+        }),
+      ],
+      [
+        image("photo", {
+          timestampMs: T0 + VISION_AUTO_LINK_MAX_AFTER_MS - MINUTE,
+          fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
+        }),
+      ],
     ),
   );
   assert.equal(decision.decision, "review");
@@ -94,11 +111,17 @@ test("a printed brand without corroboration is review-only even inside the wide 
 test("past the wide window the same brand becomes a review card", () => {
   const decision = only(
     matchWhatsAppImagesToTexts(
-      [text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", { timestampMs: T0 })],
-      [image("photo", {
-        timestampMs: T0 + VISION_AUTO_LINK_MAX_AFTER_MS + MINUTE,
-        fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
-      })],
+      [
+        text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", {
+          timestampMs: T0,
+        }),
+      ],
+      [
+        image("photo", {
+          timestampMs: T0 + VISION_AUTO_LINK_MAX_AFTER_MS + MINUTE,
+          fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
+        }),
+      ],
     ),
   );
   // Still matched — the evidence is real — but a two-hour-old photo is a
@@ -108,27 +131,41 @@ test("past the wide window the same brand becomes a review card", () => {
 });
 
 test("lexical overlap alone only links quickly and only within one posting turn", () => {
-  const words = fingerprint({ visibleText: "مشط كهربائي", category: "مشط شعر" });
+  const words = fingerprint({
+    visibleText: "مشط كهربائي",
+    category: "مشط شعر",
+  });
   const ad = "مشط كهربائي للشعر 15000 ريال";
   // Posted right after the ad: same turn, safe to link.
   assert.equal(
-    only(matchWhatsAppImagesToTexts([text("ad", ad)], [image("p", { fingerprint: words })])).decision,
+    only(
+      matchWhatsAppImagesToTexts(
+        [text("ad", ad)],
+        [image("p", { fingerprint: words })],
+      ),
+    ).decision,
     "auto",
   );
   // Same evidence, but ten minutes later: outside the lexical window. No brand
   // was printed, so the wide two-hour window does not apply — the system asks
   // rather than assuming this photo belongs to that ad.
-  const late = only(matchWhatsAppImagesToTexts(
-    [text("ad", ad)],
-    [image("p", {
-      timestampMs: T0 + VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS + MINUTE,
-      fingerprint: words,
-    })],
-  ));
+  const late = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", ad)],
+      [
+        image("p", {
+          timestampMs: T0 + VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS + MINUTE,
+          fingerprint: words,
+        }),
+      ],
+    ),
+  );
   assert.equal(late.decision, "review");
   assert.equal(late.textId, "ad");
   // The lexical window is deliberately much narrower than the identity window.
-  assert.ok(VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS < VISION_AUTO_LINK_MAX_AFTER_MS);
+  assert.ok(
+    VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS < VISION_AUTO_LINK_MAX_AFTER_MS,
+  );
 });
 
 test("two equally good ads are a question, never a guess", () => {
@@ -141,10 +178,18 @@ test("two equally good ads are a question, never a guess", () => {
         text("ad-a", "جهاز dSP للعناية بالشعر 250 ريال"),
         text("ad-b", "جهاز dSP آخر للعناية بالشعر 300 ريال"),
       ],
-      [image("photo", { fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }) })],
+      [
+        image("photo", {
+          fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
+        }),
+      ],
     ),
   );
-  assert.equal(decision.decision, "review", "an unclear winner is never auto-linked");
+  assert.equal(
+    decision.decision,
+    "review",
+    "an unclear winner is never auto-linked",
+  );
   // The near-tie is visible in the numbers, which is what the log and the card read.
   assert.ok(decision.score - decision.runnerUpScore < VISION_MATCH_MIN_MARGIN);
   assert.equal(decision.runnerUpTextId !== null, true);
@@ -159,9 +204,15 @@ test("a clearly better ad still auto-links when a weaker one exists", () => {
         text("ad-a", "جهاز dSP موديل G-10028 للعناية بالشعر 250 ريال"),
         text("ad-b", "جهاز dSP آخر للعناية بالشعر 300 ريال"),
       ],
-      [image("photo", {
-        fingerprint: fingerprint({ brand: "dSP", model: "G-10028", visibleText: "dSP G-10028" }),
-      })],
+      [
+        image("photo", {
+          fingerprint: fingerprint({
+            brand: "dSP",
+            model: "G-10028",
+            visibleText: "dSP G-10028",
+          }),
+        }),
+      ],
     ),
   );
   assert.equal(decision.decision, "auto");
@@ -173,10 +224,12 @@ test("a photo below the minimum score is left alone and named", () => {
   const decision = only(
     matchWhatsAppImagesToTexts(
       [text("ad", "قهوة عربية فاخرة 50 ريال")],
-      [image("photo", {
-        timestampMs: T0 + 3 * 60 * MINUTE,
-        fingerprint: fingerprint({ visibleText: "مشط", category: "مشط" }),
-      })],
+      [
+        image("photo", {
+          timestampMs: T0 + 3 * 60 * MINUTE,
+          fingerprint: fingerprint({ visibleText: "مشط", category: "مشط" }),
+        }),
+      ],
     ),
   );
   assert.equal(decision.decision, "orphan");
@@ -188,7 +241,10 @@ test("a photo below the minimum score is left alone and named", () => {
 
 test("a photo with no candidate text is an orphan with no note", () => {
   const decision = only(
-    matchWhatsAppImagesToTexts([], [image("photo", { fingerprint: fingerprint({ visibleText: "x" }) })]),
+    matchWhatsAppImagesToTexts(
+      [],
+      [image("photo", { fingerprint: fingerprint({ visibleText: "x" }) })],
+    ),
   );
   assert.equal(decision.decision, "orphan");
   assert.equal(decision.note, null);
@@ -204,27 +260,49 @@ test("words used across one supplier's batch stop counting as evidence", () => {
     text("a3", "مكواة كهربائية للشعر 300"),
   ];
   const decision = only(
-    matchWhatsAppImagesToTexts(
-      ads,
-      [image("photo", { fingerprint: fingerprint({ visibleText: "كهربائي", category: "كهربائي" }) })],
-    ),
+    matchWhatsAppImagesToTexts(ads, [
+      image("photo", {
+        fingerprint: fingerprint({
+          visibleText: "كهربائي",
+          category: "كهربائي",
+        }),
+      }),
+    ]),
   );
-  assert.equal(decision.decision, "orphan", "a batch word is not a product identity");
+  assert.equal(
+    decision.decision,
+    "orphan",
+    "a batch word is not a product identity",
+  );
 });
 
 test("every decision is shaped the same way, so a caller never reads undefined", () => {
   const decisions = matchWhatsAppImagesToTexts(
     [text("ad", "مشط كهربائي 15000 ريال")],
     [
-      image("product", { fingerprint: fingerprint({ visibleText: "مشط كهربائي", category: "مشط" }) }),
+      image("product", {
+        fingerprint: fingerprint({
+          visibleText: "مشط كهربائي",
+          category: "مشط",
+        }),
+      }),
       image("shot", { fingerprint: fingerprint({ isProduct: false }) }),
     ],
   );
   assert.equal(decisions.length, 2);
   for (const decision of decisions) {
     for (const key of [
-      "imageId", "textId", "closestTextId", "decision", "score",
-      "runnerUpTextId", "runnerUpScore", "identity", "lexical", "time", "matchedWords",
+      "imageId",
+      "textId",
+      "closestTextId",
+      "decision",
+      "score",
+      "runnerUpTextId",
+      "runnerUpScore",
+      "identity",
+      "lexical",
+      "time",
+      "matchedWords",
     ]) {
       assert.ok(key in decision, `${decision.imageId} is missing ${key}`);
     }
@@ -234,29 +312,77 @@ test("every decision is shaped the same way, so a caller never reads undefined",
 });
 
 test("generic essential oil OCR cannot suggest a distant perfume for a humidifier", () => {
-  const match = only(matchWhatsAppImagesToTexts([text("ad", "عطر Essential Oil بسعر 4000 ريال")],
-    [image("img", { timestampMs: T0 - 48746000, fingerprint: fingerprint({ category: "مرطب هواء", visibleText: "Essential Oil" }) })]));
+  const match = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "عطر Essential Oil بسعر 4000 ريال")],
+      [
+        image("img", {
+          timestampMs: T0 - 48746000,
+          fingerprint: fingerprint({
+            category: "مرطب هواء",
+            visibleText: "Essential Oil",
+          }),
+        }),
+      ],
+    ),
+  );
   assert.equal(match.decision, "orphan");
   assert.equal(match.textId, null);
 });
 
 test("conflicting product types veto a printed model; a nearer ad vetoes weak identity", () => {
-  const conflict = only(matchWhatsAppImagesToTexts([text("ad", "خلاط SOKANY SK-7000")],
-    [image("p", { fingerprint: fingerprint({ category: "مكواة", brand: "SOKANY", model: "SK-7000" }) })]));
+  const conflict = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "خلاط SOKANY SK-7000")],
+      [
+        image("p", {
+          fingerprint: fingerprint({
+            category: "مكواة",
+            brand: "SOKANY",
+            model: "SK-7000",
+          }),
+        }),
+      ],
+    ),
+  );
   assert.equal(conflict.decision, "review");
   assert.equal(conflict.note, "category_conflict");
-  const near = only(matchWhatsAppImagesToTexts([text("old", "خلاط SOKANY"), text("new", "فرامة لحم 4000 ريال", { timestampMs: T0 + 19 * MINUTE })],
-    [image("p", { timestampMs: T0 + 20 * MINUTE, fingerprint: fingerprint({ category: "خلاط", brand: "SOKANY" }) })]));
+  const near = only(
+    matchWhatsAppImagesToTexts(
+      [
+        text("old", "خلاط SOKANY"),
+        text("new", "فرامة لحم 4000 ريال", { timestampMs: T0 + 19 * MINUTE }),
+      ],
+      [
+        image("p", {
+          timestampMs: T0 + 20 * MINUTE,
+          fingerprint: fingerprint({ category: "خلاط", brand: "SOKANY" }),
+        }),
+      ],
+    ),
+  );
   assert.equal(near.decision, "review");
   assert.equal(near.note, "nearer_offer");
 });
 
-test('a printed code cannot override a tent/oven mismatch or a distant ad', () => {
-  const match = (category, gap) => only(matchWhatsAppImagesToTexts(
-    [text('ad','فرن كهربائي موديل DSP-450 بسعر 15000 ريال')],
-    [image('photo',{timestampMs:T0+gap,fingerprint:fingerprint({category,model:'DSP-450',visibleText:'DSP-450'})})],
-  ));
-  assert.equal(match('خيمة', 1000).note, 'category_conflict');
-  assert.equal(match('فرن', 10*MINUTE).decision,'auto');
-  assert.equal(match('فرن', 10*MINUTE+1).decision,'review');
+test("a printed code cannot override a tent/oven mismatch or a distant ad", () => {
+  const match = (category, gap) =>
+    only(
+      matchWhatsAppImagesToTexts(
+        [text("ad", "فرن كهربائي موديل DSP-450 بسعر 15000 ريال")],
+        [
+          image("photo", {
+            timestampMs: T0 + gap,
+            fingerprint: fingerprint({
+              category,
+              model: "DSP-450",
+              visibleText: "DSP-450",
+            }),
+          }),
+        ],
+      ),
+    );
+  assert.equal(match("خيمة", 1000).note, "category_conflict");
+  assert.equal(match("فرن", 10 * MINUTE).decision, "auto");
+  assert.equal(match("فرن", 10 * MINUTE + 1).decision, "review");
 });

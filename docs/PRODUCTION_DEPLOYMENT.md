@@ -24,12 +24,13 @@ queues on a frozen runtime* below. The standalone command `pnpm --filter @worksp
 remains available for isolated use; do not run it alongside the API process,
 because both processes would consume the same queues. `MENA_WORKER_NAME` only
 selects a worker when using that standalone command; the API starts all enabled
-workers. Its supported values are `"all"` (default) or any of the 29 worker
+workers. Its supported values are `"all"` (default) or any of the 32 worker
 names registered in `artifacts/api-server/src/lib/app-workers.ts`:
-`whatsapp-webhook-inbox`, `whatsapp-webhook-inbox-retention`, `scheduled-posts`,
+`subscription-warning`, `whatsapp-webhook-inbox`, `whatsapp-webhook-inbox-retention`, `scheduled-posts`,
 `post-metrics`, `approved-posts`, `post-publish-recovery`, `product-publication`,
-`workspace-deletion`, `auto-reply-recovery`,
+`workspace-deletion`, `clerk-account-deletion`, `auto-reply-recovery`,
 `whatsapp-direct-message-retention`, `inbound-webhook-retention`,
+`client-error-report-retention`,
 `meta-auto-replies`, `meta-order-confirmations`, `whatsapp-auto-replies`,
 `whatsapp-webhook-self-heal`, `whatsapp-order-confirmations`,
 `meta-webhook-subscriptions`, `product-extraction`,
@@ -41,8 +42,12 @@ loop. Keep `meta-webhook-subscriptions` on a single active driver
 via the shared PostgreSQL queue-driver advisory lock (one worker replica or
 API loops owning the lock) until its reconciliation work uses cross-process claims.
 `GET /api/readyz` returns a `workers` array describing every started loop
-(`lastRunFinishedAt`, `lastRunDurationMs`, `consecutiveErrors`, `lastError`,
-`stale`) plus `staleWorkers`, the names that have missed several cycles. A worker
+(`name`, `intervalMs`, `running`, `lastRunStartedAt`, `lastRunFinishedAt`,
+`lastRunDurationMs`, `consecutiveErrors`, `stale`) plus `staleWorkers`, the names
+that have missed several cycles. No `lastError`/`lastErrorAt` here — that text is
+a Drizzle query string naming tables and columns, and this endpoint is
+unauthenticated; the verbose fields are at
+`GET|POST /api/internal/worker-diagnostics` behind the worker-tick secret. A worker
 that stops running is invisible in request metrics, so point an uptime monitor at
 the response and alert when a worker is `stale`, when `staleWorkers` is non-empty,
 or when `consecutiveErrors` keeps climbing.
@@ -144,6 +149,18 @@ separate worker or scheduled tick is not reflected in an API process's loop
 snapshots. Configure monitoring against the actual queue driver and inspect the
 appropriate scheduler/job health when using ticks. An external monitoring service
 must be configured separately; this repository does not provision one.
+
+`/api/readyz` is mounted before the session middleware and skipped by the rate
+limiter, so it is unauthenticated by design — and it therefore publishes **no
+worker error text**: `lastError` is a Drizzle `Failed query: …` string, i.e.
+table and column names, which a public probe has no business exposing. It
+reports `consecutiveErrors` and the stale-worker names instead. For the verbose
+snapshot — each worker's `lastError`, `lastErrorAt`, last run and duration — use
+`GET|POST /api/internal/worker-diagnostics`, which is behind the same
+`MENA_WORKER_TICK_SECRET` (or `CRON_SECRET`) bearer as `/internal/worker-tick`
+and answers `503 TICK_DISABLED` when no secret is configured. Point the
+scheduler's own health check at the tick, and the diagnostics route at your log
+collector; never at `/readyz`.
 
 ### Owner console
 

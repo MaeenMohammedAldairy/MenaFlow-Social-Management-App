@@ -21,10 +21,8 @@ mock.module("@workspace/db/schema", {
   namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: {} },
 });
 
-const {
-  dedupeWhatsAppSenderRows,
-  senderPolicyBlocksAutoLink,
-} = await import("./whatsapp-sender-registry.ts");
+const { dedupeWhatsAppSenderRows, senderPolicyBlocksAutoLink } =
+  await import("./whatsapp-sender-registry.ts");
 
 const t = (iso) => new Date(iso);
 
@@ -45,19 +43,61 @@ function row(overrides) {
 test("a sender with no known policy never blocks auto-link", () => {
   // Absence of a policy is not suspicion: the whole queue would stop if an
   // unknown sender counted as a reason to refuse.
-  assert.equal(senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", new Map()), false);
-  assert.equal(senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", undefined), false);
-  assert.equal(senderPolicyBlocksAutoLink(null, new Map([["phone:967777000001", { senderKey: "phone:967777000001", role: "buyer", trust: "normal" }]])), false);
-  assert.equal(senderPolicyBlocksAutoLink("   ", new Map([["phone:967777000001", { senderKey: "phone:967777000001", role: "buyer", trust: "normal" }]])), false);
+  assert.equal(
+    senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", new Map()),
+    false,
+  );
+  assert.equal(
+    senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", undefined),
+    false,
+  );
+  assert.equal(
+    senderPolicyBlocksAutoLink(
+      null,
+      new Map([
+        [
+          "phone:967777000001",
+          { senderKey: "phone:967777000001", role: "buyer", trust: "normal" },
+        ],
+      ]),
+    ),
+    false,
+  );
+  assert.equal(
+    senderPolicyBlocksAutoLink(
+      "   ",
+      new Map([
+        [
+          "phone:967777000001",
+          { senderKey: "phone:967777000001", role: "buyer", trust: "normal" },
+        ],
+      ]),
+    ),
+    false,
+  );
 });
 
 test("a buyer or a muted sender blocks auto-link under every spelling", () => {
-  const buyer = new Map([["phone:967777000001", {
-    senderKey: "phone:967777000001", role: "buyer", trust: "normal",
-  }]]);
-  const muted = new Map([["phone:967777000001", {
-    senderKey: "phone:967777000001", role: "supplier", trust: "muted",
-  }]]);
+  const buyer = new Map([
+    [
+      "phone:967777000001",
+      {
+        senderKey: "phone:967777000001",
+        role: "buyer",
+        trust: "normal",
+      },
+    ],
+  ]);
+  const muted = new Map([
+    [
+      "phone:967777000001",
+      {
+        senderKey: "phone:967777000001",
+        role: "supplier",
+        trust: "muted",
+      },
+    ],
+  ]);
   // The message carries a provider JID, with and without a device suffix: both
   // have to resolve to the same policy row or a buyer can slip through.
   for (const raw of [
@@ -68,19 +108,47 @@ test("a buyer or a muted sender blocks auto-link under every spelling", () => {
     "00967777000001",
     "967777000001",
   ]) {
-    assert.equal(senderPolicyBlocksAutoLink(raw, buyer), true, `buyer via ${raw}`);
-    assert.equal(senderPolicyBlocksAutoLink(raw, muted), true, `muted via ${raw}`);
+    assert.equal(
+      senderPolicyBlocksAutoLink(raw, buyer),
+      true,
+      `buyer via ${raw}`,
+    );
+    assert.equal(
+      senderPolicyBlocksAutoLink(raw, muted),
+      true,
+      `muted via ${raw}`,
+    );
   }
   // A supplier in good standing is exactly who auto-link is for.
-  const supplier = new Map([["phone:967777000001", {
-    senderKey: "phone:967777000001", role: "supplier", trust: "trusted",
-  }]]);
-  assert.equal(senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", supplier), false);
+  const supplier = new Map([
+    [
+      "phone:967777000001",
+      {
+        senderKey: "phone:967777000001",
+        role: "supplier",
+        trust: "trusted",
+      },
+    ],
+  ]);
+  assert.equal(
+    senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", supplier),
+    false,
+  );
   // An unknown role with normal trust is not a veto either.
   assert.equal(
-    senderPolicyBlocksAutoLink("967777000001@s.whatsapp.net", new Map([["phone:967777000001", {
-      senderKey: "phone:967777000001", role: "unknown", trust: "normal",
-    }]])),
+    senderPolicyBlocksAutoLink(
+      "967777000001@s.whatsapp.net",
+      new Map([
+        [
+          "phone:967777000001",
+          {
+            senderKey: "phone:967777000001",
+            role: "unknown",
+            trust: "normal",
+          },
+        ],
+      ]),
+    ),
     false,
   );
 });
@@ -89,8 +157,19 @@ test("the same human under a phone and a LID collapses into one row", () => {
   // WhatsApp sends the phone JID on one webhook and the LID on another; both
   // belong to one supplier, so one entry must come out.
   const rows = dedupeWhatsAppSenderRows([
-    row({ senderKey: "lid:184920173645", phoneDigits: null, lidId: "184920173645", displayName: "أبو محمد", updatedAt: t("2026-12-02T00:00:00.000Z") }),
-    row({ senderKey: "phone:967777000001", phoneDigits: "967777000001", lidId: "184920173645", displayName: null }),
+    row({
+      senderKey: "lid:184920173645",
+      phoneDigits: null,
+      lidId: "184920173645",
+      displayName: "أبو محمد",
+      updatedAt: t("2026-12-02T00:00:00.000Z"),
+    }),
+    row({
+      senderKey: "phone:967777000001",
+      phoneDigits: "967777000001",
+      lidId: "184920173645",
+      displayName: null,
+    }),
   ]);
   assert.equal(rows.length, 1);
   const merged = rows[0];
@@ -107,7 +186,13 @@ test("collapsing never loses the stricter policy", () => {
   // that matters.
   const [merged] = dedupeWhatsAppSenderRows([
     row({ senderKey: "phone:967777000001", role: "supplier", trust: "normal" }),
-    row({ senderKey: "lid:555", phoneDigits: "967777000001", lidId: "555", role: "buyer", trust: "muted" }),
+    row({
+      senderKey: "lid:555",
+      phoneDigits: "967777000001",
+      lidId: "555",
+      role: "buyer",
+      trust: "muted",
+    }),
   ]);
   assert.equal(merged.role, "buyer");
   assert.equal(merged.trust, "muted");
@@ -115,15 +200,24 @@ test("collapsing never loses the stricter policy", () => {
 
 test("collapsing keeps the newest contact facts", () => {
   const [merged] = dedupeWhatsAppSenderRows([
-    row({ lastSeenAt: t("2026-11-01T00:00:00.000Z"), updatedAt: t("2026-11-01T00:00:00.000Z") }),
-    row({ lastSeenAt: t("2026-12-05T00:00:00.000Z"), updatedAt: t("2026-12-05T00:00:00.000Z") }),
+    row({
+      lastSeenAt: t("2026-11-01T00:00:00.000Z"),
+      updatedAt: t("2026-11-01T00:00:00.000Z"),
+    }),
+    row({
+      lastSeenAt: t("2026-12-05T00:00:00.000Z"),
+      updatedAt: t("2026-12-05T00:00:00.000Z"),
+    }),
   ]);
   assert.deepEqual(merged.lastSeenAt, t("2026-12-05T00:00:00.000Z"));
   assert.deepEqual(merged.updatedAt, t("2026-12-05T00:00:00.000Z"));
   // A missing timestamp never overwrites a real one.
   const [kept] = dedupeWhatsAppSenderRows([
     row({ lastSeenAt: null, updatedAt: t("2026-12-01T00:00:00.000Z") }),
-    row({ lastSeenAt: t("2026-12-05T00:00:00.000Z"), updatedAt: t("2026-12-05T00:00:00.000Z") }),
+    row({
+      lastSeenAt: t("2026-12-05T00:00:00.000Z"),
+      updatedAt: t("2026-12-05T00:00:00.000Z"),
+    }),
   ]);
   assert.deepEqual(kept.lastSeenAt, t("2026-12-05T00:00:00.000Z"));
 });
@@ -148,8 +242,17 @@ test("a LID row whose phone is known elsewhere is folded, not duplicated", () =>
   // The twin arrives with no phone of its own and lands under `lid:<id>`; once
   // another row proves that LID belongs to a phone, both must be one entry.
   const rows = dedupeWhatsAppSenderRows([
-    row({ senderKey: "phone:967777000001", phoneDigits: "967777000001", lidId: "777" }),
-    row({ senderKey: "lid:777", phoneDigits: null, lidId: "777", role: "supplier" }),
+    row({
+      senderKey: "phone:967777000001",
+      phoneDigits: "967777000001",
+      lidId: "777",
+    }),
+    row({
+      senderKey: "lid:777",
+      phoneDigits: null,
+      lidId: "777",
+      role: "supplier",
+    }),
   ]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].senderKey, "phone:967777000001");

@@ -15,11 +15,15 @@ async function withPlansServer(run) {
   const server = app.listen(0, "127.0.0.1");
 
   try {
-    await new Promise((resolve) => {server.once("listening", resolve)});
+    await new Promise((resolve) => {
+      server.once("listening", resolve);
+    });
     const { port } = server.address();
     await run(`http://127.0.0.1:${port}/api/plans`);
   } finally {
-    await new Promise((resolve) => {server.close(resolve)});
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   }
 }
 
@@ -27,10 +31,7 @@ test("serves the catalogue the app must read its limits from", async () => {
   await withPlansServer(async (url) => {
     const response = await fetch(url);
     assert.equal(response.status, 200);
-    assert.equal(
-      response.headers.get("cache-control"),
-      "public, max-age=300",
-    );
+    assert.equal(response.headers.get("cache-control"), "public, max-age=300");
 
     const body = await response.json();
     assert.deepEqual(
@@ -74,6 +75,9 @@ test("the plan catalogue is public: no workspace header is required", async () =
     const response = await fetch(url, { headers: {} });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(Object.keys(body).sort().join(","), "paymentAvailable,plans,trial");
+    assert.equal(
+      Object.keys(body).sort().join(","),
+      "paymentAvailable,plans,trial",
+    );
   });
 });

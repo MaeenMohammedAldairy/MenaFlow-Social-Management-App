@@ -24,7 +24,10 @@ test("a request is due only after the full grace period elapsed", () => {
   const exactlyDue = new Date(NOW.getTime() - DELETION_GRACE_MS);
   assert.equal(isDeletionRequestDue(exactlyDue, NOW), true);
   assert.equal(
-    isDeletionRequestDue(new Date(NOW.getTime() - DELETION_GRACE_MS + 1000), NOW),
+    isDeletionRequestDue(
+      new Date(NOW.getTime() - DELETION_GRACE_MS + 1000),
+      NOW,
+    ),
     false,
   );
   assert.equal(isDeletionRequestDue(NOW, NOW), false);

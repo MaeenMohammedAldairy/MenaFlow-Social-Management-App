@@ -4,6 +4,10 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { logger } from "../lib/logger.ts";
 import { runAppWorkersOnce } from "../lib/app-workers.ts";
 import {
+  backgroundWorkerSnapshots,
+  staleBackgroundWorkers,
+} from "../lib/background-worker-loop.ts";
+import {
   decideWorkerTickAccess,
   parseWorkerTickWorkers,
   workerTickBudgetMs,
@@ -113,6 +117,38 @@ async function handleWorkerTick(req: Request, res: Response): Promise<void> {
   }
 }
 
+/**
+ * `GET` / `POST /api/internal/worker-diagnostics` — the verbose worker snapshot.
+ *
+ * `/api/readyz` answers unauthenticated and therefore publishes no worker error
+ * text: `lastError` is a Drizzle `Failed query: …` string, i.e. table and column
+ * names, and a public probe has no business exposing the schema. The fields an
+ * orchestrator needs for diagnosis live here instead, behind the same bearer
+ * secret as `/internal/worker-tick`. It reads no workspace record and returns no
+ * tenant data, so it needs no session either.
+ */
+async function handleWorkerDiagnostics(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
+  const access = decideWorkerTickAccess({
+    authorization: req.header("authorization") ?? null,
+  });
+  if (!access.allowed) {
+    logger.warn(
+      { code: access.code, method: req.method, path: req.path },
+      "Worker diagnostics refused",
+    );
+    res
+      .status(access.status)
+      .json({ error: "تعذّر عرض تشخيص العمال.", code: access.code });
+    return;
+  }
+  const workers = backgroundWorkerSnapshots();
+  res.json({ workers, staleWorkers: staleBackgroundWorkers(workers) });
+}
+
 // Written as explicit registrations (not `router.route(...)`) so
 // `route-guards.test.mjs` scans both methods and checks their auth exemption.
 router.get("/internal/worker-tick", async (req, res) => {
@@ -120,6 +156,12 @@ router.get("/internal/worker-tick", async (req, res) => {
 });
 router.post("/internal/worker-tick", async (req, res) => {
   await handleWorkerTick(req, res);
+});
+router.get("/internal/worker-diagnostics", async (req, res) => {
+  await handleWorkerDiagnostics(req, res);
+});
+router.post("/internal/worker-diagnostics", async (req, res) => {
+  await handleWorkerDiagnostics(req, res);
 });
 
 export default router;

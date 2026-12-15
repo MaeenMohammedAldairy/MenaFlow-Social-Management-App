@@ -4,9 +4,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import test from "node:test";
 
-const { describeMetaSubscriptionFailure } = await import(
-  "./meta-subscription-failure.ts"
-);
+const { describeMetaSubscriptionFailure } =
+  await import("./meta-subscription-failure.ts");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const subscriptionsSource = readFileSync(
@@ -42,13 +41,19 @@ function recordedFailureCodes() {
 
 test("every recorded subscription failure has merchant copy", () => {
   const missing = [...recordedFailureCodes()]
-    .filter((code) => describeMetaSubscriptionFailure(code)?.includes(`(${code})`))
+    .filter((code) =>
+      describeMetaSubscriptionFailure(code)?.includes(`(${code})`),
+    )
     .sort();
   assert.deepEqual(missing, []);
 });
 
 test("known codes are explained without echoing the code", () => {
-  for (const code of ["token_expired", "permissions_missing", "network_error"]) {
+  for (const code of [
+    "token_expired",
+    "permissions_missing",
+    "network_error",
+  ]) {
     const message = describeMetaSubscriptionFailure(code);
     assert.ok(message, code);
     assert.ok(!message.includes(code), message);
@@ -89,5 +94,8 @@ test("the exclusion list stays honest", () => {
     stale.filter((code) => code !== "graph_"),
     [],
   );
-  assert.ok(subscriptionsSource.includes("`graph_"), "graph_ prefix disappeared");
+  assert.ok(
+    subscriptionsSource.includes("`graph_"),
+    "graph_ prefix disappeared",
+  );
 });

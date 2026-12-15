@@ -81,4 +81,9 @@ test("GET /posts applies bounded limit/offset pagination and truncation headers"
   assert.match(listRoute, /X-Posts-Limit/);
   assert.match(listRoute, /X-Posts-Truncated/);
   assert.match(route, /POSTS_LIST_MAX_LIMIT = 500/);
+  // An unbounded offset is a cheap database load: PostgreSQL discards every
+  // skipped row, so a large `offset` is paid for in full. The cursor endpoint
+  // is the tool for deep navigation; this path must stay shallow.
+  assert.match(route, /POSTS_MAX_OFFSET = 10_000/);
+  assert.match(route, /Math\.min\(value, POSTS_MAX_OFFSET\)/);
 });

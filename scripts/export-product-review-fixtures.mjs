@@ -151,7 +151,9 @@ async function main() {
         "WARNING: --include-raw-text exports unredacted message text (may contain customer PII). Never commit the output.",
       );
     } else {
-      console.log("PII redaction: ON (phones, JIDs, URLs and emails replaced with placeholders)");
+      console.log(
+        "PII redaction: ON (phones, JIDs, URLs and emails replaced with placeholders)",
+      );
     }
     const fixtures = reviewFixturesFromSuggestions(suggestions, {
       redactPii: !includeRawText,
@@ -173,7 +175,9 @@ async function main() {
     console.log(`Replayable fixtures: ${fixtures.length}`);
 
     if (dryRun) {
-      console.log(`--dry-run: not writing ${path.relative(repoRoot, outputPath)}`);
+      console.log(
+        `--dry-run: not writing ${path.relative(repoRoot, outputPath)}`,
+      );
       return;
     }
     if (fixtures.length === 0) {

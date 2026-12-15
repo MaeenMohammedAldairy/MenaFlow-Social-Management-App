@@ -109,7 +109,7 @@ async function buildAll() {
     sourcemap: "linked",
     plugins: [
       // pino relies on workers to handle logging, instead of externalizing it we use a plugin to handle it
-      esbuildPluginPino({ transports: ["pino-pretty"] })
+      esbuildPluginPino({ transports: ["pino-pretty"] }),
     ],
     // Make sure packages that are cjs only (e.g. express) but are bundled continue to work in our esm output file
     banner: {
@@ -152,7 +152,10 @@ function buildOwnerConsole() {
     {
       label: "vite directly",
       command: process.execPath,
-      args: [path.resolve(consoleDir, "node_modules/vite/bin/vite.js"), "build"],
+      args: [
+        path.resolve(consoleDir, "node_modules/vite/bin/vite.js"),
+        "build",
+      ],
       cwd: consoleDir,
     },
   ];

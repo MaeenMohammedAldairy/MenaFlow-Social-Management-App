@@ -15,12 +15,24 @@ import {
 
 /** Reference implementation of the rule that used to live inline in the
  * persistence transaction, kept here so the refactor cannot drift. */
-function legacyRule({ classification, name, complete, normalizedName, sku, seenNames, seenSkus }) {
+function legacyRule({
+  classification,
+  name,
+  complete,
+  normalizedName,
+  sku,
+  seenNames,
+  seenSkus,
+}) {
   const duplicate = Boolean(
-    (normalizedName && seenNames.has(normalizedName)) || (sku && seenSkus.has(sku)),
+    (normalizedName && seenNames.has(normalizedName)) ||
+    (sku && seenSkus.has(sku)),
   );
   const canCreate =
-    classification === "product" && Boolean(name?.trim()) && complete && !duplicate;
+    classification === "product" &&
+    Boolean(name?.trim()) &&
+    complete &&
+    !duplicate;
   const status =
     classification === "not_product"
       ? "review"
@@ -44,7 +56,11 @@ function candidate(overrides = {}) {
 }
 
 test("a complete, unique product candidate becomes an automatic draft", () => {
-  const decision = shouldAutoCreateProductDraft(candidate(), "الزيت الافغاني", "MF-418383F4B01E2F7D");
+  const decision = shouldAutoCreateProductDraft(
+    candidate(),
+    "الزيت الافغاني",
+    "MF-418383F4B01E2F7D",
+  );
   assert.equal(decision.canCreate, true);
   assert.equal(decision.reason, "auto_draft");
   assert.equal(decision.duplicate, false);
@@ -60,7 +76,10 @@ test("a repeated name or SKU is reported as a possible duplicate, not a draft", 
   assert.equal(byName.canCreate, false);
   assert.equal(byName.reason, "duplicate_name");
   assert.equal(byName.duplicate, true);
-  assert.equal(productSuggestionStatus(candidate(), byName), "possible_duplicate");
+  assert.equal(
+    productSuggestionStatus(candidate(), byName),
+    "possible_duplicate",
+  );
 
   const bySku = shouldAutoCreateProductDraft(
     candidate({ seenSkus: new Set(["MF-418383F4B01E2F7D"]) }),
@@ -73,14 +92,22 @@ test("a repeated name or SKU is reported as a possible duplicate, not a draft", 
 
 test("incomplete extractions, missing names and non-products stay in review", () => {
   assert.equal(
-    shouldAutoCreateProductDraft(candidate({ complete: false }), "x", null).reason,
+    shouldAutoCreateProductDraft(candidate({ complete: false }), "x", null)
+      .reason,
     "incomplete_extraction",
   );
   assert.equal(
-    shouldAutoCreateProductDraft(candidate({ data: { name: "  ", sku: null } }), "", null).reason,
+    shouldAutoCreateProductDraft(
+      candidate({ data: { name: "  ", sku: null } }),
+      "",
+      null,
+    ).reason,
     "missing_name",
   );
-  const notProduct = candidate({ classification: "not_product", complete: false });
+  const notProduct = candidate({
+    classification: "not_product",
+    complete: false,
+  });
   const decision = shouldAutoCreateProductDraft(notProduct, "", null);
   assert.equal(decision.reason, "not_product");
   assert.equal(productSuggestionStatus(notProduct, decision), "review");
@@ -88,7 +115,11 @@ test("incomplete extractions, missing names and non-products stay in review", ()
 
 test("image-sourced candidates are never drafted automatically", () => {
   const visionCandidate = candidate({ manualReviewRequired: true });
-  const decision = shouldAutoCreateProductDraft(visionCandidate, "الزيت الافغاني", null);
+  const decision = shouldAutoCreateProductDraft(
+    visionCandidate,
+    "الزيت الافغاني",
+    null,
+  );
   assert.equal(decision.canCreate, false);
   assert.equal(decision.reason, "manual_review_required");
   assert.equal(productSuggestionStatus(visionCandidate, decision), "review");
@@ -113,7 +144,11 @@ test("the refactored decision matches the legacy inline rule for every combinati
                 seenSkus: seenSkuSet,
               });
               const normalizedName = name?.trim().toLocaleLowerCase() ?? "";
-              const decision = shouldAutoCreateProductDraft(input, normalizedName, sku);
+              const decision = shouldAutoCreateProductDraft(
+                input,
+                normalizedName,
+                sku,
+              );
               const legacy = legacyRule({
                 classification,
                 name,
@@ -123,7 +158,12 @@ test("the refactored decision matches the legacy inline rule for every combinati
                 seenNames,
                 seenSkus: seenSkuSet,
               });
-              const context = JSON.stringify({ classification, name, complete, sku });
+              const context = JSON.stringify({
+                classification,
+                name,
+                complete,
+                sku,
+              });
               assert.equal(decision.canCreate, legacy.canCreate, context);
               assert.equal(decision.duplicate, legacy.duplicate, context);
               assert.equal(
@@ -152,10 +192,10 @@ test("the production oil draft is complete enough to review but not to publish",
   assert.deepEqual(productPublicationBlockers(product), ["price", "currency"]);
   assert.deepEqual(productAdvisoryFields(product), []);
   assert.equal(isProductPublishable(product), false);
-  assert.deepEqual(missingProductFieldMessages(productPublicationBlockers(product)), [
-    "السعر",
-    "العملة",
-  ]);
+  assert.deepEqual(
+    missingProductFieldMessages(productPublicationBlockers(product)),
+    ["السعر", "العملة"],
+  );
 });
 
 test("a fully filled product with media publishes without blockers", () => {
@@ -181,8 +221,15 @@ test("unknown availability, empty media and a missing description are reported",
     availability: "unknown",
     mediaUrls: [],
   };
-  assert.deepEqual(missingProductFields(product), ["description", "availability", "media"]);
-  assert.deepEqual(productPublicationBlockers(product), ["availability", "media"]);
+  assert.deepEqual(missingProductFields(product), [
+    "description",
+    "availability",
+    "media",
+  ]);
+  assert.deepEqual(productPublicationBlockers(product), [
+    "availability",
+    "media",
+  ]);
   assert.deepEqual(productAdvisoryFields(product), ["description"]);
 });
 
@@ -195,7 +242,10 @@ test("media are only judged when the caller supplies them", () => {
     availability: "in_stock",
   };
   assert.deepEqual(missingProductFields(withoutMedia), []);
-  assert.deepEqual(missingProductFields({ ...withoutMedia, mediaUrls: null }), []);
+  assert.deepEqual(
+    missingProductFields({ ...withoutMedia, mediaUrls: null }),
+    [],
+  );
   assert.deepEqual(
     missingProductFields({ ...withoutMedia, mediaUrls: ["", "  "] }),
     ["media"],
@@ -274,11 +324,27 @@ test("a number the extraction never found is not invented at accept", () => {
   );
 });
 
-
 test("merchant edits clear stale extraction price evidence without losing unchanged evidence", () => {
-  const original = { price: "10.00", currency: "YER", priceStatus: "unquoted", rawPriceText: "about 10" };
-  assert.deepEqual(reviewedProductPriceMetadata(original, {price: "10", currency: "yer"}), {priceStatus: "unquoted", rawPriceText: "about 10"});
-  assert.deepEqual(reviewedProductPriceMetadata(original, {price: "15", currency: "YER"}), {priceStatus: null, rawPriceText: null});
-  assert.deepEqual(reviewedProductPriceMetadata(original, {price: "10", currency: "SAR"}), {priceStatus: null, rawPriceText: null});
-  assert.deepEqual(reviewedProductPriceMetadata(original, {price: null, currency: null}), {priceStatus: "missing", rawPriceText: null});
+  const original = {
+    price: "10.00",
+    currency: "YER",
+    priceStatus: "unquoted",
+    rawPriceText: "about 10",
+  };
+  assert.deepEqual(
+    reviewedProductPriceMetadata(original, { price: "10", currency: "yer" }),
+    { priceStatus: "unquoted", rawPriceText: "about 10" },
+  );
+  assert.deepEqual(
+    reviewedProductPriceMetadata(original, { price: "15", currency: "YER" }),
+    { priceStatus: null, rawPriceText: null },
+  );
+  assert.deepEqual(
+    reviewedProductPriceMetadata(original, { price: "10", currency: "SAR" }),
+    { priceStatus: null, rawPriceText: null },
+  );
+  assert.deepEqual(
+    reviewedProductPriceMetadata(original, { price: null, currency: null }),
+    { priceStatus: "missing", rawPriceText: null },
+  );
 });

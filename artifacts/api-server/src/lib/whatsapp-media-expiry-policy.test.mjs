@@ -22,10 +22,7 @@ test("the expiry window sits between the observed success and failure ages", () 
 });
 
 test("age is measured from when the message was sent, not imported", () => {
-  assert.equal(
-    messageAgeMs(new Date("2026-11-24T12:00:00Z"), now),
-    days(1),
-  );
+  assert.equal(messageAgeMs(new Date("2026-11-24T12:00:00Z"), now), days(1));
   assert.equal(
     messageAgeMs("2026-10-30T21:01:03.000Z", now),
     now.getTime() - new Date("2026-10-30T21:01:03.000Z").getTime(),
@@ -86,7 +83,10 @@ test("an old message's failure is recorded as expiry, not as a transport error",
 });
 
 test("the expiry reason is a stable, namespaced code", () => {
-  assert.equal(MEDIA_UPSTREAM_EXPIRED_REASON, "WHATSAPP_MEDIA_EXPIRED_UPSTREAM");
+  assert.equal(
+    MEDIA_UPSTREAM_EXPIRED_REASON,
+    "WHATSAPP_MEDIA_EXPIRED_UPSTREAM",
+  );
 });
 
 test("an expired item is recognised by its reason even after a re-queue", () => {

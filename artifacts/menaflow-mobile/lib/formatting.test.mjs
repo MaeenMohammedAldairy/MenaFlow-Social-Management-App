@@ -122,7 +122,11 @@ test("a count that is not a positive whole number cannot produce a nonsense phra
   // The bell computes these by adding optional numbers from a query response; a
   // missing field must not read as "undefined منشورات".
   for (const count of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-    assert.equal(arabicCountPhrase(count, POST_FORMS), "منشور واحد", String(count));
+    assert.equal(
+      arabicCountPhrase(count, POST_FORMS),
+      "منشور واحد",
+      String(count),
+    );
   }
   // A fractional count is read as a whole number of items.
   assert.equal(arabicCountPhrase(3.5, POST_FORMS), "3 منشورات");
@@ -148,10 +152,22 @@ test("formats Arabic group and message counts grammatically", () => {
 
 test("formats relative sync timestamps concisely in Arabic", () => {
   const now = Date.parse("2026-11-30T12:00:00.000Z");
-  assert.equal(formatArabicRelativeTime("2026-11-30T11:59:45.000Z", now), "الآن");
-  assert.equal(formatArabicRelativeTime("2026-11-30T11:55:00.000Z", now), "منذ 5 دقائق");
-  assert.equal(formatArabicRelativeTime("2026-11-30T10:00:00.000Z", now), "منذ ساعتين");
-  assert.equal(formatArabicRelativeTime("2026-11-28T12:00:00.000Z", now), "منذ يومين");
+  assert.equal(
+    formatArabicRelativeTime("2026-11-30T11:59:45.000Z", now),
+    "الآن",
+  );
+  assert.equal(
+    formatArabicRelativeTime("2026-11-30T11:55:00.000Z", now),
+    "منذ 5 دقائق",
+  );
+  assert.equal(
+    formatArabicRelativeTime("2026-11-30T10:00:00.000Z", now),
+    "منذ ساعتين",
+  );
+  assert.equal(
+    formatArabicRelativeTime("2026-11-28T12:00:00.000Z", now),
+    "منذ يومين",
+  );
   assert.equal(formatArabicRelativeTime(null, now), null);
 });
 

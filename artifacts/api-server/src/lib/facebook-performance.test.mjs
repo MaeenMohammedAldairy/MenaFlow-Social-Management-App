@@ -20,25 +20,48 @@ const facebookEvent = (id, postId, eventType, occurredAt, extra = {}) => ({
 test("counts a post once after multiple Facebook publish attempts", () => {
   const publishedAt = "2026-10-30T12:00:00.000Z";
   const summary = buildFacebookPerformance(
-    [{
-      id: "post-1",
-      workspaceId: "workspace-a",
-      title: "منشور تجريبي",
-      status: "published",
-      channels: ["facebook"],
-      publishResults: {},
-      metadata: { aiGenerated: true },
-      createdAt: "2026-10-20T12:00:00.000Z",
-      updatedAt: publishedAt,
-    }],
     [
-      facebookEvent("event-1", "post-1", "publish_attempt_started", "2026-10-28T12:00:00.000Z"),
-      facebookEvent("event-2", "post-1", "publish_failed", "2026-10-28T12:01:00.000Z"),
-      facebookEvent("event-3", "post-1", "publish_attempt_started", "2026-10-30T11:59:00.000Z"),
+      {
+        id: "post-1",
+        workspaceId: "workspace-a",
+        title: "منشور تجريبي",
+        status: "published",
+        channels: ["facebook"],
+        publishResults: {},
+        metadata: { aiGenerated: true },
+        createdAt: "2026-10-20T12:00:00.000Z",
+        updatedAt: publishedAt,
+      },
+    ],
+    [
+      facebookEvent(
+        "event-1",
+        "post-1",
+        "publish_attempt_started",
+        "2026-10-28T12:00:00.000Z",
+      ),
+      facebookEvent(
+        "event-2",
+        "post-1",
+        "publish_failed",
+        "2026-10-28T12:01:00.000Z",
+      ),
+      facebookEvent(
+        "event-3",
+        "post-1",
+        "publish_attempt_started",
+        "2026-10-30T11:59:00.000Z",
+      ),
       facebookEvent("event-4", "post-1", "publish_succeeded", publishedAt),
-      facebookEvent("event-other-account", "post-2", "publish_succeeded", publishedAt, {
-        accountId: "page-2",
-      }),
+      facebookEvent(
+        "event-other-account",
+        "post-2",
+        "publish_succeeded",
+        publishedAt,
+        {
+          accountId: "page-2",
+        },
+      ),
     ],
     "page-1",
     "owner-1",
@@ -51,12 +74,18 @@ test("counts a post once after multiple Facebook publish attempts", () => {
   assert.equal(summary.successRate, 100);
   assert.equal(summary.failedCount, 0);
   assert.equal(summary.aiPublishedCount, 1);
-  assert.equal(summary.weeklyPublished.reduce((total, week) => total + week.count, 0), 1);
+  assert.equal(
+    summary.weeklyPublished.reduce((total, week) => total + week.count, 0),
+    1,
+  );
   assert.equal(
     summary.recentActivity.find((event) => event.id === "event-3")?.attempt,
     2,
   );
-  assert.equal(summary.recentActivity.some((event) => event.id === "event-other-account"), false);
+  assert.equal(
+    summary.recentActivity.some((event) => event.id === "event-other-account"),
+    false,
+  );
 });
 
 test("keeps legacy failures visible beside creation activity and scopes pending counts", () => {
@@ -93,8 +122,18 @@ test("keeps legacy failures visible beside creation activity and scopes pending 
       },
     ],
     [
-      facebookEvent("created", "failed-post", "post_created", "2026-10-28T12:00:00.000Z"),
-      facebookEvent("scheduled", "scheduled-post", "post_scheduled", "2026-10-30T12:00:00.000Z"),
+      facebookEvent(
+        "created",
+        "failed-post",
+        "post_created",
+        "2026-10-28T12:00:00.000Z",
+      ),
+      facebookEvent(
+        "scheduled",
+        "scheduled-post",
+        "post_scheduled",
+        "2026-10-30T12:00:00.000Z",
+      ),
     ],
     "page-1",
     "owner-1",
@@ -105,7 +144,10 @@ test("keeps legacy failures visible beside creation activity and scopes pending 
   assert.equal(summary.attemptedCount, 1);
   assert.equal(summary.failedCount, 1);
   assert.equal(summary.scheduledCount, 1);
-  assert.equal(summary.recentActivity.some((event) => event.id === "legacy:failed-post"), true);
+  assert.equal(
+    summary.recentActivity.some((event) => event.id === "legacy:failed-post"),
+    true,
+  );
 });
 
 test("Facebook performance excludes posts and activity from another workspace", () => {
@@ -135,10 +177,21 @@ test("Facebook performance excludes posts and activity from another workspace", 
       },
     ],
     [
-      facebookEvent("event-a", "post-a", "publish_succeeded", "2026-10-30T12:00:00.000Z"),
-      facebookEvent("event-b", "post-b", "publish_succeeded", "2026-10-30T12:00:00.000Z", {
-        workspaceId: "workspace-b",
-      }),
+      facebookEvent(
+        "event-a",
+        "post-a",
+        "publish_succeeded",
+        "2026-10-30T12:00:00.000Z",
+      ),
+      facebookEvent(
+        "event-b",
+        "post-b",
+        "publish_succeeded",
+        "2026-10-30T12:00:00.000Z",
+        {
+          workspaceId: "workspace-b",
+        },
+      ),
     ],
     "page-1",
     "owner-a",
@@ -147,5 +200,8 @@ test("Facebook performance excludes posts and activity from another workspace", 
   );
 
   assert.equal(summary.publishedCount, 1);
-  assert.equal(summary.recentActivity.some((event) => event.postId === "post-b"), false);
+  assert.equal(
+    summary.recentActivity.some((event) => event.postId === "post-b"),
+    false,
+  );
 });

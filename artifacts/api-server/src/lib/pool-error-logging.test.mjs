@@ -10,7 +10,9 @@ test("an idle pool client error is logged instead of crashing the process", () =
     error: (obj, msg) => logged.push({ obj, msg }),
   });
 
-  const failure = new Error("terminating connection due to administrator command");
+  const failure = new Error(
+    "terminating connection due to administrator command",
+  );
   // With no listener this emit would throw and end the test process.
   assert.doesNotThrow(() => pool.emit("error", failure));
 

@@ -26,7 +26,10 @@ test("normalizes phone and LID JIDs and prefers a phone alternate for replies", 
     "967777123456@s.whatsapp.net",
   );
   assert.equal(
-    selectWhatsAppDirectJid("12345678901234@lid", "967777123456@s.whatsapp.net"),
+    selectWhatsAppDirectJid(
+      "12345678901234@lid",
+      "967777123456@s.whatsapp.net",
+    ),
     "967777123456@s.whatsapp.net",
   );
   assert.equal(
@@ -35,7 +38,10 @@ test("normalizes phone and LID JIDs and prefers a phone alternate for replies", 
   );
   assert.equal(isWhatsAppDirectPhoneJid("12345678901234@lid"), false);
   assert.equal(selectWhatsAppDirectJid("120363000000000000@g.us"), null);
-  assert.equal(whatsappDirectPhoneNumber("967777123456:4@s.whatsapp.net"), "967777123456");
+  assert.equal(
+    whatsappDirectPhoneNumber("967777123456:4@s.whatsapp.net"),
+    "967777123456",
+  );
   assert.throws(
     () => whatsappDirectPhoneNumber("12345678901234@lid"),
     /WHATSAPP_RECIPIENT_PHONE_REQUIRED/,
@@ -45,14 +51,27 @@ test("normalizes phone and LID JIDs and prefers a phone alternate for replies", 
 test("classifies media-only messages for a non-empty inbox display", () => {
   assert.equal(
     classifyWhatsAppDirectMessage(
-      { ephemeralMessage: { message: { imageMessage: { mimetype: "image/jpeg" } } } },
+      {
+        ephemeralMessage: {
+          message: { imageMessage: { mimetype: "image/jpeg" } },
+        },
+      },
       null,
     ),
     "image",
   );
-  assert.equal(classifyWhatsAppDirectMessage({ audioMessage: {} }, null), "audio");
-  assert.equal(classifyWhatsAppDirectMessage({ locationMessage: {} }, null), "location");
-  assert.equal(classifyWhatsAppDirectMessage({ conversation: "مرحبًا" }, "مرحبًا"), "text");
+  assert.equal(
+    classifyWhatsAppDirectMessage({ audioMessage: {} }, null),
+    "audio",
+  );
+  assert.equal(
+    classifyWhatsAppDirectMessage({ locationMessage: {} }, null),
+    "location",
+  );
+  assert.equal(
+    classifyWhatsAppDirectMessage({ conversation: "مرحبًا" }, "مرحبًا"),
+    "text",
+  );
   assert.match(whatsappDirectMessagePlaceholder("image"), /المرفق غير محفوظ/);
 });
 
@@ -115,7 +134,10 @@ test("drops WhatsApp context messages older than the session gap when timestamps
 
 test("bounds stored direct message text", () => {
   assert.equal(normalizeWhatsAppDirectMessageText("  مرحبًا  "), "مرحبًا");
-  assert.equal(normalizeWhatsAppDirectMessageText("x".repeat(5000)).length, 4000);
+  assert.equal(
+    normalizeWhatsAppDirectMessageText("x".repeat(5000)).length,
+    4000,
+  );
 });
 
 test("encrypts message content and finds conversations during key rotation", () => {
@@ -146,7 +168,8 @@ test("encrypts message content and finds conversations during key rotation", () 
   } finally {
     if (originalKey === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = originalKey;
-    if (originalPreviousKey === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (originalPreviousKey === undefined)
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
     else process.env.ENCRYPTION_KEY_PREVIOUS = originalPreviousKey;
   }
 });
@@ -233,7 +256,10 @@ test("redacts private order details before building AI prompts", () => {
 });
 test("uses Evolution's pushName/senderName fields and rejects non-names", () => {
   assert.equal(
-    whatsappDirectSenderNameFromPayload({ pushName: "  ميناء  ", senderName: "أخرى" }),
+    whatsappDirectSenderNameFromPayload({
+      pushName: "  ميناء  ",
+      senderName: "أخرى",
+    }),
     "ميناء",
   );
   assert.equal(
@@ -241,22 +267,32 @@ test("uses Evolution's pushName/senderName fields and rejects non-names", () => 
     "Sanaa Store",
   );
   assert.equal(
-    whatsappDirectSenderNameFromPayload({ pushName: "   ", senderName: "ميناء" }),
+    whatsappDirectSenderNameFromPayload({
+      pushName: "   ",
+      senderName: "ميناء",
+    }),
     "ميناء",
   );
   assert.equal(
-    whatsappDirectSenderNameFromPayload({ pushName: "967777123456@s.whatsapp.net" }),
+    whatsappDirectSenderNameFromPayload({
+      pushName: "967777123456@s.whatsapp.net",
+    }),
     null,
     "a JID is an identity, not a display name",
   );
-  assert.equal(whatsappDirectSenderNameFromPayload({ pushName: "967777123456" }), null);
+  assert.equal(
+    whatsappDirectSenderNameFromPayload({ pushName: "967777123456" }),
+    null,
+  );
   assert.equal(whatsappDirectSenderNameFromPayload({ pushName: " \n " }), null);
   assert.equal(normalizeWhatsAppDirectSenderName("x".repeat(121)), null);
   assert.equal(normalizeWhatsAppDirectSenderName(42), null);
 });
 
 test("redacts phone numbers written in Arabic-Indic and Extended Arabic-Indic digits", () => {
-  const arabicDigits = redactWhatsAppPrivateData("كلمني على ٠٩٦٧٧٧٧١٢٣٤٥٦ بسرعة");
+  const arabicDigits = redactWhatsAppPrivateData(
+    "كلمني على ٠٩٦٧٧٧٧١٢٣٤٥٦ بسرعة",
+  );
   assert.equal(arabicDigits.includes("٧٧٧١٢٣٤٥٦"), false);
   const extended = redactWhatsAppPrivateData("رقمي ۰۹۶۷۷۷۱۲۳۴۵۶");
   assert.equal(extended.includes("۷۷۷۱۲۳۴۵۶"), false);
@@ -292,13 +328,18 @@ test("conversation keys cover every configured key so a key rotation never stran
     // (DISTINCT on a duplicate IN list would silently return two rows for one).
     process.env.ENCRYPTION_KEY_PREVIOUS = "current-key";
     assert.equal(
-      whatsappDirectConversationKeys("ws", "inst", "967777123456@s.whatsapp.net").length,
+      whatsappDirectConversationKeys(
+        "ws",
+        "inst",
+        "967777123456@s.whatsapp.net",
+      ).length,
       1,
     );
   } finally {
     if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = configuredKey;
-    if (configuredPrevious === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (configuredPrevious === undefined)
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
     else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPrevious;
   }
 });
@@ -315,14 +356,18 @@ test("redacts emails, URLs and WhatsApp JIDs anywhere in free text", () => {
 test("keeps prices written next to a currency word while redacting phone-shaped runs", () => {
   const kept = redactWhatsAppPrivateData("السيارة بسعر 1250000 ريال فقط");
   assert.match(kept, /1250000 ريال/);
-  const redacted = redactWhatsAppPrivateData("رقمي المفضل 967777123456 متاح دائما");
+  const redacted = redactWhatsAppPrivateData(
+    "رقمي المفضل 967777123456 متاح دائما",
+  );
   assert.equal(redacted.includes("967777123456"), false);
 });
 
 test("a phone number beside a price is still redacted, while prices survive", () => {
   // The price exemption is what keeps catalog facts in the prompt; it must not
   // hand a phone number a free pass just because a currency word is nearby.
-  const mixed = redactWhatsAppPrivateData("سعر الباب 250 ريال، رقمي 967777123456");
+  const mixed = redactWhatsAppPrivateData(
+    "سعر الباب 250 ريال، رقمي 967777123456",
+  );
   assert.match(mixed, /250 ريال/);
   assert.equal(mixed.includes("967777123456"), false);
 
@@ -347,7 +392,8 @@ test("a phone number beside a price is still redacted, while prices survive", ()
 });
 
 test("redactPrivateDataTurns scrubs every turn including business replies", async () => {
-  const { redactPrivateDataTurns } = await import("./whatsapp-direct-messages.ts");
+  const { redactPrivateDataTurns } =
+    await import("./whatsapp-direct-messages.ts");
   const turns = redactPrivateDataTurns([
     { role: "customer", text: "رقم طلبي 967777123456" },
     { role: "business", text: "تم تسجيله على 967777123456 بنجاح" },

@@ -183,7 +183,10 @@ test("Meta accounts require verified, current integration permissions", () => {
       "pages_manage_metadata",
     ],
   };
-  assert.equal(metaAuthorizationStatus(valid, "facebook", now).authorizationStatus, "ready");
+  assert.equal(
+    metaAuthorizationStatus(valid, "facebook", now).authorizationStatus,
+    "ready",
+  );
   assert.equal(
     metaAuthorizationStatus(
       { ...valid, authorizationVerifiedAt: null },
@@ -231,7 +234,10 @@ test("Meta accounts with a webhook-invalidated token require reauthorization", (
 });
 
 test("maps Meta auto-reply kinds to the platform-specific permission", () => {
-  assert.equal(metaAutoReplyPermission("facebook", "message"), "pages_messaging");
+  assert.equal(
+    metaAutoReplyPermission("facebook", "message"),
+    "pages_messaging",
+  );
   assert.equal(
     metaAutoReplyPermission("facebook", "comment"),
     "pages_manage_engagement",

@@ -9,7 +9,9 @@ import {
 
 test("suggestUsernameFromProfile derives a valid Clerk username from Google profile", () => {
   assert.equal(
-    suggestUsernameFromProfile({ emailAddress: "Ahmad.Al-Dairy+shop@gmail.com" }),
+    suggestUsernameFromProfile({
+      emailAddress: "Ahmad.Al-Dairy+shop@gmail.com",
+    }),
     "ahmad_al-dairy_shop",
   );
   assert.equal(
@@ -91,7 +93,10 @@ test("resolveNativeSsoOutcome handles session activation, cancellation, missing 
   const missingReq = await resolveNativeSsoOutcome(
     {
       createdSessionId: null,
-      authSessionResult: { type: "success", url: "menaflow-mobile://sso-callback" },
+      authSessionResult: {
+        type: "success",
+        url: "menaflow-mobile://sso-callback",
+      },
       signUp: { status: "missing_requirements", missingFields: ["username"] },
     },
     callbacks,
@@ -103,7 +108,10 @@ test("resolveNativeSsoOutcome handles session activation, cancellation, missing 
   const secondFactor = await resolveNativeSsoOutcome(
     {
       createdSessionId: null,
-      authSessionResult: { type: "success", url: "menaflow-mobile://sso-callback" },
+      authSessionResult: {
+        type: "success",
+        url: "menaflow-mobile://sso-callback",
+      },
       signIn: { status: "needs_client_trust" },
     },
     callbacks,
@@ -122,7 +130,9 @@ test("completeWebSsoCallback finalizes completed sign-in and respects Safari ITP
       isTransferable: false,
       create: async () => ({ error: null }),
       finalize: async ({ navigate } = {}) => {
-        await navigate?.({ decorateUrl: (u) => `https://clerk.example.com/sync?r=${u}` });
+        await navigate?.({
+          decorateUrl: (u) => `https://clerk.example.com/sync?r=${u}`,
+        });
         return { error: null };
       },
     },

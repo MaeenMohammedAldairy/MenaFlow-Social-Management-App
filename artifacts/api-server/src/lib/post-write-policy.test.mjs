@@ -59,18 +59,30 @@ test("mergePostMetadata preserves server keys and clears stale instagramBody whe
 test("hasPublishedChannel detects partial publishes as well as fully published rows", () => {
   assert.equal(hasPublishedChannel("published", {}), true);
   assert.equal(
-    hasPublishedChannel("failed", { facebook: { status: "published" }, instagram: { status: "failed" } }),
+    hasPublishedChannel("failed", {
+      facebook: { status: "published" },
+      instagram: { status: "failed" },
+    }),
     true,
   );
-  assert.equal(hasPublishedChannel("failed", { facebook: { status: "failed" } }), false);
+  assert.equal(
+    hasPublishedChannel("failed", { facebook: { status: "failed" } }),
+    false,
+  );
 });
 
 test("isPostContentEditRequested distinguishes workflow updates from content edits", () => {
   assert.equal(isPostContentEditRequested({ status: "approved" }), false);
-  assert.equal(isPostContentEditRequested({ metadata: { sourceMediaComplete: true } }), false);
+  assert.equal(
+    isPostContentEditRequested({ metadata: { sourceMediaComplete: true } }),
+    false,
+  );
   assert.equal(isPostContentEditRequested({ body: "تعديل" }), true);
   assert.equal(isPostContentEditRequested({ mediaUrls: ["m1"] }), true);
-  assert.equal(isPostContentEditRequested({ metadata: { instagramBody: "IG" } }), true);
+  assert.equal(
+    isPostContentEditRequested({ metadata: { instagramBody: "IG" } }),
+    true,
+  );
 });
 
 test("manual publish requires an approved, scheduled or failed status", () => {

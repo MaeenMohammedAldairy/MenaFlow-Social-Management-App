@@ -58,11 +58,23 @@ function parseBoundedPostsLimit(raw: unknown): number {
   return Math.min(value, POSTS_LIST_MAX_LIMIT);
 }
 
+/**
+ * Ceiling on the offset path, in rows.
+ *
+ * Deep offsets are the expensive kind of pagination: PostgreSQL walks and
+ * discards every skipped row, so `offset=999999999` is a cheap way to load the
+ * database. `/posts/page` is the cursor endpoint for deep navigation; this path
+ * is capped at a shallow depth, and the cap is a named constant so the bound is
+ * visible rather than implied. Ten thousand rows is twenty pages at the maximum
+ * limit of 500 — past that, a client should be cursoring.
+ */
+const POSTS_MAX_OFFSET = 10_000;
+
 function parsePostsOffset(raw: unknown): number {
   if (typeof raw !== "string" && typeof raw !== "number") return 0;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 0) return 0;
-  return value;
+  return Math.min(value, POSTS_MAX_OFFSET);
 }
 
 router.get("/posts", requireWorkspace, async (req, res) => {

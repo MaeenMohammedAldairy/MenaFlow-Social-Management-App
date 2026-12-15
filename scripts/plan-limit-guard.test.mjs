@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { subscriptionPlans, TRIAL_PLAN_ID } from "../artifacts/api-server/src/lib/plan-catalog.ts";
+import {
+  subscriptionPlans,
+  TRIAL_PLAN_ID,
+} from "../artifacts/api-server/src/lib/plan-catalog.ts";
 import { readMigrationFiles } from "../artifacts/api-server/src/lib/test-support/pg-test-harness.mjs";
 
 /**
@@ -14,9 +17,14 @@ import { readMigrationFiles } from "../artifacts/api-server/src/lib/test-support
 function latestTriggerSql() {
   const migrations = readMigrationFiles();
   const withTrigger = migrations.filter(({ sql }) =>
-    /CREATE OR REPLACE FUNCTION public\.mena_enforce_post_subscription_limit\(\)/i.test(sql),
+    /CREATE OR REPLACE FUNCTION public\.mena_enforce_post_subscription_limit\(\)/i.test(
+      sql,
+    ),
   );
-  assert.ok(withTrigger.length >= 1, "no migration defines mena_enforce_post_subscription_limit");
+  assert.ok(
+    withTrigger.length >= 1,
+    "no migration defines mena_enforce_post_subscription_limit",
+  );
   const latest = withTrigger.at(-1);
   const match = latest.sql.match(
     /CREATE OR REPLACE FUNCTION public\.mena_enforce_post_subscription_limit\(\)[\s\S]*?\$\$;\s*CREATE TRIGGER/i,

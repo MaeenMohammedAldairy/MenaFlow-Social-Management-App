@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   resolveWorkspaceContext,
-  WorkspaceContextError
+  WorkspaceContextError,
 } from "./workspace-resolution.ts";
 
 /**
@@ -22,7 +22,7 @@ const ONBOARDING_COLUMNS = new Set([
   "workspaceId",
   "userId",
   "currentStep",
-  "completed"
+  "completed",
 ]);
 
 function fakeRepository() {
@@ -42,8 +42,8 @@ function fakeRepository() {
         },
         createOwnerMembership: async (input) => {
           calls.membership.push(input);
-        }
-      })
+        },
+      }),
   };
   return { repository, calls };
 }
@@ -59,7 +59,7 @@ test("a first-time user gets a workspace, an owner membership and a fresh onboar
     // provisioning itself is what this test is about.
     (error) =>
       error instanceof WorkspaceContextError &&
-      error.code === "WORKSPACE_SELECTION_REQUIRED"
+      error.code === "WORKSPACE_SELECTION_REQUIRED",
   );
 
   assert.equal(calls.created.length, 1, "one workspace");
@@ -67,7 +67,7 @@ test("a first-time user gets a workspace, an owner membership and a fresh onboar
   assert.equal(
     calls.membership[0].role,
     undefined,
-    "role is set by the adapter, not the resolver"
+    "role is set by the adapter, not the resolver",
   );
   assert.equal(calls.progress.length, 1, "one onboarding row");
 });
@@ -75,14 +75,14 @@ test("a first-time user gets a workspace, an owner membership and a fresh onboar
 test("the onboarding row has exactly the columns the table has", async () => {
   const { repository, calls } = fakeRepository();
   await assert.rejects(
-    resolveWorkspaceContext(repository, "user-1", undefined)
+    resolveWorkspaceContext(repository, "user-1", undefined),
   );
 
   const row = calls.progress[0];
   for (const key of Object.keys(row)) {
     assert.ok(
       ONBOARDING_COLUMNS.has(key),
-      `mena_workspace_onboarding has no «${key}» column (dropped in 20261125002000)`
+      `mena_workspace_onboarding has no «${key}» column (dropped in 20261125002000)`,
     );
   }
   // Every required column must be present: a missing one is an insert error at
@@ -95,27 +95,27 @@ test("the onboarding row has exactly the columns the table has", async () => {
 test("a brand-new workspace starts the funnel at step 0, unfinished", async () => {
   const { repository, calls } = fakeRepository();
   await assert.rejects(
-    resolveWorkspaceContext(repository, "user-1", undefined)
+    resolveWorkspaceContext(repository, "user-1", undefined),
   );
 
   assert.deepEqual(
     {
       currentStep: calls.progress[0].currentStep,
-      completed: calls.progress[0].completed
+      completed: calls.progress[0].completed,
     },
     { currentStep: 0, completed: false },
-    "a new workspace must go through /setup, not skip it"
+    "a new workspace must go through /setup, not skip it",
   );
   assert.equal(
     calls.progress[0].workspaceId,
     calls.created[0].id,
-    "the row points at the new workspace"
+    "the row points at the new workspace",
   );
   assert.equal(calls.progress[0].userId, "user-1");
-    assert.match(
+  assert.match(
     calls.progress[0].id,
     /[0-9a-f-]{8}/,
-    "the row gets a generated id"
+    "the row gets a generated id",
   );
 });
 
@@ -168,7 +168,7 @@ test("an empty user id is rejected before any write", async () => {
   await assert.rejects(
     resolveWorkspaceContext(repository, "  ", undefined),
     (error) =>
-      error instanceof WorkspaceContextError && error.statusCode === 401
+      error instanceof WorkspaceContextError && error.statusCode === 401,
   );
   assert.equal(calls.progress.length, 0, "nothing was provisioned");
 });
@@ -176,7 +176,7 @@ test("an empty user id is rejected before any write", async () => {
 test("the workspace is created under the bootstrap name and owned by the user", async () => {
   const { repository, calls } = fakeRepository();
   await assert.rejects(
-    resolveWorkspaceContext(repository, "user-1", undefined)
+    resolveWorkspaceContext(repository, "user-1", undefined),
   );
 
   // The setup screen treats this exact name as "not named yet" via

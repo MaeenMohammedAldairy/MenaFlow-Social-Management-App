@@ -22,43 +22,79 @@ test(
     const schema = "sub_trigger_parity";
     const admin = new pg.Client(pgConnectionOptions());
     await admin.connect();
-    const pool = new pg.Pool(pgConnectionOptions({ options: `-c search_path=${schema}` }));
+    const pool = new pg.Pool(
+      pgConnectionOptions({ options: `-c search_path=${schema}` }),
+    );
     try {
       await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await applyMigrationsToSchema(admin, schema);
       const now = new Date();
-      const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const monthStart = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+      );
 
       const cases = [
-        { id: "ws_free", planId: "free", status: "active", trialEndsAt: null, currentPeriodStart: null, currentPeriodEnd: null },
         {
-          id: "ws_trial", planId: "free", status: "trialing",
+          id: "ws_free",
+          planId: "free",
+          status: "active",
+          trialEndsAt: null,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+        },
+        {
+          id: "ws_trial",
+          planId: "free",
+          status: "trialing",
           trialEndsAt: new Date(now.getTime() + 3 * 86_400_000),
-          currentPeriodStart: null, currentPeriodEnd: null,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
         },
         {
-          id: "ws_trial_expired", planId: "growth", status: "trialing",
+          id: "ws_trial_expired",
+          planId: "growth",
+          status: "trialing",
           trialEndsAt: new Date(now.getTime() - 86_400_000),
-          currentPeriodStart: null, currentPeriodEnd: null,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
         },
-        { id: "ws_starter_no_bounds", planId: "starter", status: "active", trialEndsAt: null, currentPeriodStart: null, currentPeriodEnd: null },
         {
-          id: "ws_growth_billing", planId: "growth", status: "active", trialEndsAt: null,
+          id: "ws_starter_no_bounds",
+          planId: "starter",
+          status: "active",
+          trialEndsAt: null,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+        },
+        {
+          id: "ws_growth_billing",
+          planId: "growth",
+          status: "active",
+          trialEndsAt: null,
           currentPeriodStart: new Date(monthStart.getTime() - 5 * 86_400_000),
           currentPeriodEnd: new Date(now.getTime() + 25 * 86_400_000),
         },
         {
-          id: "ws_starter_billing", planId: "starter", status: "active", trialEndsAt: null,
+          id: "ws_starter_billing",
+          planId: "starter",
+          status: "active",
+          trialEndsAt: null,
           currentPeriodStart: monthStart,
           currentPeriodEnd: new Date(now.getTime() + 10 * 86_400_000),
         },
         {
-          id: "ws_expired_period", planId: "growth", status: "active", trialEndsAt: null,
+          id: "ws_expired_period",
+          planId: "growth",
+          status: "active",
+          trialEndsAt: null,
           currentPeriodStart: new Date(now.getTime() - 40 * 86_400_000),
           currentPeriodEnd: new Date(now.getTime() - 10 * 86_400_000),
         },
         {
-          id: "ws_past_due", planId: "growth", status: "past_due", trialEndsAt: null,
+          id: "ws_past_due",
+          planId: "growth",
+          status: "past_due",
+          trialEndsAt: null,
           currentPeriodStart: monthStart,
           currentPeriodEnd: new Date(now.getTime() + 10 * 86_400_000),
         },
@@ -73,7 +109,15 @@ test(
           `INSERT INTO mena_workspace_subscriptions
              (id, workspace_id, plan_id, status, trial_ends_at, current_period_start, current_period_end)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [`subscription:${state.id}`, state.id, state.planId, state.status, state.trialEndsAt, state.currentPeriodStart, state.currentPeriodEnd],
+          [
+            `subscription:${state.id}`,
+            state.id,
+            state.planId,
+            state.status,
+            state.trialEndsAt,
+            state.currentPeriodStart,
+            state.currentPeriodEnd,
+          ],
         );
         const expected = resolveEntitlements(state, now);
         const limit = expected.plan.limits.postsCreated;
@@ -87,7 +131,11 @@ test(
           "SELECT posts_created FROM mena_workspace_subscription_usage WHERE workspace_id = $1 AND period_key = $2",
           [state.id, expected.periodKey],
         );
-        assert.equal(usage.rows[0]?.posts_created ?? 0, 0, `${state.id}: meta_import must be free`);
+        assert.equal(
+          usage.rows[0]?.posts_created ?? 0,
+          0,
+          `${state.id}: meta_import must be free`,
+        );
 
         if (limit >= UNLIMITED_PLAN_LIMIT) {
           // An unlimited plan (the free tier) still counts into its bucket,
@@ -104,7 +152,11 @@ test(
             "SELECT posts_created FROM mena_workspace_subscription_usage WHERE workspace_id = $1 AND period_key = $2",
             [state.id, expected.periodKey],
           );
-          assert.equal(usage.rows[0]?.posts_created, 3, `${state.id} must count into ${expected.periodKey}`);
+          assert.equal(
+            usage.rows[0]?.posts_created,
+            3,
+            `${state.id} must count into ${expected.periodKey}`,
+          );
 
           await pool.query(
             "INSERT INTO mena_posts (id, owner_id, workspace_id) VALUES ($1, 'owner', $2)",
@@ -114,7 +166,11 @@ test(
             "SELECT posts_created FROM mena_workspace_subscription_usage WHERE workspace_id = $1 AND period_key = $2",
             [state.id, expected.periodKey],
           );
-          assert.equal(usage.rows[0]?.posts_created, 4, `${state.id} must not cap an unlimited plan`);
+          assert.equal(
+            usage.rows[0]?.posts_created,
+            4,
+            `${state.id} must not cap an unlimited plan`,
+          );
           continue;
         }
 
@@ -129,7 +185,11 @@ test(
           "SELECT posts_created FROM mena_workspace_subscription_usage WHERE workspace_id = $1 AND period_key = $2",
           [state.id, expected.periodKey],
         );
-        assert.equal(usage.rows[0]?.posts_created, limit, `${state.id} must count into ${expected.periodKey}`);
+        assert.equal(
+          usage.rows[0]?.posts_created,
+          limit,
+          `${state.id} must count into ${expected.periodKey}`,
+        );
 
         // One past the limit is rejected by PostgreSQL.
         await assert.rejects(

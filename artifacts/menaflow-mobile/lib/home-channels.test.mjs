@@ -37,7 +37,12 @@ test("the three cards come back in display order with their own field families",
 });
 
 test("a Meta card only ever reports authorisation states", () => {
-  for (const authorizationStatus of ["ready", "needs_reauthorization", "expired", null]) {
+  for (const authorizationStatus of [
+    "ready",
+    "needs_reauthorization",
+    "expired",
+    null,
+  ]) {
     const [card] = homeChannels(instagram(authorizationStatus));
     assert.equal(card.connected, authorizationStatus === "ready");
     assert.equal(
@@ -60,12 +65,23 @@ test("every WhatsApp state lands in exactly one bucket", () => {
     ["missing", false, true, false, false],
     ["disconnected", false, true, false, false],
   ];
-  for (const [connectionState, connected, reconnect, connecting, unavailable] of cases) {
+  for (const [
+    connectionState,
+    connected,
+    reconnect,
+    connecting,
+    unavailable,
+  ] of cases) {
     const card = homeChannels(whatsapp(connectionState)).find(
       (channel) => channel.platform === "whatsapp",
     );
     assert.deepEqual(
-      [card.connected, card.needsReconnection, card.isConnecting, card.isUnavailable],
+      [
+        card.connected,
+        card.needsReconnection,
+        card.isConnecting,
+        card.isUnavailable,
+      ],
       [connected, reconnect, connecting, unavailable],
       connectionState,
     );
@@ -82,15 +98,22 @@ test("no connections at all yields three unlinked cards rather than none", () =>
     // A WhatsApp card with no saved pairing is not "needing reconnection": there is
     // nothing saved to reconnect, and the wording would be wrong.
     assert.equal(
-      channels.find((channel) => channel.platform === "whatsapp").needsReconnection,
+      channels.find((channel) => channel.platform === "whatsapp")
+        .needsReconnection,
       false,
     );
   }
 });
 
 test("an empty account name is shown as no account, not as an empty handle", () => {
-  const [card] = homeChannels({ instagram: { authorizationStatus: "ready", accountName: "" } });
-  assert.equal(card.accountName, null, "an @ with nothing after it is not an identity");
+  const [card] = homeChannels({
+    instagram: { authorizationStatus: "ready", accountName: "" },
+  });
+  assert.equal(
+    card.accountName,
+    null,
+    "an @ with nothing after it is not an identity",
+  );
 });
 
 test("hasAnyConnection is false while the connections state is unknown", () => {
@@ -103,7 +126,10 @@ test("hasAnyConnection is false while the connections state is unknown", () => {
 });
 
 test("the WhatsApp signals come from the WhatsApp card only", () => {
-  const connecting = channelSignals(homeChannels(whatsapp("connecting")), false);
+  const connecting = channelSignals(
+    homeChannels(whatsapp("connecting")),
+    false,
+  );
   assert.equal(connecting.whatsappConnecting, true);
   assert.equal(connecting.whatsappUnavailable, false);
   assert.equal(connecting.whatsappNeedsReconnection, false);
@@ -120,8 +146,14 @@ test("the WhatsApp signals come from the WhatsApp card only", () => {
 test("the first account needing re-authorisation is named for the hero", () => {
   const both = channelSignals(
     homeChannels({
-      instagram: { authorizationStatus: "needs_reauthorization", accountName: "mona.store" },
-      facebook: { authorizationStatus: "needs_reauthorization", accountName: "متجر منى" },
+      instagram: {
+        authorizationStatus: "needs_reauthorization",
+        accountName: "mona.store",
+      },
+      facebook: {
+        authorizationStatus: "needs_reauthorization",
+        accountName: "متجر منى",
+      },
     }),
     false,
   );

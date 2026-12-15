@@ -52,9 +52,7 @@ test("groups with a sync state report the persisted state", () => {
       },
     ],
     groupJidByGroupId: jids,
-    savedMessageCountByGroupJid: new Map([
-      ["120363430177130458@g.us", 15],
-    ]),
+    savedMessageCountByGroupJid: new Map([["120363430177130458@g.us", 15]]),
   });
   assert.equal(groups.length, 1);
   assert.equal(groups[0].status, "completed");
@@ -108,9 +106,7 @@ test("webhook messages surface on idle groups before the first sync", () => {
     targets: [target],
     states: [],
     groupJidByGroupId: jids,
-    savedMessageCountByGroupJid: new Map([
-      ["120363430177130458@g.us", 4],
-    ]),
+    savedMessageCountByGroupJid: new Map([["120363430177130458@g.us", 4]]),
   });
   assert.equal(groups[0].status, IDLE_WHATSAPP_SYNC_STATUS);
   assert.equal(groups[0].savedMessageCount, 4);
@@ -133,12 +129,8 @@ test("reports productAutoExtract and actionableMessageCount when provided", () =
     targets: [target],
     states: [],
     groupJidByGroupId: jids,
-    savedMessageCountByGroupJid: new Map([
-      ["120363430177130458@g.us", 18],
-    ]),
-    actionableMessageCountByGroupJid: new Map([
-      ["120363430177130458@g.us", 5],
-    ]),
+    savedMessageCountByGroupJid: new Map([["120363430177130458@g.us", 18]]),
+    actionableMessageCountByGroupJid: new Map([["120363430177130458@g.us", 5]]),
     productAutoExtractByGroupId: new Map([["group-1", true]]),
   });
   assert.equal(groups[0].productAutoExtract, true);

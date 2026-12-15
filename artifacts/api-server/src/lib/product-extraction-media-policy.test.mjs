@@ -77,11 +77,14 @@ test("a waiting download outranks a dead one: the live one may still bring a pho
 test("no text and no stored media left is terminal, not waiting", () => {
   // The download worker claims only `pending` messages, so `failed` is never
   // revisited: waiting on it is waiting forever.
-  assert.deepEqual(decideWhatsAppMediaGate([message("m1", { mediaDownloadStatus: "failed" })]), {
-    outcome: "terminal",
-    reason: "WHATSAPP_MEDIA_DOWNLOAD_FAILED",
-    messageIds: ["m1"],
-  });
+  assert.deepEqual(
+    decideWhatsAppMediaGate([message("m1", { mediaDownloadStatus: "failed" })]),
+    {
+      outcome: "terminal",
+      reason: "WHATSAPP_MEDIA_DOWNLOAD_FAILED",
+      messageIds: ["m1"],
+    },
+  );
 });
 
 test("an expired photo does not destroy an offer written in text", () => {
@@ -133,7 +136,9 @@ test("an unknown status waits rather than failing the job", () => {
   // Failing is irreversible from the merchant's side; waiting is not. Anything
   // this module does not recognise as a give-up stays in the waiting bucket.
   assert.deepEqual(
-    decideWhatsAppMediaGate([message("m1", { mediaDownloadStatus: "not_required" })]),
+    decideWhatsAppMediaGate([
+      message("m1", { mediaDownloadStatus: "not_required" }),
+    ]),
     {
       outcome: "waiting",
       reason: "WHATSAPP_MEDIA_DOWNLOAD_PENDING",
@@ -151,16 +156,28 @@ test("an unknown status waits rather than failing the job", () => {
 });
 
 test("a re-queue resets media only for messages that gave up", () => {
-  assert.equal(shouldResetMediaForRequeue({ mediaAvailable: true, mediaDownloadStatus: "failed" }), true);
+  assert.equal(
+    shouldResetMediaForRequeue({
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+    }),
+    true,
+  );
   for (const status of ["pending", "stored", "not_required", null]) {
     assert.equal(
-      shouldResetMediaForRequeue({ mediaAvailable: true, mediaDownloadStatus: status }),
+      shouldResetMediaForRequeue({
+        mediaAvailable: true,
+        mediaDownloadStatus: status,
+      }),
       false,
       `status ${status}`,
     );
   }
   assert.equal(
-    shouldResetMediaForRequeue({ mediaAvailable: false, mediaDownloadStatus: "failed" }),
+    shouldResetMediaForRequeue({
+      mediaAvailable: false,
+      mediaDownloadStatus: "failed",
+    }),
     false,
     "a message with no media has nothing to download",
   );
@@ -189,11 +206,21 @@ test("the media state says what the photos did", () => {
     "one download gave up while the rest arrived",
   );
   assert.equal(
-    decideWhatsAppExtractionMediaState({ sent: 2, stored: 0, used: 0, pending: 1 }),
+    decideWhatsAppExtractionMediaState({
+      sent: 2,
+      stored: 0,
+      used: 0,
+      pending: 1,
+    }),
     "pending",
   );
   assert.equal(
-    decideWhatsAppExtractionMediaState({ sent: 2, stored: 0, used: 0, pending: 0 }),
+    decideWhatsAppExtractionMediaState({
+      sent: 2,
+      stored: 0,
+      used: 0,
+      pending: 0,
+    }),
     "lost",
   );
 });
@@ -201,17 +228,32 @@ test("the media state says what the photos did", () => {
 test("folded album siblings remain unread and require review", () => {
   // 10 stored photos in a confirmed album: 6 sent to vision + 4 folded cleanly.
   assert.equal(
-    decideWhatsAppExtractionMediaState({ sent: 10, stored: 10, used: 6, folded: 4 }),
+    decideWhatsAppExtractionMediaState({
+      sent: 10,
+      stored: 10,
+      used: 6,
+      folded: 4,
+    }),
     "partial",
   );
   // If 1 download actually failed, folding the remaining stored ones still stays partial.
   assert.equal(
-    decideWhatsAppExtractionMediaState({ sent: 10, stored: 9, used: 6, folded: 3 }),
+    decideWhatsAppExtractionMediaState({
+      sent: 10,
+      stored: 9,
+      used: 6,
+      folded: 3,
+    }),
     "partial",
   );
   // If more un-folded photos were dropped beyond the vision cap, it stays partial.
   assert.equal(
-    decideWhatsAppExtractionMediaState({ sent: 10, stored: 10, used: 4, folded: 2 }),
+    decideWhatsAppExtractionMediaState({
+      sent: 10,
+      stored: 10,
+      used: 4,
+      folded: 2,
+    }),
     "partial",
   );
 });
@@ -246,12 +288,20 @@ test("album completion is decided by arrival first, deadline last", () => {
   );
   // Short album, nothing moving, but the window has not closed yet.
   assert.equal(
-    describeWhatsAppAlbumCompletion({ ...base, storedMediaRows: 3, idleMs: 599_999 }),
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      storedMediaRows: 3,
+      idleMs: 599_999,
+    }),
     "awaiting_media",
   );
   // Short album and the window closed: read what survived.
   assert.equal(
-    describeWhatsAppAlbumCompletion({ ...base, storedMediaRows: 3, idleMs: 600_000 }),
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      storedMediaRows: 3,
+      idleMs: 600_000,
+    }),
     "sealed_partial",
   );
   // No declared count is not a short album.
@@ -370,7 +420,9 @@ test("a deletion is described as a deletion and never blamed on the deadline", (
   assert.doesNotMatch(withCounts ?? "", /وصلت كل/);
 
   // Without counts the message still names the deletion and says what was kept.
-  const blind = productExtractionAlbumCompletionMessage("sealed_member_deleted");
+  const blind = productExtractionAlbumCompletionMessage(
+    "sealed_member_deleted",
+  );
   assert.match(blind ?? "", /حُذفت صورة/);
   assert.match(blind ?? "", /الباقية/);
   assert.doesNotMatch(blind ?? "", /مهلة الانتظار/);

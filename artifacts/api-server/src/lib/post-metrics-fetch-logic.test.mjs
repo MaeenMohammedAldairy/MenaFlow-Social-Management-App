@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const metrics = readFileSync(new URL("./post-metrics.ts", import.meta.url), "utf8");
+const metrics = readFileSync(
+  new URL("./post-metrics.ts", import.meta.url),
+  "utf8",
+);
 const normalizer = readFileSync(
   new URL("./post-metric-snapshot-normalizer.ts", import.meta.url),
   "utf8",
@@ -29,14 +32,23 @@ test("invalid-metric insights failures fall back to per-metric requests", () => 
 
 test("permanent permission errors are not retried endlessly", () => {
   assert.match(metrics, /export function isPermanentMetricError/);
-  assert.match(metrics, /const permanentError = isPermanentMetricError\(previous\?\.error\)/);
-  assert.match(metrics, /previous\.error !== null && !permanentError && fetchedAt <= retryBefore/);
+  assert.match(
+    metrics,
+    /const permanentError = isPermanentMetricError\(previous\?\.error\)/,
+  );
+  assert.match(
+    metrics,
+    /previous\.error !== null && !permanentError && fetchedAt <= retryBefore/,
+  );
 });
 
 test("partial successes keep fetchedAt and store partial error", () => {
   assert.match(metrics, /const hasAnyMetric =/);
   assert.match(metrics, /fetchedAt: row\.error && !hasAnyMetric \? null/);
-  assert.match(metrics, /error: outcome\.error \? outcome\.error\.slice\(0, 500\) : null/);
+  assert.match(
+    metrics,
+    /error: outcome\.error \? outcome\.error\.slice\(0, 500\) : null/,
+  );
 });
 
 test("normalizer marks null collected metrics as failed when outcome has partial error", () => {
@@ -47,5 +59,8 @@ test("normalizer marks null collected metrics as failed when outcome has partial
 });
 
 test("snapshot publication sync treats partial errors as failed", () => {
-  assert.match(snapshots, /input\.outcome\.ok && !input\.outcome\.error \? "success" : "failed"/);
+  assert.match(
+    snapshots,
+    /input\.outcome\.ok && !input\.outcome\.error \? "success" : "failed"/,
+  );
 });

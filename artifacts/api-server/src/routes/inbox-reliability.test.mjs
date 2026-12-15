@@ -39,10 +39,17 @@ const operators = {
   gte: (field, value) => (row) => field(row) != null && field(row) >= value,
   lte: (field, value) => (row) => field(row) != null && field(row) <= value,
   inArray: (field, values) => (row) => values.includes(field(row)),
-  and: (...items) => (row) => items.filter(Boolean).every((item) => item(row)),
-  or: (...items) => (row) => items.filter(Boolean).some((item) => item(row)),
+  and:
+    (...items) =>
+    (row) =>
+      items.filter(Boolean).every((item) => item(row)),
+  or:
+    (...items) =>
+    (row) =>
+      items.filter(Boolean).some((item) => item(row)),
   isNull: (field) => (row) => field(row) === null || field(row) === undefined,
-  isNotNull: (field) => (row) => field(row) !== null && field(row) !== undefined,
+  isNotNull: (field) => (row) =>
+    field(row) !== null && field(row) !== undefined,
   desc: (field) => order(field, true),
   asc: (field) => order(field, false),
   max: maxAgg,
@@ -157,9 +164,7 @@ class SelectQuery {
               }
             }
             result[key] =
-              spec.asString && best instanceof Date
-                ? best.toISOString()
-                : best;
+              spec.asString && best instanceof Date ? best.toISOString() : best;
           } else {
             result[key] = rows[0] ? spec(rows[0]) : null;
           }
@@ -170,10 +175,10 @@ class SelectQuery {
       if (this.projection) {
         rows = rows.map((row) => {
           const joined = this.join
-            ? (this.db.rows[this.join.table] ?? []).find(
+            ? ((this.db.rows[this.join.table] ?? []).find(
                 (j) =>
                   j.inboxItemId === row.id && j.workspaceId === row.workspaceId,
-              ) ?? null
+              ) ?? null)
             : null;
           const out = {};
           for (const [key, spec] of Object.entries(this.projection)) {
@@ -221,7 +226,10 @@ class UpdateQuery {
           updated.push(
             this.projection
               ? Object.fromEntries(
-                  Object.entries(this.projection).map(([k, fn]) => [k, fn(row)]),
+                  Object.entries(this.projection).map(([k, fn]) => [
+                    k,
+                    fn(row),
+                  ]),
                 )
               : { ...row },
           );
@@ -354,7 +362,7 @@ async function withBundledRoutes(options, run) {
     "ai-route-error": `export const classifyAiRouteError = () => ({ status: 500, reason: "ERR", message: "err" });`,
     "meta-connection-token": `export const metaConnectionAccessToken = async () => "meta-token";`,
     "meta-graph-config": `export const getMetaGraphVersion = () => "v21.0";`,
-    "logger": `export const logger = { warn: () => {}, error: () => {}, info: () => {} };`,
+    logger: `export const logger = { warn: () => {}, error: () => {}, info: () => {} };`,
   };
 
   const dir = await mkdtemp(path.join(here, ".inbox-route-test-"));
@@ -462,7 +470,8 @@ test("workspace team member (non-owner) can read WhatsApp direct conversations a
             ownerId: "owner-user-1",
             workspaceId: "ws-shared",
             instanceName: "inst-ws-shared",
-            remoteJidHash: "ws-shared:inst-ws-shared:967711223344@s.whatsapp.net",
+            remoteJidHash:
+              "ws-shared:inst-ws-shared:967711223344@s.whatsapp.net",
             encryptedRemoteJid: "enc:967711223344@s.whatsapp.net",
             providerMessageId: "prov-1",
             senderName: "أحمد",
@@ -493,12 +502,15 @@ test("workspace team member (non-owner) can read WhatsApp direct conversations a
       },
     },
     async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/social/whatsapp/direct-conversations`, {
-        headers: {
-          "x-user": "teammate-user-2",
-          "x-workspace": "ws-shared",
+      const res = await fetch(
+        `${baseUrl}/social/whatsapp/direct-conversations`,
+        {
+          headers: {
+            "x-user": "teammate-user-2",
+            "x-workspace": "ws-shared",
+          },
         },
-      });
+      );
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.equal(body.conversations.length, 1);

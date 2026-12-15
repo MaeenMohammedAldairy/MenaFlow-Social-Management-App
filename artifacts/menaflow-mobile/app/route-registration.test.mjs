@@ -21,7 +21,7 @@ import test from "node:test";
 
 const layoutSource = readFileSync(
   new URL("./_layout.tsx", import.meta.url),
-  "utf8"
+  "utf8",
 );
 
 /** Paths inside `Stack.Protected guard={isSignedIn}` blocks. */
@@ -40,7 +40,7 @@ function guardedScreenNames(source, guardExpression) {
     // to its own line once the props stop fitting, and a parser that assumed
     // one line reported "not registered" for a screen that was.
     for (const match of body.matchAll(
-      /<Stack\.Screen\s+[^>]*?name="([^"]+)"/g
+      /<Stack\.Screen\s+[^>]*?name="([^"]+)"/g,
     )) {
       names.push(match[1]);
     }
@@ -54,7 +54,7 @@ const signedOutOnly = guardedScreenNames(layoutSource, "!isSignedIn");
 test("the layout declares both guards", () => {
   assert.ok(
     signedOutOnly.includes("(auth)"),
-    "the auth screens are signed-out only"
+    "the auth screens are signed-out only",
   );
   assert.ok(signedInOnly.length > 0, "the app screens are signed-in only");
 });
@@ -64,18 +64,18 @@ test("legal documents are reachable with and without a session", () => {
     assert.match(
       layoutSource,
       new RegExp(`<Stack\\.Screen[^>]*?name="${route}"`),
-      `${route} must be registered`
+      `${route} must be registered`,
     );
     assert.equal(
       signedInOnly.includes(route),
       false,
-      `${route} must not sit behind guard={isSignedIn}`
+      `${route} must not sit behind guard={isSignedIn}`,
     );
     assert.equal(
       signedOutOnly.includes(route),
       false,
       `${route} must not sit behind guard={!isSignedIn} — Settings links were ` +
-        "redirected to the dashboard while signed in"
+        "redirected to the dashboard while signed in",
     );
   }
 });
@@ -84,11 +84,11 @@ test("the legal routes' files still exist at the paths they are registered under
   for (const file of [
     "legal/privacy.tsx",
     "legal/terms.tsx",
-    "legal/data-deletion.tsx"
+    "legal/data-deletion.tsx",
   ]) {
     assert.ok(
       existsSync(new URL(file, import.meta.url)),
-      `${file} is registered in _layout.tsx but missing`
+      `${file} is registered in _layout.tsx but missing`,
     );
   }
   // The old guarded copies must not linger: two files for one path is how the
@@ -96,12 +96,12 @@ test("the legal routes' files still exist at the paths they are registered under
   for (const file of [
     "(auth)/privacy.tsx",
     "(auth)/terms.tsx",
-    "(auth)/data-deletion.tsx"
+    "(auth)/data-deletion.tsx",
   ]) {
     assert.equal(
       existsSync(new URL(file, import.meta.url)),
       false,
-      `${file} must not exist; the public route is legal/${file.split("/").pop()}`
+      `${file} must not exist; the public route is legal/${file.split("/").pop()}`,
     );
   }
 });
@@ -119,12 +119,12 @@ test("the single product workspace routes (detail and create) are signed-in only
   for (const route of ["product/[id]", "product/new"]) {
     assert.ok(
       signedInOnly.includes(route),
-      `${route} must be registered under guard={isSignedIn}`
+      `${route} must be registered under guard={isSignedIn}`,
     );
     assert.equal(
       signedOutOnly.includes(route),
       false,
-      `${route} must not be registered for signed-out visitors`
+      `${route} must not be registered for signed-out visitors`,
     );
   }
 });
@@ -133,7 +133,7 @@ test("the product workspace route files exist where they are registered", () => 
   for (const file of ["product/[id].tsx", "product/new.tsx"]) {
     assert.ok(
       existsSync(new URL(file, import.meta.url)),
-      `${file} is registered in _layout.tsx but the file is missing`
+      `${file} is registered in _layout.tsx but the file is missing`,
     );
   }
 });
@@ -143,15 +143,15 @@ test("post details is signed-in only and its file exists", () => {
   // a post, so it must never be reachable to a signed-out visitor.
   assert.ok(
     signedInOnly.includes("post/[id]"),
-    "post/[id] must be registered under guard={isSignedIn}"
+    "post/[id] must be registered under guard={isSignedIn}",
   );
   assert.equal(
     signedOutOnly.includes("post/[id]"),
     false,
-    "post/[id] must not be registered for signed-out visitors"
+    "post/[id] must not be registered for signed-out visitors",
   );
   assert.ok(
     existsSync(new URL("post/[id].tsx", import.meta.url)),
-    "post/[id].tsx is registered in _layout.tsx but the file is missing"
+    "post/[id].tsx is registered in _layout.tsx but the file is missing",
   );
 });
