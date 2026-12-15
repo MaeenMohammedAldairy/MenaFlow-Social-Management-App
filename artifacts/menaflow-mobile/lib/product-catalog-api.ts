@@ -352,6 +352,7 @@ export type WhatsAppProductExtractions = ProductExtractionListResponse;
  */
 export async function getWhatsAppProductExtractions(
   query: WhatsAppProductExtractionsQuery = {},
+  options?: { signal?: AbortSignal },
 ): Promise<WhatsAppProductExtractions> {
   return generatedGetWhatsAppProductExtractions({
     sourceMessageId: query.sourceMessageId,
@@ -360,7 +361,7 @@ export async function getWhatsAppProductExtractions(
     senderRole: query.senderRole,
     limit: query.limit,
     offset: query.offset,
-  });
+  }, options);
 }
 
 /** Defined with its merchant copy so the two cannot drift apart. */

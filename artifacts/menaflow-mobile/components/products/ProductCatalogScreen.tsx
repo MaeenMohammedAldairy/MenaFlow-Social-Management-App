@@ -32,6 +32,7 @@ import { ProductCandidatePostsPanel } from "@/components/products/ProductCandida
 import { productRequestGroupIds } from "@/lib/product-request-navigation";
 import { toggleSelectedId, toggleVisibleIds } from "@/lib/product-selection";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
+import { shouldAutoRefreshReviewPages } from "@/lib/product-review-refresh-policy";
 import {
   buildProductsCsv,
   formatProductShareText,
@@ -409,13 +410,13 @@ function ProductCatalogContent({
     extractionFilterDefinitions.find(
       (filter) => filter.id === extractionFilter,
     ) ?? extractionFilterDefinitions[0];
-  const extractionsKey = [
+  const extractionsKey = useMemo(() => [
     "whatsapp-product-extractions",
     userId ?? "local",
     extractionFilter,
     senderRoleFilter,
     activeWorkspaceId,
-  ] as const;
+  ] as const, [userId, extractionFilter, senderRoleFilter, activeWorkspaceId]);
   const catalog = useQuery({
     queryKey: catalogKey,
     queryFn: () => getProductCatalog(activeTab === "archived"),
@@ -426,7 +427,7 @@ function ProductCatalogContent({
   });
   const reviewBadge = useQuery({
     queryKey: ["product-review-badge", userId ?? "local", activeWorkspaceId],
-    queryFn: () => getWhatsAppProductExtractions({ limit: 1 }),
+    queryFn: ({ signal }) => getWhatsAppProductExtractions({ limit: 1 }, { signal }),
     enabled:
       isFocused &&
       !reviewScreen &&
@@ -448,13 +449,13 @@ function ProductCatalogContent({
   // page has been read, which is what stops the "load more" button appearing.
   const extractions = useInfiniteQuery({
     queryKey: extractionsKey,
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       getWhatsAppProductExtractions({
         ...extractionFilterDefinition.query,
         ...(senderRoleFilter !== "all" ? { senderRole: senderRoleFilter } : {}),
         limit: PRODUCT_EXTRACTION_PAGE_SIZE,
         offset: pageParam,
-      }),
+      }, { signal }),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => lastPage.pagination.nextOffset ?? undefined,
     enabled:
@@ -463,8 +464,20 @@ function ProductCatalogContent({
       scopeReady &&
       (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
-    refetchInterval: POLL_LIST_MS,
+    // Infinite-query refetch replays every loaded offset page. Stop automatic
+    // refresh after paging; manual refresh still updates the entire list safely.
+    refetchInterval: (query) => shouldAutoRefreshReviewPages(query.state.data) ? POLL_LIST_MS : false,
+    refetchOnWindowFocus: (query) => shouldAutoRefreshReviewPages(query.state.data),
+    refetchOnReconnect: (query) => shouldAutoRefreshReviewPages(query.state.data),
+    refetchOnMount: (query) => shouldAutoRefreshReviewPages(query.state.data),
   });
+  // A navigation screen can remain mounted but unfocused. In that case
+  // React Query's enabled=false alone does not cancel an already running fetch.
+  useEffect(() => {
+    if (!isFocused || activeTab !== "extractions") {
+      void queryClient.cancelQueries({ queryKey: extractionsKey, exact: true });
+    }
+  }, [isFocused, activeTab, queryClient, extractionsKey]);
   const targetedExtraction = useQuery({
     queryKey: [
       ...extractionsKey.slice(0, 2),
@@ -472,10 +485,10 @@ function ProductCatalogContent({
       targetedSourceMessageId,
       activeWorkspaceId,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       getWhatsAppProductExtractions({
         sourceMessageId: targetedSourceMessageId!,
-      }),
+      }, { signal }),
     enabled:
       isFocused &&
       activeTab === "extractions" &&
@@ -2155,6 +2168,16 @@ function ProductCatalogContent({
                   >
                     إلغاء التحديد
                   </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {extractionPages.length > 1 && !extractions.isRefetchError ? (
+              <View style={styles.disclosureAction}>
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  التحديث التلقائي متوقف أثناء عرض عدة صفحات.
+                </Text>
+                <Pressable accessibilityRole="button" onPress={() => void extractions.refetch()} disabled={extractions.isFetching}>
+                  <Text style={[styles.link, { color: colors.primary }]}>تحديث القائمة</Text>
                 </Pressable>
               </View>
             ) : null}
