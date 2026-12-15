@@ -18,7 +18,8 @@ import test from "node:test";
  * docs/PRODUCTION_DEPLOYMENT.md → Backups and restore → Single queue driver.
  */
 
-const { acquireQueueDriverLock, startQueueDriverLockController } = await import("./queue-driver-lock.ts");
+const { acquireQueueDriverLock, startQueueDriverLockController } =
+  await import("./queue-driver-lock.ts");
 
 // A lock needs a database to coordinate through; this suite provides a fake one.
 const previousDatabaseUrl = process.env.DATABASE_URL;
@@ -90,7 +91,10 @@ function fakePool() {
         },
         off: (event, fn) => {
           const list = listeners.get(event) ?? [];
-          listeners.set(event, list.filter((item) => item !== fn));
+          listeners.set(
+            event,
+            list.filter((item) => item !== fn),
+          );
         },
         emit: (event, ...args) => {
           for (const fn of [...(listeners.get(event) ?? [])]) fn(...args);
@@ -107,7 +111,8 @@ function fakePool() {
             return { rows: [{ pg_advisory_unlock: true }] };
           }
           if (sql.trim() === "SELECT 1") {
-            if (pool.failSelectOne) throw new Error("connection terminated unexpectedly");
+            if (pool.failSelectOne)
+              throw new Error("connection terminated unexpectedly");
             return { rows: [{ "?column?": 1 }] };
           }
           throw new Error(`unexpected query: ${sql}`);
@@ -169,7 +174,9 @@ async function waitForCondition(predicate, timeoutMs = 1_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
-    await new Promise((resolve) => {setTimeout(resolve, 10)});
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
   }
   throw new Error("Timed out waiting for condition");
 }
@@ -177,7 +184,11 @@ async function waitForCondition(predicate, timeoutMs = 1_000) {
 test("rolling deploy failover: second instance acquires lock and starts queues once old instance releases it", async () => {
   const pool = fakePool();
   const quiet = { error: () => {}, warn: () => {}, info: () => {} };
-  const oldProcessLock = await acquireQueueDriverLock({ pool, log: quiet, keepAliveMs: 0 });
+  const oldProcessLock = await acquireQueueDriverLock({
+    pool,
+    log: quiet,
+    keepAliveMs: 0,
+  });
   assert.equal(oldProcessLock.ownsQueues, true);
 
   let acquiredCount = 0;
@@ -196,7 +207,9 @@ test("rolling deploy failover: second instance acquires lock and starts queues o
   });
 
   // While the old deploy still holds the lock, the new deploy serves HTTP only.
-  await new Promise((resolve) => {setTimeout(resolve, 40)});
+  await new Promise((resolve) => {
+    setTimeout(resolve, 40);
+  });
   assert.equal(controller.isRunning(), false);
   assert.equal(acquiredCount, 0);
 
@@ -236,7 +249,9 @@ test("connection loss stops queues immediately and re-acquires the lock automati
   // Simulate Supavisor / network dropping the idle session holding the lock.
   firstClient.emit("error", new Error("ECONNRESET"));
 
-  await waitForCondition(() => releasedCount === 1 && acquiredCount === 2 && controller.isRunning());
+  await waitForCondition(
+    () => releasedCount === 1 && acquiredCount === 2 && controller.isRunning(),
+  );
   assert.equal(releasedCount, 1);
   assert.equal(acquiredCount, 2);
 
@@ -273,10 +288,12 @@ test("keep-alive query failure triggers lock recovery", async () => {
   assert.equal(releasedCount, 2);
 });
 
-
 test("a failed unlock destroys the session instead of returning a lock to the pool", async () => {
   const pool = fakePool();
-  const lock = await acquireQueueDriverLock({ pool, log: { error: () => {}, warn: () => {} } });
+  const lock = await acquireQueueDriverLock({
+    pool,
+    log: { error: () => {}, warn: () => {} },
+  });
   pool.failUnlock = true;
   await lock.release();
   assert.equal(pool.clients[0].destroyed, true);

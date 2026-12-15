@@ -19,22 +19,43 @@ test("quota and credential failures are throttled, transient ones are not", () =
   assert.equal(isThrottledProviderReason("OPENAI_HTTP_429"), true);
   assert.equal(isThrottledProviderReason("GEMINI_HTTP_429"), true);
   assert.equal(isThrottledProviderReason("OPENAI_HTTP_401"), true);
-  assert.equal(isThrottledProviderReason("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"), true);
+  assert.equal(
+    isThrottledProviderReason("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"),
+    true,
+  );
   assert.equal(isThrottledProviderReason("OPENAI_HTTP_500"), false);
   assert.equal(isThrottledProviderReason("GEMINI_EMPTY_RESPONSE"), false);
   assert.equal(isThrottledProviderReason(undefined), false);
 });
 
 test("cooldown length follows the configured window and is longer for bad credentials", () => {
-  assert.equal(providerCooldownMs("OPENAI_HTTP_429", {}), DEFAULT_AI_PROVIDER_COOLDOWN_MS);
-  assert.equal(providerCooldownMs("OPENAI_HTTP_429", { AI_PROVIDER_COOLDOWN_MS: "60000" }), 60_000);
-  assert.equal(providerCooldownMs("OPENAI_HTTP_401", { AI_PROVIDER_COOLDOWN_MS: "60000" }), 360_000);
+  assert.equal(
+    providerCooldownMs("OPENAI_HTTP_429", {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
+  assert.equal(
+    providerCooldownMs("OPENAI_HTTP_429", { AI_PROVIDER_COOLDOWN_MS: "60000" }),
+    60_000,
+  );
+  assert.equal(
+    providerCooldownMs("OPENAI_HTTP_401", { AI_PROVIDER_COOLDOWN_MS: "60000" }),
+    360_000,
+  );
   assert.equal(providerCooldownMs("GEMINI_HTTP_500", {}), 0);
-  assert.equal(providerCooldownMs("OPENAI_HTTP_429", { AI_PROVIDER_COOLDOWN_MS: "abc" }), DEFAULT_AI_PROVIDER_COOLDOWN_MS);
+  assert.equal(
+    providerCooldownMs("OPENAI_HTTP_429", { AI_PROVIDER_COOLDOWN_MS: "abc" }),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
 });
 
 test("applying a cooldown never mutates the input state and never shortens a window", () => {
-  const cooled = applyProviderCooldown(emptyAiProviderCooldowns, "openai", "OPENAI_HTTP_429", now, {});
+  const cooled = applyProviderCooldown(
+    emptyAiProviderCooldowns,
+    "openai",
+    "OPENAI_HTTP_429",
+    now,
+    {},
+  );
   assert.deepEqual(emptyAiProviderCooldowns, { openai: 0, gemini: 0 });
   assert.equal(cooled.openai, now + DEFAULT_AI_PROVIDER_COOLDOWN_MS);
   assert.equal(isProviderCoolingDown(cooled, "openai", now), true);
@@ -44,12 +65,24 @@ test("applying a cooldown never mutates the input state and never shortens a win
     DEFAULT_AI_PROVIDER_COOLDOWN_MS - 60_000,
   );
 
-  const shorter = applyProviderCooldown(cooled, "openai", "OPENAI_HTTP_429", now + 1000, {
-    AI_PROVIDER_COOLDOWN_MS: "1000",
-  });
+  const shorter = applyProviderCooldown(
+    cooled,
+    "openai",
+    "OPENAI_HTTP_429",
+    now + 1000,
+    {
+      AI_PROVIDER_COOLDOWN_MS: "1000",
+    },
+  );
   assert.equal(shorter.openai, cooled.openai);
 
-  const unrelated = applyProviderCooldown(cooled, "openai", "OPENAI_HTTP_500", now, {});
+  const unrelated = applyProviderCooldown(
+    cooled,
+    "openai",
+    "OPENAI_HTTP_500",
+    now,
+    {},
+  );
   assert.deepEqual(unrelated, cooled);
 });
 
@@ -65,7 +98,13 @@ test("the plan tries OpenAI first and Gemini second when both are usable", () =>
 });
 
 test("a cooling-down OpenAI is skipped without burning a request", () => {
-  const cooldowns = applyProviderCooldown(emptyAiProviderCooldowns, "openai", "OPENAI_HTTP_429", now, {});
+  const cooldowns = applyProviderCooldown(
+    emptyAiProviderCooldowns,
+    "openai",
+    "OPENAI_HTTP_429",
+    now,
+    {},
+  );
   const plan = planAiProviders({
     openAiKeyPresent: true,
     geminiKeyPresent: true,
@@ -76,11 +115,20 @@ test("a cooling-down OpenAI is skipped without burning a request", () => {
   assert.equal(plan.skipped.length, 1);
   assert.equal(plan.skipped[0].provider, "openai");
   assert.match(plan.skipped[0].reason, /^COOLING_DOWN_\d+$/);
-  assert.match(describeAiProviderPlan(plan), /attempted=gemini skipped=openai:COOLING_DOWN_/);
+  assert.match(
+    describeAiProviderPlan(plan),
+    /attempted=gemini skipped=openai:COOLING_DOWN_/,
+  );
 });
 
 test("an explicit retry ignores the cooldown window", () => {
-  const cooldowns = applyProviderCooldown(emptyAiProviderCooldowns, "openai", "OPENAI_HTTP_429", now, {});
+  const cooldowns = applyProviderCooldown(
+    emptyAiProviderCooldowns,
+    "openai",
+    "OPENAI_HTTP_429",
+    now,
+    {},
+  );
   const plan = planAiProviders({
     openAiKeyPresent: true,
     geminiKeyPresent: true,
@@ -103,7 +151,13 @@ test("a preferred provider is not silently replaced while it is usable", () => {
 });
 
 test("a preferred provider that is cooling down falls back once", () => {
-  const cooldowns = applyProviderCooldown(emptyAiProviderCooldowns, "gemini", "GEMINI_HTTP_429", now, {});
+  const cooldowns = applyProviderCooldown(
+    emptyAiProviderCooldowns,
+    "gemini",
+    "GEMINI_HTTP_429",
+    now,
+    {},
+  );
   const plan = planAiProviders({
     openAiKeyPresent: true,
     geminiKeyPresent: true,
@@ -122,8 +176,14 @@ test("missing keys are reported instead of producing an empty silent plan", () =
     now,
   });
   assert.deepEqual(plan.order, []);
-  assert.deepEqual(plan.skipped.map((item) => item.reason), ["MISSING_KEY", "MISSING_KEY"]);
-  assert.equal(describeAiProviderPlan(plan), "attempted=none skipped=openai:MISSING_KEY,gemini:MISSING_KEY");
+  assert.deepEqual(
+    plan.skipped.map((item) => item.reason),
+    ["MISSING_KEY", "MISSING_KEY"],
+  );
+  assert.equal(
+    describeAiProviderPlan(plan),
+    "attempted=none skipped=openai:MISSING_KEY,gemini:MISSING_KEY",
+  );
 });
 
 test("purpose model overrides beat the global defaults and are opt-in", () => {
@@ -145,17 +205,41 @@ test("purpose model overrides beat the global defaults and are opt-in", () => {
 });
 
 test("no-attempt retry considers only configured cooling providers", async () => {
-  const { coolingDownRetryAt, AiProvidersCoolingDownError } = await import("./ai-provider-fallback.ts");
+  const { coolingDownRetryAt, AiProvidersCoolingDownError } =
+    await import("./ai-provider-fallback.ts");
   const cooldowns = { openai: now + 240_000, gemini: now + 90_000 };
-  const plan = planAiProviders({openAiKeyPresent:true, geminiKeyPresent:true, cooldowns, now});
+  const plan = planAiProviders({
+    openAiKeyPresent: true,
+    geminiKeyPresent: true,
+    cooldowns,
+    now,
+  });
   assert.equal(coolingDownRetryAt(plan, cooldowns, now), now + 90_000);
-  const one = planAiProviders({openAiKeyPresent:true, geminiKeyPresent:false, cooldowns, now});
+  const one = planAiProviders({
+    openAiKeyPresent: true,
+    geminiKeyPresent: false,
+    cooldowns,
+    now,
+  });
   assert.equal(coolingDownRetryAt(one, cooldowns, now), now + 240_000);
-  const none = planAiProviders({openAiKeyPresent:false, geminiKeyPresent:false, cooldowns, now});
+  const none = planAiProviders({
+    openAiKeyPresent: false,
+    geminiKeyPresent: false,
+    cooldowns,
+    now,
+  });
   assert.equal(coolingDownRetryAt(none, cooldowns, now), null);
-  const available = planAiProviders({openAiKeyPresent:true, geminiKeyPresent:true, cooldowns, now:now + 100_000});
+  const available = planAiProviders({
+    openAiKeyPresent: true,
+    geminiKeyPresent: true,
+    cooldowns,
+    now: now + 100_000,
+  });
   assert.equal(coolingDownRetryAt(available, cooldowns, now + 100_000), null);
-  const error = new AiProvidersCoolingDownError("OPENAI_HTTP_429", now + 90_000);
+  const error = new AiProvidersCoolingDownError(
+    "OPENAI_HTTP_429",
+    now + 90_000,
+  );
   assert.equal(error.message, "OPENAI_HTTP_429");
   assert.equal(error.retryAtMs, now + 90_000);
 });

@@ -15,29 +15,40 @@ import {
 } from "./catalog-card.ts";
 
 test("incomplete drafts expose their first field and at most two short labels", () => {
-  assert.deepEqual(catalogCardCompletion(["price", "currency", "availability", "media"]), {
-    firstField: "price", labels: ["السعر", "العملة"], remaining: 2,
-  });
+  assert.deepEqual(
+    catalogCardCompletion(["price", "currency", "availability", "media"]),
+    {
+      firstField: "price",
+      labels: ["السعر", "العملة"],
+      remaining: 2,
+    },
+  );
   assert.deepEqual(catalogCardCompletion(["media", "media"]), {
-    firstField: "media", labels: ["الصورة أو الفيديو"], remaining: 0,
+    firstField: "media",
+    labels: ["الصورة أو الفيديو"],
+    remaining: 0,
   });
 });
 
 test("complete products have no completion target and unknown fields are ignored", () => {
-  assert.deepEqual(catalogCardCompletion(["unknown", "constructor"]), { firstField: null, labels: [], remaining: 0 });
+  assert.deepEqual(catalogCardCompletion(["unknown", "constructor"]), {
+    firstField: null,
+    labels: [],
+    remaining: 0,
+  });
 });
 
 test("a job's error code is read as a sentence, an unknown one is not swallowed", () => {
-  assert.match(
-    publicationJobErrorLabel("PRODUCT_POST_TEXT_TOO_LONG"),
-    /2200/,
-  );
+  assert.match(publicationJobErrorLabel("PRODUCT_POST_TEXT_TOO_LONG"), /2200/);
   assert.equal(
     publicationJobErrorLabel("META_ACCOUNT_NOT_CONNECTED"),
     "الحساب الذي اختير لهذه العملية لم يعد مرتبطاً. أعد ربطه ثم حاول مجدداً.",
   );
   // The queue can also store a sentence it wrote itself, or Meta's own words.
-  assert.equal(publicationJobErrorLabel("تعذّر النشر: انتهت صلاحية الربط."), "تعذّر النشر: انتهت صلاحية الربط.");
+  assert.equal(
+    publicationJobErrorLabel("تعذّر النشر: انتهت صلاحية الربط."),
+    "تعذّر النشر: انتهت صلاحية الربط.",
+  );
   // Codes the publisher can emit beyond the first ten are translated too, so a
   // merchant never reads INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS as itself.
   assert.match(
@@ -145,15 +156,31 @@ test("the blocked product is named with what it lacks, and its companions counte
   assert.equal(publicationBlockerNotice([]), null);
   assert.equal(
     publicationBlockerNotice([
-      { name: "شاي", publicationBlocked: false, publicationBlockerMessages: [] },
+      {
+        name: "شاي",
+        publicationBlocked: false,
+        publicationBlockerMessages: [],
+      },
     ]),
     null,
   );
   assert.deepEqual(
     publicationBlockerNotice([
-      { name: "شاي", publicationBlocked: false, publicationBlockerMessages: [] },
-      { name: "بن", publicationBlocked: true, publicationBlockerMessages: ["السعر"] },
-      { name: "سكر", publicationBlocked: true, publicationBlockerMessages: ["السعر", "صورة أو فيديو واحد على الأقل"] },
+      {
+        name: "شاي",
+        publicationBlocked: false,
+        publicationBlockerMessages: [],
+      },
+      {
+        name: "بن",
+        publicationBlocked: true,
+        publicationBlockerMessages: ["السعر"],
+      },
+      {
+        name: "سكر",
+        publicationBlocked: true,
+        publicationBlockerMessages: ["السعر", "صورة أو فيديو واحد على الأقل"],
+      },
     ]),
     { name: "بن", messages: ["السعر"], others: 1 },
   );
@@ -180,7 +207,9 @@ test("only publications on the selected destinations count as duplicates", () =>
   };
   // Only Facebook is selected: one duplicate, and it is the Facebook one.
   assert.deepEqual(
-    previousPublications(product, [{ channel: "facebook", accountId: "page-1" }]),
+    previousPublications(product, [
+      { channel: "facebook", accountId: "page-1" },
+    ]),
     {
       count: 1,
       channels: ["facebook"],
@@ -204,14 +233,22 @@ test("only publications on the selected destinations count as duplicates", () =>
   assert.equal(both.latest?.channel, "instagram");
   // A destination never used before is not a duplicate.
   assert.deepEqual(
-    previousPublications(product, [{ channel: "instagram", accountId: "other" }]),
+    previousPublications(product, [
+      { channel: "instagram", accountId: "other" },
+    ]),
     { count: 0, channels: [], latest: null },
   );
 });
 
 test("a finished batch says it finished, not three zeros", () => {
   assert.deepEqual(
-    publicationProgress({ total: 6, successful: 6, failed: 0, inProgress: 0, needsAction: 0 }),
+    publicationProgress({
+      total: 6,
+      successful: 6,
+      failed: 0,
+      inProgress: 0,
+      needsAction: 0,
+    }),
     {
       state: "complete",
       total: 6,
@@ -254,7 +291,13 @@ test("a finished batch says it finished, not three zeros", () => {
   assert.equal(allFailed.settled, 3);
   // An empty batch draws nothing at all.
   assert.equal(
-    publicationProgress({ total: 0, successful: 0, failed: 0, inProgress: 0, needsAction: 0 }).state,
+    publicationProgress({
+      total: 0,
+      successful: 0,
+      failed: 0,
+      inProgress: 0,
+      needsAction: 0,
+    }).state,
     "empty",
   );
 });
@@ -269,10 +312,19 @@ test("a job status has one wording, and it never comes back as a code", () => {
 
 test("the last batch survives a restart, and only while it is still the last batch", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
-  const raw = JSON.stringify({ requestKey: "req-1", at: "2026-12-04T09:00:00Z" });
+  const raw = JSON.stringify({
+    requestKey: "req-1",
+    at: "2026-12-04T09:00:00Z",
+  });
   assert.deepEqual(parseLastPublication(raw, now), { requestKey: "req-1" });
   // Paused batches can survive a monthly renewal.
-  assert.deepEqual(parseLastPublication(JSON.stringify({ requestKey: "req-1", at: "2026-12-03T09:00:00Z" }), now), { requestKey: "req-1" });
+  assert.deepEqual(
+    parseLastPublication(
+      JSON.stringify({ requestKey: "req-1", at: "2026-12-03T09:00:00Z" }),
+      now,
+    ),
+    { requestKey: "req-1" },
+  );
   // A batch older than 45 days is no longer news.
   assert.equal(
     parseLastPublication(
@@ -301,46 +353,121 @@ test("the last batch survives a restart, and only while it is still the last bat
   assert.equal(parseLastPublication(null, now), null);
   assert.equal(parseLastPublication("{", now), null);
   assert.equal(parseLastPublication("[]", now), null);
-  assert.equal(parseLastPublication(JSON.stringify({ at: "2026-12-04T09:00:00Z" }), now), null);
-  assert.equal(parseLastPublication(JSON.stringify({ requestKey: "  ", at: "2026-12-04T09:00:00Z" }), now), null);
-  assert.equal(parseLastPublication(JSON.stringify({ requestKey: "r", at: "not a date" }), now), null);
+  assert.equal(
+    parseLastPublication(JSON.stringify({ at: "2026-12-04T09:00:00Z" }), now),
+    null,
+  );
+  assert.equal(
+    parseLastPublication(
+      JSON.stringify({ requestKey: "  ", at: "2026-12-04T09:00:00Z" }),
+      now,
+    ),
+    null,
+  );
+  assert.equal(
+    parseLastPublication(
+      JSON.stringify({ requestKey: "r", at: "not a date" }),
+      now,
+    ),
+    null,
+  );
 });
 
 test("quota-paused publication is explained and polled less frequently", () => {
   const error = "SUBSCRIPTION_LIMIT_REACHED:posts";
   assert.match(publicationJobStatusLabel("queued", error), /تجدد/);
   assert.match(publicationJobErrorLabel(error), /تلقائي/);
-  assert.equal(publicationPollInterval({summary: {inProgress: 1}, jobs: [{status: "queued", error}]}), 60000);
-  assert.equal(publicationPollInterval({summary: {inProgress: 1}, jobs: [{status: "processing"}]}), 2000);
-  assert.equal(publicationPollInterval({summary: {inProgress: 0}, jobs: []}), false);
+  assert.equal(
+    publicationPollInterval({
+      summary: { inProgress: 1 },
+      jobs: [{ status: "queued", error }],
+    }),
+    60000,
+  );
+  assert.equal(
+    publicationPollInterval({
+      summary: { inProgress: 1 },
+      jobs: [{ status: "processing" }],
+    }),
+    2000,
+  );
+  assert.equal(
+    publicationPollInterval({ summary: { inProgress: 0 }, jobs: [] }),
+    false,
+  );
 });
 
 test("a duplicate legacy publication explains why blind retry is blocked", () => {
-  assert.match(publicationJobErrorLabel("PRODUCT_PUBLICATION_DUPLICATE_IN_FLIGHT"), /تجنب تكرار النشر/);
+  assert.match(
+    publicationJobErrorLabel("PRODUCT_PUBLICATION_DUPLICATE_IN_FLIGHT"),
+    /تجنب تكرار النشر/,
+  );
 });
 
 test("only eligible uncertain Facebook jobs offer verification", () => {
-  const job = { channel: "facebook", status: "action_required", postId: "post", error: "PUBLISH_RESULT_UNCERTAIN" };
+  const job = {
+    channel: "facebook",
+    status: "action_required",
+    postId: "post",
+    error: "PUBLISH_RESULT_UNCERTAIN",
+  };
   assert.equal(canVerifyProductFacebookPublication(job), true);
-  assert.equal(canVerifyProductFacebookPublication({ ...job, error: "META_GRAPH_NETWORK_FAILED:feed" }), true);
-  assert.equal(canVerifyProductFacebookPublication({ ...job, channel: "instagram" }), false);
-  assert.equal(canVerifyProductFacebookPublication({ ...job, postId: null }), false);
-  assert.equal(canVerifyProductFacebookPublication({ ...job, error: "META_ACCOUNT_NOT_CONNECTED" }), false);
-  assert.equal(canVerifyProductFacebookPublication({ ...job, status: "published" }), false);
+  assert.equal(
+    canVerifyProductFacebookPublication({
+      ...job,
+      error: "META_GRAPH_NETWORK_FAILED:feed",
+    }),
+    true,
+  );
+  assert.equal(
+    canVerifyProductFacebookPublication({ ...job, channel: "instagram" }),
+    false,
+  );
+  assert.equal(
+    canVerifyProductFacebookPublication({ ...job, postId: null }),
+    false,
+  );
+  assert.equal(
+    canVerifyProductFacebookPublication({
+      ...job,
+      error: "META_ACCOUNT_NOT_CONNECTED",
+    }),
+    false,
+  );
+  assert.equal(
+    canVerifyProductFacebookPublication({ ...job, status: "published" }),
+    false,
+  );
 });
 
 test("Instagram uncertainty explicitly requires manual review", () => {
-  assert.match(publicationJobErrorLabel("PUBLISH_RESULT_UNCERTAIN", "instagram"), /لا يتوفر تحقق آلي/);
-  assert.doesNotMatch(publicationJobErrorLabel("PUBLISH_RESULT_UNCERTAIN", "facebook"), /إنستغرام/);
+  assert.match(
+    publicationJobErrorLabel("PUBLISH_RESULT_UNCERTAIN", "instagram"),
+    /لا يتوفر تحقق آلي/,
+  );
+  assert.doesNotMatch(
+    publicationJobErrorLabel("PUBLISH_RESULT_UNCERTAIN", "facebook"),
+    /إنستغرام/,
+  );
 });
 
 test("an uncertain Facebook network error never invites blind retry", () => {
-  const label = publicationJobErrorLabel("META_GRAPH_NETWORK_FAILED:media_creation", "facebook", true);
+  const label = publicationJobErrorLabel(
+    "META_GRAPH_NETWORK_FAILED:media_creation",
+    "facebook",
+    true,
+  );
   assert.match(label, /قبل إعادة المحاولة/);
   assert.match(label, /مكرر/);
 });
 
 test("publication errors explain unsupported aspect ratios and temporary storage", () => {
-  assert.match(publicationJobErrorLabel("The aspect ratio is not supported.", "instagram"), /أبعاد/);
-  assert.match(publicationJobErrorLabel("SUPABASE_STORAGE_READ_HTTP_503", "instagram"), /مؤقت/);
+  assert.match(
+    publicationJobErrorLabel("The aspect ratio is not supported.", "instagram"),
+    /أبعاد/,
+  );
+  assert.match(
+    publicationJobErrorLabel("SUPABASE_STORAGE_READ_HTTP_503", "instagram"),
+    /مؤقت/,
+  );
 });

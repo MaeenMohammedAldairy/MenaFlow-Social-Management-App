@@ -46,17 +46,15 @@ test("product writes admit the owner and the (so far unassigned) admin role only
 });
 
 test("local auth bypass requires an explicit development-only flag", () => {
-  withEnvironment(
-    { NODE_ENV: "production", MENA_AUTH_DISABLED: "true" },
-    () => assert.equal(isLocalAuthDisabled(), false),
+  withEnvironment({ NODE_ENV: "production", MENA_AUTH_DISABLED: "true" }, () =>
+    assert.equal(isLocalAuthDisabled(), false),
   );
   withEnvironment(
     { NODE_ENV: "development", MENA_AUTH_DISABLED: undefined },
     () => assert.equal(isLocalAuthDisabled(), false),
   );
-  withEnvironment(
-    { NODE_ENV: "development", MENA_AUTH_DISABLED: "true" },
-    () => assert.equal(isLocalAuthDisabled(), true),
+  withEnvironment({ NODE_ENV: "development", MENA_AUTH_DISABLED: "true" }, () =>
+    assert.equal(isLocalAuthDisabled(), true),
   );
 });
 
@@ -319,11 +317,13 @@ test("production refuses to start without object storage, so uploads cannot fail
     ),
   );
   // Half a configuration is a typo, not a feature flag.
-  withEnvironment({ ...base, SUPABASE_URL: "https://project.supabase.co" }, () =>
-    assert.throws(
-      () => assertProductionConfiguration(),
-      /media storage: incomplete/,
-    ),
+  withEnvironment(
+    { ...base, SUPABASE_URL: "https://project.supabase.co" },
+    () =>
+      assert.throws(
+        () => assertProductionConfiguration(),
+        /media storage: incomplete/,
+      ),
   );
   // Plain HTTP would let media be fetched by Meta over an unencrypted hop.
   withEnvironment(
@@ -399,13 +399,11 @@ test("production rejects weak or placeholder MENA_OWNER_CONSOLE_TOKEN and accept
     WHATSAPP_EVOLUTION_API_KEY: undefined,
     WHATSAPP_EVOLUTION_WEBHOOK_SECRET: undefined,
   };
-  withEnvironment(
-    { ...baseEnv, MENA_OWNER_CONSOLE_TOKEN: "short-token" },
-    () =>
-      assert.throws(
-        () => assertProductionConfiguration(),
-        /MENA_OWNER_CONSOLE_TOKEN/,
-      ),
+  withEnvironment({ ...baseEnv, MENA_OWNER_CONSOLE_TOKEN: "short-token" }, () =>
+    assert.throws(
+      () => assertProductionConfiguration(),
+      /MENA_OWNER_CONSOLE_TOKEN/,
+    ),
   );
   withEnvironment(
     {

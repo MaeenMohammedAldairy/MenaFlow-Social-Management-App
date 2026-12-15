@@ -27,7 +27,9 @@ function message(overrides = {}) {
   const time = baseTime + (overrides.offset ?? 0);
   return {
     id: overrides.id ?? `message-${overrides.offset ?? 0}`,
-    remoteMessageId: overrides.remoteMessageId ?? `remote-${overrides.id ?? overrides.offset ?? 0}`,
+    remoteMessageId:
+      overrides.remoteMessageId ??
+      `remote-${overrides.id ?? overrides.offset ?? 0}`,
     senderId: overrides.senderId ?? "sender-a",
     textBody: overrides.textBody ?? null,
     caption: overrides.caption ?? null,
@@ -71,8 +73,13 @@ const singleSource = (candidate, extra = {}) => ({
   classification: "product",
   sourceMessageIds: [candidate.sourceMessageId ?? "a"],
   data: {
-    name: "ساعة NAVIFORCE", sku: null, aliases: [], description: "وصف",
-    price: "25000", currency: "SAR", availability: "in_stock",
+    name: "ساعة NAVIFORCE",
+    sku: null,
+    aliases: [],
+    description: "وصف",
+    price: "25000",
+    currency: "SAR",
+    availability: "in_stock",
   },
   evidence: { name: "ساعة NAVIFORCE", price: "25000 ريال" },
   confidence: { name: 0.95, price: 0.9 },
@@ -84,39 +91,69 @@ test("1 - text continuations and nearby images need review before bundling", () 
   const messages = [
     message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "price", offset: 1000, textBody: "السعر 25,000 ريال" }),
-    message({ id: "color", offset: 2000, textBody: "متوفرة باللون الأسود والفضي" }),
+    message({
+      id: "color",
+      offset: 2000,
+      textBody: "متوفرة باللون الأسود والفضي",
+    }),
     message({ id: "image", offset: 3000, mediaAvailable: true, mediaCount: 1 }),
   ];
   assert.deepEqual(acceptedEdges(messages), []);
   // Simulate a merchant accepting the suggested text-only links.
-  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()]
+    .flat()
     .filter((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation);
   const bundle = components(messages, edges).find((set) => set.size === 3);
-  assert.ok(bundle, `expected a three-text bundle, got ${JSON.stringify(edges)}`);
+  assert.ok(
+    bundle,
+    `expected a three-text bundle, got ${JSON.stringify(edges)}`,
+  );
   assert.deepEqual([...bundle].sort(), ["color", "name", "price"]);
   const suggested = findWhatsAppProductBundleSuggestions(messages).get("name");
-  assert.ok(suggested?.some((item) => item.candidateMessageId === "image" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
-  assert.ok(edges.every((edge) =>
-    edge.reason !== WHATSAPP_BUNDLE_REASON.ambiguousMedia));
+  assert.ok(
+    suggested?.some(
+      (item) =>
+        item.candidateMessageId === "image" &&
+        item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+    ),
+  );
+  assert.ok(
+    edges.every(
+      (edge) => edge.reason !== WHATSAPP_BUNDLE_REASON.ambiguousMedia,
+    ),
+  );
 
   const sources = [...bundle].sort();
   const bundleId = whatsappProductBundleId(scope, sources);
   // Accepted messages retain a stable group identity while media awaits review.
-  const keys = new Set(sources.map((id) =>
-    whatsappProductExtractionGroupKey(scope, { bundleId, messageId: id })));
+  const keys = new Set(
+    sources.map((id) =>
+      whatsappProductExtractionGroupKey(scope, { bundleId, messageId: id }),
+    ),
+  );
   assert.equal(keys.size, 1);
   const [key] = keys;
   assert.ok(key.startsWith("bundle:"));
   const disagreement = detectGroupDisagreement(
-    messages.filter((item) => bundle.has(item.id)).map((item) => singleSource({ sourceMessageId: item.id }, {
-      sourceMessageIds: sources,
-      data: {
-        name: "ساعة NAVIFORCE",
-        price: "25000",
-        currency: "SAR",
-        aliases: [], sku: null, description: null, availability: null,
-      },
-    })),
+    messages
+      .filter((item) => bundle.has(item.id))
+      .map((item) =>
+        singleSource(
+          { sourceMessageId: item.id },
+          {
+            sourceMessageIds: sources,
+            data: {
+              name: "ساعة NAVIFORCE",
+              price: "25000",
+              currency: "SAR",
+              aliases: [],
+              sku: null,
+              description: null,
+              availability: null,
+            },
+          },
+        ),
+      ),
   );
   assert.equal(disagreement.mixedGroup, false);
   assert.deepEqual(disagreement.reasons, []);
@@ -126,44 +163,95 @@ test("2 - text-only product candidates require review", () => {
   const messages = [
     message({ id: "watch-name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "watch-price", offset: 1000, textBody: "السعر 25,000 ريال" }),
-    message({ id: "watch-image", offset: 2000, mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "watch-image",
+      offset: 2000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
     message({ id: "shoe-name", offset: 3000, textBody: "حذاء رياضي رجالي" }),
     message({ id: "shoe-price", offset: 4000, textBody: "السعر 15,000 ريال" }),
-    message({ id: "shoe-image", offset: 5000, mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "shoe-image",
+      offset: 5000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
   ];
   assert.deepEqual(acceptedEdges(messages), []);
-  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()]
+    .flat()
     .filter((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation);
   const bundles = components(messages, edges).filter((set) => set.size > 1);
   assert.equal(bundles.length, 2);
-  assert.ok(bundles.some((set) => ["watch-name", "watch-price"]
-    .every((id) => set.has(id))));
-  assert.ok(bundles.some((set) => ["shoe-name", "shoe-price"]
-    .every((id) => set.has(id))));
-  assert.ok(!bundles.some((set) => set.has("watch-name") && set.has("shoe-name")));
+  assert.ok(
+    bundles.some((set) =>
+      ["watch-name", "watch-price"].every((id) => set.has(id)),
+    ),
+  );
+  assert.ok(
+    bundles.some((set) =>
+      ["shoe-name", "shoe-price"].every((id) => set.has(id)),
+    ),
+  );
+  assert.ok(
+    !bundles.some((set) => set.has("watch-name") && set.has("shoe-name")),
+  );
 });
 
 test("3 - a late name near earlier media remains a review suggestion", () => {
   const messages = [
     // Arrival order is reversed; original timestamps stay intact.
-    message({ id: "name", offset: 2000, createdAt: new Date(baseTime + 9_000).toISOString(), textBody: "ساعة NAVIFORCE" }),
-    message({ id: "price", offset: 1000, createdAt: new Date(baseTime + 8_000).toISOString(), textBody: "السعر 25,000 ريال" }),
-    message({ id: "image", offset: 0, createdAt: new Date(baseTime + 7_000).toISOString(), mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "name",
+      offset: 2000,
+      createdAt: new Date(baseTime + 9_000).toISOString(),
+      textBody: "ساعة NAVIFORCE",
+    }),
+    message({
+      id: "price",
+      offset: 1000,
+      createdAt: new Date(baseTime + 8_000).toISOString(),
+      textBody: "السعر 25,000 ريال",
+    }),
+    message({
+      id: "image",
+      offset: 0,
+      createdAt: new Date(baseTime + 7_000).toISOString(),
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
   ];
   assert.equal(acceptedEdges(messages).length, 0);
-  const candidates = [...findWhatsAppProductBundleSuggestions(messages).values()].flat();
-  assert.ok(candidates.some((item) => item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+  const candidates = [
+    ...findWhatsAppProductBundleSuggestions(messages).values(),
+  ].flat();
+  assert.ok(
+    candidates.some(
+      (item) => item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+    ),
+  );
 });
 
 test("4 - a reply reference links to the original product message", () => {
-  const anchor = message({ id: "anchor", offset: 0, textBody: "ساعة NAVIFORCE" });
+  const anchor = message({
+    id: "anchor",
+    offset: 0,
+    textBody: "ساعة NAVIFORCE",
+  });
   const reply = message({
-    id: "reply", offset: 90_000, textBody: "وهذا السعر", replyToRemoteId: anchor.remoteMessageId,
+    id: "reply",
+    offset: 90_000,
+    textBody: "وهذا السعر",
+    replyToRemoteId: anchor.remoteMessageId,
   });
   const edges = acceptedEdges([anchor, reply]);
   assert.equal(edges.length, 1);
   assert.equal(edges[0].reason, WHATSAPP_BUNDLE_REASON.reply);
-  assert.deepEqual([...components([anchor, reply], edges)[0]].sort(), ["anchor", "reply"]);
+  assert.deepEqual([...components([anchor, reply], edges)[0]].sort(), [
+    "anchor",
+    "reply",
+  ]);
 });
 
 test("5 - same sender and adjacent time never merges two different products", () => {
@@ -173,55 +261,98 @@ test("5 - same sender and adjacent time never merges two different products", ()
   ];
   assert.equal(acceptedEdges(messages).length, 0);
   assert.equal(components(messages).filter((set) => set.size > 1).length, 0);
-  assert.equal(whatsappProductBundleId(scope, ["shoe", "watch"]),
-    whatsappProductBundleId(scope, ["watch", "shoe"]));
+  assert.equal(
+    whatsappProductBundleId(scope, ["shoe", "watch"]),
+    whatsappProductBundleId(scope, ["watch", "shoe"]),
+  );
 });
 
 test("6 - similar names in two groups are never linked", () => {
-  const first = [0, 1000].map((offset, index) => message({
-    id: `group-a-${index}`, offset, textBody: "ساعة NAVIFORCE",
-  }));
-  const second = [200, 1200].map((offset, index) => message({
-    id: `group-b-${index}`, offset, textBody: "ساعة NAVIFORCE",
-    scope: { ...scope, groupId: "group-b", instanceName: "instance-b" },
-  }));
+  const first = [0, 1000].map((offset, index) =>
+    message({
+      id: `group-a-${index}`,
+      offset,
+      textBody: "ساعة NAVIFORCE",
+    }),
+  );
+  const second = [200, 1200].map((offset, index) =>
+    message({
+      id: `group-b-${index}`,
+      offset,
+      textBody: "ساعة NAVIFORCE",
+      scope: { ...scope, groupId: "group-b", instanceName: "instance-b" },
+    }),
+  );
   const edges = acceptedEdges([...first, ...second]);
-  assert.ok(edges.every((edge) => {
-    const left = [...first, ...second].find((item) => item.id === edge.sourceMessageId);
-    const right = [...first, ...second].find((item) => item.id === edge.candidateMessageId);
-    return left.groupId === right.groupId && left.instanceName === right.instanceName;
-  }), JSON.stringify(edges));
-  assert.equal(components([...first, ...second]).some((set) =>
-    set.has("group-a-0") && set.has("group-b-0")), false);
+  assert.ok(
+    edges.every((edge) => {
+      const left = [...first, ...second].find(
+        (item) => item.id === edge.sourceMessageId,
+      );
+      const right = [...first, ...second].find(
+        (item) => item.id === edge.candidateMessageId,
+      );
+      return (
+        left.groupId === right.groupId &&
+        left.instanceName === right.instanceName
+      );
+    }),
+    JSON.stringify(edges),
+  );
+  assert.equal(
+    components([...first, ...second]).some(
+      (set) => set.has("group-a-0") && set.has("group-b-0"),
+    ),
+    false,
+  );
 });
 
 test("7 - the same group JID in two workspaces is never linked", () => {
   const first = message({ id: "a", offset: 0, textBody: "ساعة NAVIFORCE" });
   const second = message({
-    id: "b", offset: 500, textBody: "ساعة NAVIFORCE",
+    id: "b",
+    offset: 500,
+    textBody: "ساعة NAVIFORCE",
     scope: { ...scope, workspaceId: "workspace-b" },
   });
   assert.equal(acceptedEdges([first, second]).length, 0);
 });
 
 test("8 - a replayed message cannot create a duplicate bundle", () => {
-  const original = message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" });
-  const replay = { ...original, createdAt: new Date(baseTime + 60_000).toISOString() };
+  const original = message({
+    id: "name",
+    offset: 0,
+    textBody: "ساعة NAVIFORCE",
+  });
+  const replay = {
+    ...original,
+    createdAt: new Date(baseTime + 60_000).toISOString(),
+  };
   const edges = acceptedEdges([original, replay]);
-  assert.ok(edges.every((edge) =>
-    edge.sourceMessageId !== edge.candidateMessageId));
-  const bundles = components([original, replay], edges).filter((set) => set.size > 1);
+  assert.ok(
+    edges.every((edge) => edge.sourceMessageId !== edge.candidateMessageId),
+  );
+  const bundles = components([original, replay], edges).filter(
+    (set) => set.size > 1,
+  );
   assert.equal(bundles.length, 0);
 });
 
 test("9 - a reprocessed worker replay keeps the same source key and one candidate", () => {
   const ids = ["name", "price", "color", "image"];
-  assert.equal(productExtractionSourceKey([...ids].reverse()),
-    productExtractionSourceKey(ids));
+  assert.equal(
+    productExtractionSourceKey([...ids].reverse()),
+    productExtractionSourceKey(ids),
+  );
   const bundleId = whatsappProductBundleId(scope, ids);
-  const reading = ids.map((id) => singleSource({ sourceMessageId: id }, {
-    sourceMessageIds: ids,
-  }));
+  const reading = ids.map((id) =>
+    singleSource(
+      { sourceMessageId: id },
+      {
+        sourceMessageIds: ids,
+      },
+    ),
+  );
   // A replay of the same group reads the same: one candidate per product, all of
   // them carrying the whole group, and nothing about the order changes it.
   assert.equal(detectGroupDisagreement(reading).mixedGroup, false);
@@ -234,39 +365,76 @@ test("9 - a reprocessed worker replay keeps the same source key and one candidat
 test("10 - messages without evidence stay separate", () => {
   const messages = [
     message({ id: "hello", offset: 0, textBody: "مرحبا" }),
-    message({ id: "image", offset: 1000, mediaAvailable: true, mediaCount: 1, senderId: "another" }),
+    message({
+      id: "image",
+      offset: 1000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      senderId: "another",
+    }),
   ];
   assert.equal(acceptedEdges(messages).length, 0);
   assert.equal(components(messages).filter((set) => set.size > 1).length, 0);
 });
 
 test("11 - a review-era single-source suggestion is preserved beside a new bundle version", () => {
-  const previous = singleSource({ sourceMessageId: "old" }, {
-    status: "review", version: 1, sourceKey: productExtractionSourceKey(["old"]),
-  });
+  const previous = singleSource(
+    { sourceMessageId: "old" },
+    {
+      status: "review",
+      version: 1,
+      sourceKey: productExtractionSourceKey(["old"]),
+    },
+  );
   const bundleKey = whatsappProductExtractionGroupKey(scope, {
-    bundleId: "bundle-late", messageId: "old",
+    bundleId: "bundle-late",
+    messageId: "old",
   });
-  const aloneKey = whatsappProductExtractionGroupKey(scope, { messageId: "old" });
+  const aloneKey = whatsappProductExtractionGroupKey(scope, {
+    messageId: "old",
+  });
   // The single-source row and the bundle row are the same group's versions — the
   // key that links them is the bundle's, not the message's, and the source key
   // changes with the messages read. That is what lets the worker supersede the
   // old card instead of filing a second one beside it.
   assert.notEqual(bundleKey, aloneKey);
   assert.equal(previous.sourceKey, productExtractionSourceKey(["old"]));
-  assert.notEqual(previous.sourceKey, productExtractionSourceKey(["old", "price"]));
+  assert.notEqual(
+    previous.sourceKey,
+    productExtractionSourceKey(["old", "price"]),
+  );
 });
 
 test("12 - a bundle whose suggestion already created a product is not auto-merged", () => {
   const conflicting = detectGroupDisagreement([
-    singleSource({ sourceMessageId: "a" }, { data: {
-      name: "ساعة NAVIFORCE", sku: null, aliases: [], description: null,
-      price: "25000", currency: "SAR", availability: "in_stock",
-    } }),
-    singleSource({ sourceMessageId: "b" }, { data: {
-      name: "حذاء رياضي", sku: null, aliases: [], description: null,
-      price: "15000", currency: "SAR", availability: "in_stock",
-    } }),
+    singleSource(
+      { sourceMessageId: "a" },
+      {
+        data: {
+          name: "ساعة NAVIFORCE",
+          sku: null,
+          aliases: [],
+          description: null,
+          price: "25000",
+          currency: "SAR",
+          availability: "in_stock",
+        },
+      },
+    ),
+    singleSource(
+      { sourceMessageId: "b" },
+      {
+        data: {
+          name: "حذاء رياضي",
+          sku: null,
+          aliases: [],
+          description: null,
+          price: "15000",
+          currency: "SAR",
+          availability: "in_stock",
+        },
+      },
+    ),
   ]);
   // A watch and a shoe in one reading is a question, not a product to merge:
   // both stay, both are reported, and the group goes to a human. This is the
@@ -276,32 +444,79 @@ test("12 - a bundle whose suggestion already created a product is not auto-merge
 });
 
 test("13 - DM messages are excluded from product bundles", () => {
-  const dm = message({ id: "dm", offset: 0, textBody: "ساعة NAVIFORCE", scope: {
-    ...scope, instanceName: "dm-instance", groupId: null,
-  } });
-  const group = message({ id: "group", offset: 1000, textBody: "ساعة NAVIFORCE" });
+  const dm = message({
+    id: "dm",
+    offset: 0,
+    textBody: "ساعة NAVIFORCE",
+    scope: {
+      ...scope,
+      instanceName: "dm-instance",
+      groupId: null,
+    },
+  });
+  const group = message({
+    id: "group",
+    offset: 1000,
+    textBody: "ساعة NAVIFORCE",
+  });
   assert.equal(acceptedEdges([dm, group]).length, 0);
   assert.equal(components([dm, group]).filter((set) => set.size > 1).length, 0);
 });
 
 test("14 - fromMe group messages follow the same group rules", () => {
   const messages = [
-    message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE", fromMe: true, senderId: null }),
-    message({ id: "price", offset: 1000, textBody: "السعر 25,000 ريال", fromMe: true, senderId: null }),
-    message({ id: "image", offset: 2000, mediaAvailable: true, mediaCount: 1, fromMe: true, senderId: null }),
+    message({
+      id: "name",
+      offset: 0,
+      textBody: "ساعة NAVIFORCE",
+      fromMe: true,
+      senderId: null,
+    }),
+    message({
+      id: "price",
+      offset: 1000,
+      textBody: "السعر 25,000 ريال",
+      fromMe: true,
+      senderId: null,
+    }),
+    message({
+      id: "image",
+      offset: 2000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      fromMe: true,
+      senderId: null,
+    }),
   ];
   assert.equal(acceptedEdges(messages).length, 0);
-  assert.ok([...findWhatsAppProductBundleSuggestions(messages).values()].flat()
-    .some((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation));
+  assert.ok(
+    [...findWhatsAppProductBundleSuggestions(messages).values()]
+      .flat()
+      .some((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation),
+  );
 });
 
-
 test("mixed conversation continuations never attach to a different workspace or group", () => {
-  const otherScope = { ...scope, workspaceId: "other-workspace", groupId: "other-group" };
+  const otherScope = {
+    ...scope,
+    workspaceId: "other-workspace",
+    groupId: "other-group",
+  };
   const messages = [
     message({ id: "a-name", offset: 0, textBody: "ساعة NAVIFORCE" }),
-    message({ id: "b-price", offset: 1000, textBody: "السعر 25000 ريال", scope: otherScope }),
-    message({ id: "b-image", offset: 2000, mediaAvailable: true, mediaCount: 1, scope: otherScope }),
+    message({
+      id: "b-price",
+      offset: 1000,
+      textBody: "السعر 25000 ريال",
+      scope: otherScope,
+    }),
+    message({
+      id: "b-image",
+      offset: 2000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      scope: otherScope,
+    }),
     message({ id: "a-price", offset: 3000, textBody: "السعر 50000 ريال" }),
   ];
   const suggestions = findWhatsAppProductBundleSuggestions(messages);
@@ -314,12 +529,25 @@ test("mixed conversation continuations never attach to a different workspace or 
       assert.equal(source.groupId, candidate.groupId);
     }
   }
-  assert.ok(suggestions.get("a-name")?.some((item) => item.candidateMessageId === "a-price"));
+  assert.ok(
+    suggestions
+      .get("a-name")
+      ?.some((item) => item.candidateMessageId === "a-price"),
+  );
 });
 
 test("interleaved identical album ids resolve within their own group", () => {
-  const otherScope = { ...scope, groupId: "group-b", groupJid: "different@g.us" };
-  const album = { mediaAvailable: true, mediaCount: 1, mediaGroupId: "same-id", mediaGroupSource: "protocol_association" };
+  const otherScope = {
+    ...scope,
+    groupId: "group-b",
+    groupJid: "different@g.us",
+  };
+  const album = {
+    mediaAvailable: true,
+    mediaCount: 1,
+    mediaGroupId: "same-id",
+    mediaGroupSource: "protocol_association",
+  };
   const messages = [
     message({ id: "a1", offset: 0, ...album }),
     message({ id: "b1", offset: 100, ...album, scope: otherScope }),
@@ -327,38 +555,106 @@ test("interleaved identical album ids resolve within their own group", () => {
     message({ id: "b2", offset: 300, ...album, scope: otherScope }),
   ];
   const suggestions = findWhatsAppProductBundleSuggestions(messages);
-  assert.ok(suggestions.get("a1")?.some((item) => item.candidateMessageId === "a2" && item.reason === WHATSAPP_BUNDLE_REASON.album));
-  assert.ok(suggestions.get("b1")?.some((item) => item.candidateMessageId === "b2" && item.reason === WHATSAPP_BUNDLE_REASON.album));
+  assert.ok(
+    suggestions
+      .get("a1")
+      ?.some(
+        (item) =>
+          item.candidateMessageId === "a2" &&
+          item.reason === WHATSAPP_BUNDLE_REASON.album,
+      ),
+  );
+  assert.ok(
+    suggestions
+      .get("b1")
+      ?.some(
+        (item) =>
+          item.candidateMessageId === "b2" &&
+          item.reason === WHATSAPP_BUNDLE_REASON.album,
+      ),
+  );
 });
 
 test("reply references with duplicate remote ids resolve in the same scope", () => {
-  const otherScope = { ...scope, groupId: "group-b", groupJid: "different@g.us" };
+  const otherScope = {
+    ...scope,
+    groupId: "group-b",
+    groupJid: "different@g.us",
+  };
   const messages = [
-    message({ id: "a", offset: 0, remoteMessageId: "shared", textBody: "ساعة NAVIFORCE" }),
-    message({ id: "b", offset: 100, remoteMessageId: "shared", textBody: "حذاء رياضي", scope: otherScope }),
-    message({ id: "reply", offset: 200, textBody: "تفاصيل", replyToRemoteId: "shared" }),
+    message({
+      id: "a",
+      offset: 0,
+      remoteMessageId: "shared",
+      textBody: "ساعة NAVIFORCE",
+    }),
+    message({
+      id: "b",
+      offset: 100,
+      remoteMessageId: "shared",
+      textBody: "حذاء رياضي",
+      scope: otherScope,
+    }),
+    message({
+      id: "reply",
+      offset: 200,
+      textBody: "تفاصيل",
+      replyToRemoteId: "shared",
+    }),
   ];
   const suggestions = findWhatsAppProductBundleSuggestions(messages);
-  assert.ok(suggestions.get("a")?.some((item) => item.candidateMessageId === "reply" && item.reason === WHATSAPP_BUNDLE_REASON.reply));
-  assert.ok(!suggestions.get("b")?.some((item) => item.candidateMessageId === "reply"));
+  assert.ok(
+    suggestions
+      .get("a")
+      ?.some(
+        (item) =>
+          item.candidateMessageId === "reply" &&
+          item.reason === WHATSAPP_BUNDLE_REASON.reply,
+      ),
+  );
+  assert.ok(
+    !suggestions.get("b")?.some((item) => item.candidateMessageId === "reply"),
+  );
 });
 
 test("worker counts all confirmed album source types and ignores unrelated groups", () => {
-  const otherScope = { ...scope, groupId: "group-b", groupJid: "different@g.us" };
-  const album = { mediaAvailable: true, mediaCount: 1, mediaGroupId: "album", mediaGroupSource: "protocol_association" };
+  const otherScope = {
+    ...scope,
+    groupId: "group-b",
+    groupJid: "different@g.us",
+  };
+  const album = {
+    mediaAvailable: true,
+    mediaCount: 1,
+    mediaGroupId: "album",
+    mediaGroupSource: "protocol_association",
+  };
   const messages = [
     message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "a", offset: 100, ...album }),
-    message({ id: "b", offset: 200, ...album, mediaGroupSource: "provider_album_container" }),
+    message({
+      id: "b",
+      offset: 200,
+      ...album,
+      mediaGroupSource: "provider_album_container",
+    }),
     message({ id: "other", offset: 300, ...album, scope: otherScope }),
   ];
   const suggestions = findWhatsAppProductBundleSuggestions(messages);
-  assert.equal(suggestions.get("name")?.find((item) => item.candidateMessageId === "a")?.candidateMediaCount, 2);
+  assert.equal(
+    suggestions.get("name")?.find((item) => item.candidateMessageId === "a")
+      ?.candidateMediaCount,
+    2,
+  );
 });
 
-
 test("confirmed album references use the actual members without creating a synthetic bundle", () => {
-  const album = { mediaAvailable: true, mediaCount: 1, mediaGroupId: "album-1", mediaGroupSource: "protocol_association" };
+  const album = {
+    mediaAvailable: true,
+    mediaCount: 1,
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+  };
   const messages = [
     message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "photo1", offset: 1000, ...album }),
@@ -366,11 +662,19 @@ test("confirmed album references use the actual members without creating a synth
     message({ id: "photo3", offset: 3000, ...album }),
   ];
   const suggestions = findWhatsAppProductBundleSuggestions(messages);
-  assert.deepEqual(suggestions.get("photo1")?.map(({ sourceMessageId, candidateMessageId, reason }) =>
-    [sourceMessageId, candidateMessageId, reason]), [
-    ["photo1", "photo2", WHATSAPP_BUNDLE_REASON.album],
-    ["photo1", "photo3", WHATSAPP_BUNDLE_REASON.album],
-  ]);
+  assert.deepEqual(
+    suggestions
+      .get("photo1")
+      ?.map(({ sourceMessageId, candidateMessageId, reason }) => [
+        sourceMessageId,
+        candidateMessageId,
+        reason,
+      ]),
+    [
+      ["photo1", "photo2", WHATSAPP_BUNDLE_REASON.album],
+      ["photo1", "photo3", WHATSAPP_BUNDLE_REASON.album],
+    ],
+  );
   assert.equal(acceptedEdges(messages).length, 0);
 });
 
@@ -378,44 +682,100 @@ test("reply to a media member links the referenced member, not its nearby produc
   const messages = [
     message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "photo", offset: 1000, mediaAvailable: true, mediaCount: 1 }),
-    message({ id: "reply", offset: 2000, textBody: "شكرا", replyToRemoteId: "remote-photo" }),
+    message({
+      id: "reply",
+      offset: 2000,
+      textBody: "شكرا",
+      replyToRemoteId: "remote-photo",
+    }),
   ];
   const edges = acceptedEdges(messages);
-  assert.ok(edges.some(({ sourceMessageId, candidateMessageId, reason }) =>
-    sourceMessageId === "photo" && candidateMessageId === "reply" && reason === WHATSAPP_BUNDLE_REASON.reply));
-  assert.ok(!edges.some(({ sourceMessageId, candidateMessageId }) =>
-    sourceMessageId === "text" && (candidateMessageId === "photo" || candidateMessageId === "reply")));
+  assert.ok(
+    edges.some(
+      ({ sourceMessageId, candidateMessageId, reason }) =>
+        sourceMessageId === "photo" &&
+        candidateMessageId === "reply" &&
+        reason === WHATSAPP_BUNDLE_REASON.reply,
+    ),
+  );
+  assert.ok(
+    !edges.some(
+      ({ sourceMessageId, candidateMessageId }) =>
+        sourceMessageId === "text" &&
+        (candidateMessageId === "photo" || candidateMessageId === "reply"),
+    ),
+  );
 });
 
 test("shared product words alone do not auto-attach text to a captioned image", () => {
   const messages = [
     message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
-    message({ id: "photo", offset: 1000, mediaAvailable: true, mediaCount: 1, caption: "ساعة NAVIFORCE" }),
+    message({
+      id: "photo",
+      offset: 1000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      caption: "ساعة NAVIFORCE",
+    }),
   ];
   assert.equal(acceptedEdges(messages).length, 0);
-  assert.ok(findWhatsAppProductBundleSuggestions(messages).get("text")?.some((item) =>
-    item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+  assert.ok(
+    findWhatsAppProductBundleSuggestions(messages)
+      .get("text")
+      ?.some(
+        (item) =>
+          item.candidateMessageId === "photo" &&
+          item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+      ),
+  );
 });
-
 
 test("a price caption on media is not mistaken for a text continuation", () => {
   const messages = [
     message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
-    message({ id: "photo", offset: 1000, mediaAvailable: true, mediaCount: 1, caption: "السعر 25000 ريال" }),
+    message({
+      id: "photo",
+      offset: 1000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      caption: "السعر 25000 ريال",
+    }),
   ];
   assert.equal(acceptedEdges(messages).length, 0);
-  assert.ok(findWhatsAppProductBundleSuggestions(messages).get("text")?.some((item) =>
-    item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+  assert.ok(
+    findWhatsAppProductBundleSuggestions(messages)
+      .get("text")
+      ?.some(
+        (item) =>
+          item.candidateMessageId === "photo" &&
+          item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+      ),
+  );
 });
 
 test("distinct product descriptions sharing generic words are never auto-linked", () => {
   const messages = [
-    message({ id: "containers", offset: 0, textBody: "طقم حافظات ستيل مع غطاء شفاف السعر 1000 ريال" }),
-    message({ id: "mixer", offset: 1000, textBody: "عجانة متعددة السرعات مع وعاء ستيل وغطاء شفاف السعر 45000 ريال" }),
-    message({ id: "diffuser", offset: 2000, textBody: "فواحة عطر ومصباح USB مع إضاءة السعر 1500 ريال" }),
+    message({
+      id: "containers",
+      offset: 0,
+      textBody: "طقم حافظات ستيل مع غطاء شفاف السعر 1000 ريال",
+    }),
+    message({
+      id: "mixer",
+      offset: 1000,
+      textBody: "عجانة متعددة السرعات مع وعاء ستيل وغطاء شفاف السعر 45000 ريال",
+    }),
+    message({
+      id: "diffuser",
+      offset: 2000,
+      textBody: "فواحة عطر ومصباح USB مع إضاءة السعر 1500 ريال",
+    }),
   ];
   assert.deepEqual(acceptedEdges(messages), []);
-  assert.equal(components(messages).filter((group) => group.size > 1).length, 0);
+  assert.equal(
+    components(messages).filter((group) => group.size > 1).length,
+    0,
+  );
 });
 
 test("a price call-out with ب prefix attaches to the active product run as a continuation", () => {
@@ -424,9 +784,14 @@ test("a price call-out with ب prefix attaches to the active product run as a co
       message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
       message({ id: "price", offset: 1000, textBody }),
     ];
-    const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    const edges = [...findWhatsAppProductBundleSuggestions(messages).values()]
+      .flat()
       .filter((edge) => edge.candidateMessageId === "price");
-    assert.equal(edges.length, 1, `expected exactly one suggestion for ${textBody}`);
+    assert.equal(
+      edges.length,
+      1,
+      `expected exactly one suggestion for ${textBody}`,
+    );
     assert.equal(edges[0].reason, WHATSAPP_BUNDLE_REASON.continuation);
   }
 });
@@ -436,17 +801,45 @@ test("a بسعر price call-out naming a distinctive product is not a continuati
     message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "price", offset: 1000, textBody: "بسعر سكوتر كهربائي" }),
   ];
-  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat();
-  assert.ok(edges.every((edge) =>
-    edge.candidateMessageId !== "price" || edge.reason !== WHATSAPP_BUNDLE_REASON.continuation));
+  const edges = [
+    ...findWhatsAppProductBundleSuggestions(messages).values(),
+  ].flat();
+  assert.ok(
+    edges.every(
+      (edge) =>
+        edge.candidateMessageId !== "price" ||
+        edge.reason !== WHATSAPP_BUNDLE_REASON.continuation,
+    ),
+  );
 });
 
 test("generic promotional captions like الاكثر طلباً or دلع الدلع never act as product anchors", () => {
-  for (const promoCaption of ["الاكثر طلباً", "دلع الدلع😍", "عرض خاص لفترة محدودة", "جديدنا"]) {
+  for (const promoCaption of [
+    "الاكثر طلباً",
+    "دلع الدلع😍",
+    "عرض خاص لفترة محدودة",
+    "جديدنا",
+  ]) {
     const messages = [
-      message({ id: "promo-photo", offset: 0, mediaAvailable: true, mediaCount: 1, caption: promoCaption }),
-      message({ id: "photo-1", offset: 2000, mediaAvailable: true, mediaCount: 1 }),
-      message({ id: "photo-2", offset: 3000, mediaAvailable: true, mediaCount: 1 }),
+      message({
+        id: "promo-photo",
+        offset: 0,
+        mediaAvailable: true,
+        mediaCount: 1,
+        caption: promoCaption,
+      }),
+      message({
+        id: "photo-1",
+        offset: 2000,
+        mediaAvailable: true,
+        mediaCount: 1,
+      }),
+      message({
+        id: "photo-2",
+        offset: 3000,
+        mediaAvailable: true,
+        mediaCount: 1,
+      }),
     ];
     const suggestions = findWhatsAppProductBundleSuggestions(messages);
     assert.equal(
@@ -459,21 +852,49 @@ test("generic promotional captions like الاكثر طلباً or دلع الد
   // A promo-captioned standalone photo after a product text must never start
   // its own product-anchor run or steal subsequent photos into a promo bundle.
   const mixedBurst = [
-    message({ id: "swan-text", offset: 0, textBody: "سلس البجعة الرائع بسعر 1300 ريال" }),
-    message({ id: "promo-photo", offset: 4000, mediaAvailable: true, mediaCount: 1, caption: "الاكثر طلباً" }),
-    message({ id: "band-photo", offset: 6000, mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "swan-text",
+      offset: 0,
+      textBody: "سلس البجعة الرائع بسعر 1300 ريال",
+    }),
+    message({
+      id: "promo-photo",
+      offset: 4000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      caption: "الاكثر طلباً",
+    }),
+    message({
+      id: "band-photo",
+      offset: 6000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
   ];
   const burstSuggestions = findWhatsAppProductBundleSuggestions(mixedBurst);
   assert.equal(burstSuggestions.get("promo-photo")?.length ?? 0, 0);
   // A text-only promo message must never act as a product anchor either.
   const promoTextOnly = [
     message({ id: "promo-text", offset: 0, textBody: "عرض خاص لفترة محدودة" }),
-    message({ id: "photo-a", offset: 15_000, mediaAvailable: true, mediaCount: 1 }),
-    message({ id: "photo-b", offset: 20_000, mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "photo-a",
+      offset: 15_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
+    message({
+      id: "photo-b",
+      offset: 20_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
   ];
-  assert.equal(findWhatsAppProductBundleSuggestions(promoTextOnly).get("promo-text")?.length ?? 0, 0);
+  assert.equal(
+    findWhatsAppProductBundleSuggestions(promoTextOnly).get("promo-text")
+      ?.length ?? 0,
+    0,
+  );
 });
-
 
 // ---------------------------------------------------------------------------
 // Dense batches: several different product ads posted minutes apart.
@@ -617,25 +1038,35 @@ const denseAds = [
   { key: "brush", text: brush, photos: ["brush-1", "brush-2"] },
   { key: "containers", text: containers, photos: ["containers-1"] },
   { key: "kitchen", text: kitchen, photos: [] },
-  { key: "massager", text: massager, photos: ["massager-1", "massager-2", "massager-3"] },
+  {
+    key: "massager",
+    text: massager,
+    photos: ["massager-1", "massager-2", "massager-3"],
+  },
   { key: "threader", text: threader, photos: [] },
 ];
 
-function denseBatch({ gapMs, albumSource = "provider_album_container", photoGapMs = 20_000 }) {
+function denseBatch({
+  gapMs,
+  albumSource = "provider_album_container",
+  photoGapMs = 20_000,
+}) {
   const messages = [];
   let offset = 0;
   for (const ad of denseAds) {
     messages.push(message({ id: ad.key, offset, textBody: ad.text }));
     ad.photos.forEach((photoId, index) => {
-      messages.push(message({
-        id: photoId,
-        offset: offset + photoGapMs + index * 1000,
-        mediaAvailable: true,
-        mediaCount: 1,
-        ...(albumSource
-          ? { mediaGroupId: `album-${ad.key}`, mediaGroupSource: albumSource }
-          : {}),
-      }));
+      messages.push(
+        message({
+          id: photoId,
+          offset: offset + photoGapMs + index * 1000,
+          mediaAvailable: true,
+          mediaCount: 1,
+          ...(albumSource
+            ? { mediaGroupId: `album-${ad.key}`, mediaGroupSource: albumSource }
+            : {}),
+        }),
+      );
     });
     offset += gapMs;
   }
@@ -643,8 +1074,10 @@ function denseBatch({ gapMs, albumSource = "provider_album_container", photoGapM
 }
 
 function suggestionPairs(messages) {
-  return [...findWhatsAppProductBundleSuggestions(messages).entries()]
-    .flatMap(([sourceId, items]) => items.map((item) => [sourceId, item.candidateMessageId, item.reason]));
+  return [...findWhatsAppProductBundleSuggestions(messages).entries()].flatMap(
+    ([sourceId, items]) =>
+      items.map((item) => [sourceId, item.candidateMessageId, item.reason]),
+  );
 }
 
 test("a dense batch of different ads never chains its texts into one run", () => {
@@ -655,14 +1088,21 @@ test("a dense batch of different ads never chains its texts into one run", () =>
   for (const [sourceId, candidateId] of pairs) {
     const sourceAd = denseAds.find((ad) => ad.key === sourceId);
     const candidateAd = denseAds.find((ad) => ad.key === candidateId);
-    assert.ok(!(sourceAd && candidateAd), `unexpected text-to-text suggestion ${sourceId} -> ${candidateId}`);
+    assert.ok(
+      !(sourceAd && candidateAd),
+      `unexpected text-to-text suggestion ${sourceId} -> ${candidateId}`,
+    );
   }
   // Each text is suggested its own album once (through the album's first
   // member), with the whole album's photo count — never another ad's album.
   const suggestions = findWhatsAppProductBundleSuggestions(messages);
   for (const ad of denseAds) {
     const own = suggestions.get(ad.key) ?? [];
-    assert.equal(own.length, ad.photos.length > 0 ? 1 : 0, `${ad.key} suggestions`);
+    assert.equal(
+      own.length,
+      ad.photos.length > 0 ? 1 : 0,
+      `${ad.key} suggestions`,
+    );
     if (ad.photos.length === 0) continue;
     assert.equal(own[0].candidateMessageId, ad.photos[0]);
     assert.equal(own[0].candidateGroupKey, `album:album-${ad.key}`);
@@ -673,17 +1113,44 @@ test("a dense batch of different ads never chains its texts into one run", () =>
   // neighbour exclusivity auto-links each text to its OWN album only, never
   // across turns even inside five minutes.
   assert.deepEqual(
-    acceptedEdges(messages).map((edge) => [edge.sourceMessageId, edge.candidateMessageId]).sort(),
-    denseAds.filter((ad) => ad.photos.length > 0).map((ad) => [ad.key, ad.photos[0]]).sort(),
+    acceptedEdges(messages)
+      .map((edge) => [edge.sourceMessageId, edge.candidateMessageId])
+      .sort(),
+    denseAds
+      .filter((ad) => ad.photos.length > 0)
+      .map((ad) => [ad.key, ad.photos[0]])
+      .sort(),
   );
 });
 
 test("two competing complete text offers near one unlabelled album stay in manual review", () => {
   const messages = [
-    message({ id: "text-a", offset: 0, textBody: "مشط حراري سيراميك 37 وات السعر 6300 ريال متوفر" }),
-    message({ id: "photo-1", offset: 10_000, mediaAvailable: true, mediaCount: 1, mediaGroupId: "alb-x", mediaGroupSource: "protocol_association" }),
-    message({ id: "photo-2", offset: 11_000, mediaAvailable: true, mediaCount: 1, mediaGroupId: "alb-x", mediaGroupSource: "protocol_association" }),
-    message({ id: "text-b", offset: 20_000, textBody: "طقم حافظات طعام استيل 3 حبات السعر 6500 ريال متوفر" }),
+    message({
+      id: "text-a",
+      offset: 0,
+      textBody: "مشط حراري سيراميك 37 وات السعر 6300 ريال متوفر",
+    }),
+    message({
+      id: "photo-1",
+      offset: 10_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-x",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "photo-2",
+      offset: 11_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-x",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "text-b",
+      offset: 20_000,
+      textBody: "طقم حافظات طعام استيل 3 حبات السعر 6500 ريال متوفر",
+    }),
   ];
   assert.deepEqual(acceptedEdges(messages), []);
 });
@@ -702,24 +1169,44 @@ test("ads six minutes apart each auto-link to their own album", () => {
 });
 
 test("loose photos in a dense batch stay with the text they follow", () => {
-  const messages = denseBatch({ gapMs: 3 * 60_000, albumSource: null, photoGapMs: 22_000 });
+  const messages = denseBatch({
+    gapMs: 3 * 60_000,
+    albumSource: null,
+    photoGapMs: 22_000,
+  });
   const pairs = suggestionPairs(messages);
   for (const ad of denseAds) {
-    const own = pairs.filter(([sourceId]) => sourceId === ad.key).map(([, candidateId]) => candidateId);
-    assert.deepEqual(own.sort(), [...ad.photos].sort(), `${ad.key} should only be suggested its own photos`);
+    const own = pairs
+      .filter(([sourceId]) => sourceId === ad.key)
+      .map(([, candidateId]) => candidateId);
+    assert.deepEqual(
+      own.sort(),
+      [...ad.photos].sort(),
+      `${ad.key} should only be suggested its own photos`,
+    );
   }
   assert.deepEqual(acceptedEdges(messages), []);
 });
 
 test("texts first, photos after: the photos wait on the latest text for review", () => {
   const messages = denseAds.map((ad, index) =>
-    message({ id: ad.key, offset: index * 20_000, textBody: ad.text }));
+    message({ id: ad.key, offset: index * 20_000, textBody: ad.text }),
+  );
   ["photo-1", "photo-2", "photo-3"].forEach((id, index) => {
-    messages.push(message({ id, offset: 120_000 + index * 8_000, mediaAvailable: true, mediaCount: 1 }));
+    messages.push(
+      message({
+        id,
+        offset: 120_000 + index * 8_000,
+        mediaAvailable: true,
+        mediaCount: 1,
+      }),
+    );
   });
   const pairs = suggestionPairs(messages);
   assert.deepEqual(
-    pairs.map(([sourceId, candidateId]) => `${sourceId}->${candidateId}`).sort(),
+    pairs
+      .map(([sourceId, candidateId]) => `${sourceId}->${candidateId}`)
+      .sort(),
     ["threader->photo-1", "threader->photo-2", "threader->photo-3"],
   );
   assert.deepEqual(acceptedEdges(messages), []);
@@ -728,38 +1215,88 @@ test("texts first, photos after: the photos wait on the latest text for review",
 test("a second text about the same product still joins the first text's run", () => {
   const messages = [
     message({ id: "first", offset: 0, textBody: "مشط حراري للشعر الجاف" }),
-    message({ id: "second", offset: 60_000, textBody: "مشط حراري للشعر الجاف السعر 6300 ريال" }),
-    message({ id: "photo", offset: 80_000, mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "second",
+      offset: 60_000,
+      textBody: "مشط حراري للشعر الجاف السعر 6300 ريال",
+    }),
+    message({
+      id: "photo",
+      offset: 80_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
   ];
-  const suggestions = findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
-  assert.ok(suggestions.some((item) =>
-    item.candidateMessageId === "second" && item.reason === WHATSAPP_BUNDLE_REASON.productName));
-  assert.ok(suggestions.some((item) =>
-    item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+  const suggestions =
+    findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
+  assert.ok(
+    suggestions.some(
+      (item) =>
+        item.candidateMessageId === "second" &&
+        item.reason === WHATSAPP_BUNDLE_REASON.productName,
+    ),
+  );
+  assert.ok(
+    suggestions.some(
+      (item) =>
+        item.candidateMessageId === "photo" &&
+        item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+    ),
+  );
 });
 
 test("a shared model code joins two texts that are worded differently", () => {
   const messages = [
-    message({ id: "first", offset: 0, textBody: "مشط كهربائي ماركة dSP موديل DSP-450 بقدرة 37 وات" }),
-    message({ id: "second", offset: 60_000, textBody: "متوفر الآن بلون جديد كود DSP-450" }),
+    message({
+      id: "first",
+      offset: 0,
+      textBody: "مشط كهربائي ماركة dSP موديل DSP-450 بقدرة 37 وات",
+    }),
+    message({
+      id: "second",
+      offset: 60_000,
+      textBody: "متوفر الآن بلون جديد كود DSP-450",
+    }),
   ];
-  const suggestions = findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
-  assert.ok(suggestions.some((item) =>
-    item.candidateMessageId === "second" && item.reason === WHATSAPP_BUNDLE_REASON.productName));
+  const suggestions =
+    findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
+  assert.ok(
+    suggestions.some(
+      (item) =>
+        item.candidateMessageId === "second" &&
+        item.reason === WHATSAPP_BUNDLE_REASON.productName,
+    ),
+  );
 });
 
 test("a shared brand word alone (dSP) does NOT join two differently worded offers", () => {
   const messages = [
-    message({ id: "first", offset: 0, textBody: "مشط كهربائي ماركة dSP بقدرة 37 وات" }),
-    message({ id: "second", offset: 60_000, textBody: "dSP متوفر الآن بلون جديد" }),
+    message({
+      id: "first",
+      offset: 0,
+      textBody: "مشط كهربائي ماركة dSP بقدرة 37 وات",
+    }),
+    message({
+      id: "second",
+      offset: 60_000,
+      textBody: "dSP متوفر الآن بلون جديد",
+    }),
   ];
   assert.deepEqual(suggestionPairs(messages), []);
 });
 
 test("a function word shared by two different products does not join their texts", () => {
   const messages = [
-    message({ id: "first", offset: 0, textBody: "خلاط كهربائي يساعد في المطبخ" }),
-    message({ id: "second", offset: 60_000, textBody: "مكنسة كهربائية تساعد في التنظيف" }),
+    message({
+      id: "first",
+      offset: 0,
+      textBody: "خلاط كهربائي يساعد في المطبخ",
+    }),
+    message({
+      id: "second",
+      offset: 60_000,
+      textBody: "مكنسة كهربائية تساعد في التنظيف",
+    }),
   ];
   assert.deepEqual(suggestionPairs(messages), []);
 });
@@ -798,8 +1335,17 @@ test("album-first-then-text auto-links unambiguously and ignores trivial emoji c
 
 test("longer Arabic greeting phrases do not open a product anchor run", () => {
   const messages = [
-    message({ id: "greet", offset: 0, textBody: "السلام عليكم ورحمة الله وبركاته يا شباب" }),
-    message({ id: "photo", offset: 15_000, mediaAvailable: true, mediaCount: 1 }),
+    message({
+      id: "greet",
+      offset: 0,
+      textBody: "السلام عليكم ورحمة الله وبركاته يا شباب",
+    }),
+    message({
+      id: "photo",
+      offset: 15_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
   ];
   assert.deepEqual(suggestionPairs(messages), []);
 });
@@ -832,7 +1378,8 @@ test("generic English spec words like PRO and shared price digits do not equate 
     message({
       id: "massager",
       offset: 0,
-      textBody: "جهاز مساج Relax & Spin Tone Pro Cellulite Massager بسعر 17000 ريال",
+      textBody:
+        "جهاز مساج Relax & Spin Tone Pro Cellulite Massager بسعر 17000 ريال",
     }),
     message({
       id: "curler",

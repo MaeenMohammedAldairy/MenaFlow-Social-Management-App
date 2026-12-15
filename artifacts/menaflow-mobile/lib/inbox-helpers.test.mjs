@@ -82,8 +82,16 @@ test("countInboxFilterConversations counts grouped conversations rather than raw
 });
 
 test("patchOlderMetaInboxPages updates matching item in older pages and preserves referential stability otherwise", () => {
-  const page1 = { items: [makeItem({ id: "older-1" })], hasMore: true, nextCursor: "c1" };
-  const page2 = { items: [makeItem({ id: "older-2" })], hasMore: false, nextCursor: null };
+  const page1 = {
+    items: [makeItem({ id: "older-1" })],
+    hasMore: true,
+    nextCursor: "c1",
+  };
+  const page2 = {
+    items: [makeItem({ id: "older-2" })],
+    hasMore: false,
+    nextCursor: null,
+  };
 
   const updated = patchOlderMetaInboxPages([page1, page2], "older-2", {
     replyText: "تم الرد",
@@ -103,10 +111,13 @@ test("patchOlderMetaInboxPages updates matching item in older pages and preserve
 });
 
 test("isWhatsAppUnlinkedError detects 404 ApiError responses", () => {
-  const err404 = Object.assign(new Error("لا يوجد حساب واتساب مرتبط بهذه المساحة."), {
-    name: "ApiError",
-    status: 404,
-  });
+  const err404 = Object.assign(
+    new Error("لا يوجد حساب واتساب مرتبط بهذه المساحة."),
+    {
+      name: "ApiError",
+      status: 404,
+    },
+  );
   const err502 = Object.assign(new Error("تعذّر التواصل مع خدمة واتساب."), {
     name: "ApiError",
     status: 502,

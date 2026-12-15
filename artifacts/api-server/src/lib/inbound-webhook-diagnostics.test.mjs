@@ -54,7 +54,8 @@ const skipReasons = [
 
 function fakeLogger() {
   const calls = [];
-  const record = (level) => (context, message) => calls.push({ level, context, message });
+  const record = (level) => (context, message) =>
+    calls.push({ level, context, message });
   return {
     calls,
     logger: {
@@ -70,23 +71,35 @@ test("every WhatsApp outcome is named, levelled and explained in Arabic", () => 
   for (const reason of whatsAppReasons) {
     const outcome = describeWhatsAppInboundOutcome(reason);
     assert.equal(outcome.event, `WHATSAPP_WEBHOOK_${reason}`);
-    assert.ok(["debug", "info", "warn", "error"].includes(outcome.level), reason);
+    assert.ok(
+      ["debug", "info", "warn", "error"].includes(outcome.level),
+      reason,
+    );
     assert.equal(outcome.deliveryConfirmed, true, reason);
     assert.match(outcome.hint, /[\u0600-\u06FF]/, reason);
   }
   assert.equal(describeWhatsAppInboundOutcome("REJECTED_SECRET").level, "warn");
-  assert.equal(describeWhatsAppInboundOutcome("AMBIGUOUS_INSTANCE").level, "error");
+  assert.equal(
+    describeWhatsAppInboundOutcome("AMBIGUOUS_INSTANCE").level,
+    "error",
+  );
   // An unknown instance is dropped traffic, not a curiosity: production showed
   // every inbound event refused this way while sync kept working, because a
   // deleted workspace's session still held the phone. Same severity as
   // AMBIGUOUS_INSTANCE, and the hint must name the action that repairs it —
   // re-registering the webhook now also sweeps those leftover sessions.
-  assert.equal(describeWhatsAppInboundOutcome("UNKNOWN_INSTANCE").level, "error");
+  assert.equal(
+    describeWhatsAppInboundOutcome("UNKNOWN_INSTANCE").level,
+    "error",
+  );
   assert.match(
     describeWhatsAppInboundOutcome("UNKNOWN_INSTANCE").hint,
     /إعادة تسجيل الويب هوك/,
   );
-  assert.equal(isInboundWebhookRejection("WHATSAPP_WEBHOOK_UNKNOWN_INSTANCE"), true);
+  assert.equal(
+    isInboundWebhookRejection("WHATSAPP_WEBHOOK_UNKNOWN_INSTANCE"),
+    true,
+  );
   assert.equal(describeWhatsAppInboundOutcome("IGNORED_EVENT").level, "debug");
   assert.equal(describeWhatsAppInboundOutcome("PROCESSED").level, "info");
   assert.match(
@@ -99,7 +112,10 @@ test("every Meta outcome is named, levelled and explained in Arabic", () => {
   for (const reason of metaReasons) {
     const outcome = describeMetaInboundOutcome(reason);
     assert.equal(outcome.event, `META_WEBHOOK_${reason}`);
-    assert.ok(["debug", "info", "warn", "error"].includes(outcome.level), reason);
+    assert.ok(
+      ["debug", "info", "warn", "error"].includes(outcome.level),
+      reason,
+    );
     assert.equal(outcome.deliveryConfirmed, true, reason);
     assert.match(outcome.hint, /[\u0600-\u06FF]/, reason);
   }
@@ -116,26 +132,48 @@ test("every Meta outcome is named, levelled and explained in Arabic", () => {
 test("an unanswered customer message is visible, a group message is not", () => {
   for (const reason of skipReasons) {
     const outcome = describeWhatsAppAutoReplySkip(reason);
-    assert.equal(outcome.event, `WHATSAPP_AUTO_REPLY_SKIPPED_${reason.toUpperCase()}`);
+    assert.equal(
+      outcome.event,
+      `WHATSAPP_AUTO_REPLY_SKIPPED_${reason.toUpperCase()}`,
+    );
     assert.match(outcome.hint, /[\u0600-\u06FF]/, reason);
     assert.equal(outcome.deliveryConfirmed, true, reason);
   }
-  assert.equal(describeWhatsAppAutoReplySkip("auto_reply_disabled").level, "info");
-  assert.equal(describeWhatsAppAutoReplySkip("customer_opted_out").level, "info");
-  assert.equal(describeWhatsAppAutoReplySkip("not_direct_incoming").level, "debug");
-  assert.equal(describeWhatsAppAutoReplySkip("no_remote_message_id").level, "warn");
+  assert.equal(
+    describeWhatsAppAutoReplySkip("auto_reply_disabled").level,
+    "info",
+  );
+  assert.equal(
+    describeWhatsAppAutoReplySkip("customer_opted_out").level,
+    "info",
+  );
+  assert.equal(
+    describeWhatsAppAutoReplySkip("not_direct_incoming").level,
+    "debug",
+  );
+  assert.equal(
+    describeWhatsAppAutoReplySkip("no_remote_message_id").level,
+    "warn",
+  );
 });
 
 test("the emitter picks the logger method from the outcome level", () => {
   const { calls, logger } = fakeLogger();
-  logInboundWebhookOutcome(logger, describeWhatsAppInboundOutcome("REJECTED_SECRET"), {
-    instanceName: "menaflow-3c247db8a54d",
-  });
+  logInboundWebhookOutcome(
+    logger,
+    describeWhatsAppInboundOutcome("REJECTED_SECRET"),
+    {
+      instanceName: "menaflow-3c247db8a54d",
+    },
+  );
   logInboundWebhookOutcome(logger, describeMetaInboundOutcome("PROCESSED"), {
     platform: "instagram",
     accountId: "17841415814930227",
   });
-  logInboundWebhookOutcome(logger, describeWhatsAppInboundOutcome("IGNORED_EVENT"));
+  logInboundWebhookOutcome(
+    logger,
+    describeWhatsAppInboundOutcome("IGNORED_EVENT"),
+  );
 
   assert.deepEqual(
     calls.map((call) => call.level),
@@ -153,7 +191,10 @@ test("the emitter picks the logger method from the outcome level", () => {
 
 test("event names are unique across both platforms and the skip reasons", () => {
   const names = inboundWebhookEventNames();
-  assert.equal(names.length, whatsAppReasons.length + metaReasons.length + skipReasons.length);
+  assert.equal(
+    names.length,
+    whatsAppReasons.length + metaReasons.length + skipReasons.length,
+  );
   assert.equal(new Set(names).size, names.length);
   assert.ok(names.includes("WHATSAPP_WEBHOOK_REJECTED_SECRET"));
   assert.ok(names.includes("META_WEBHOOK_AUTO_REPLY_QUEUED"));
@@ -217,7 +258,11 @@ test("rejections are exactly the warn and error outcomes", () => {
   const names = inboundWebhookEventNames();
   const classified = [...accepted, ...rejected];
   for (const event of names) {
-    assert.ok(classified.includes(event) || isInboundWebhookRejection(event) !== undefined, event);
+    assert.ok(
+      classified.includes(event) ||
+        isInboundWebhookRejection(event) !== undefined,
+      event,
+    );
   }
 });
 
@@ -227,6 +272,10 @@ test("auto-reply skips are not counted as delivery rejections", () => {
   // their webhook configuration instead of their reply settings.
   for (const reason of skipReasons) {
     const outcome = describeWhatsAppAutoReplySkip(reason);
-    assert.equal(isInboundWebhookRejection(outcome.event), false, outcome.event);
+    assert.equal(
+      isInboundWebhookRejection(outcome.event),
+      false,
+      outcome.event,
+    );
   }
 });

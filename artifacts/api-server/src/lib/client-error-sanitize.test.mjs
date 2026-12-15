@@ -9,7 +9,8 @@ const valid = {
   code: "MF-1A2B3",
   name: "TypeError",
   message: "Cannot read properties of undefined (reading 'map')",
-  stack: "TypeError: Cannot read properties of undefined\n    at render (app/index.tsx:42:7)",
+  stack:
+    "TypeError: Cannot read properties of undefined\n    at render (app/index.tsx:42:7)",
   componentStack: "in Screen\n    in Layout",
   platform: "android",
   appVersion: "1.4.2",
@@ -22,8 +23,14 @@ test("a well-formed report passes through unchanged", () => {
 });
 
 test("the code must match the mobile diagnostic shape", () => {
-  assert.equal(sanitizeClientErrorReport({ ...valid, code: "MF-ABCDE" })?.code, "MF-ABCDE");
-  assert.equal(sanitizeClientErrorReport({ ...valid, code: "mf-abcde" })?.code, "MF-ABCDE");
+  assert.equal(
+    sanitizeClientErrorReport({ ...valid, code: "MF-ABCDE" })?.code,
+    "MF-ABCDE",
+  );
+  assert.equal(
+    sanitizeClientErrorReport({ ...valid, code: "mf-abcde" })?.code,
+    "MF-ABCDE",
+  );
   assert.equal(sanitizeClientErrorReport({ ...valid, code: "hello" }), null);
   assert.equal(sanitizeClientErrorReport({ ...valid, code: "" }), null);
   assert.equal(sanitizeClientErrorReport({ ...valid, code: 42 }), null);
@@ -32,7 +39,10 @@ test("the code must match the mobile diagnostic shape", () => {
 test("a missing or empty message is rejected", () => {
   assert.equal(sanitizeClientErrorReport({ ...valid, message: "" }), null);
   assert.equal(sanitizeClientErrorReport({ ...valid, message: "   " }), null);
-  assert.equal(sanitizeClientErrorReport({ ...valid, message: undefined }), null);
+  assert.equal(
+    sanitizeClientErrorReport({ ...valid, message: undefined }),
+    null,
+  );
 });
 
 test("a missing name falls back to a generic Error", () => {
@@ -69,7 +79,14 @@ test("non-object bodies are rejected", () => {
 });
 
 test("optional fields may be absent", () => {
-  const { stack, componentStack, platform, appVersion, buildNumber, ...minimal } = valid;
+  const {
+    stack,
+    componentStack,
+    platform,
+    appVersion,
+    buildNumber,
+    ...minimal
+  } = valid;
   const report = sanitizeClientErrorReport(minimal);
   assert.equal(report?.stack, null);
   assert.equal(report?.componentStack, null);
@@ -77,6 +94,12 @@ test("optional fields may be absent", () => {
 });
 
 test("the report day is a UTC bucket", () => {
-  assert.equal(clientErrorReportDay(new Date("2026-12-09T23:59:59Z")), "2026-12-09");
-  assert.equal(clientErrorReportDay(new Date("2026-12-09T00:00:01Z")), "2026-12-09");
+  assert.equal(
+    clientErrorReportDay(new Date("2026-12-09T23:59:59Z")),
+    "2026-12-09",
+  );
+  assert.equal(
+    clientErrorReportDay(new Date("2026-12-09T00:00:01Z")),
+    "2026-12-09",
+  );
 });

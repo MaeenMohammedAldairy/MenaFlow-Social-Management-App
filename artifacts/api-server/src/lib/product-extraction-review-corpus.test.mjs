@@ -21,7 +21,10 @@ import {
  */
 const corpusPath =
   process.env.MENAFLOW_REVIEW_CORPUS_PATH?.trim() ||
-  new URL("../../../../var/review-fixtures/product-extraction.reviewed.jsonl", import.meta.url).pathname;
+  new URL(
+    "../../../../var/review-fixtures/product-extraction.reviewed.jsonl",
+    import.meta.url,
+  ).pathname;
 
 let cases = [];
 try {
@@ -35,21 +38,31 @@ try {
 
 test("exported merchant review fixtures replay recorded predictions without PII", (context) => {
   if (cases.length === 0) {
-    context.skip("no exported merchant review fixtures (run db:export:product-review-fixtures)");
+    context.skip(
+      "no exported merchant review fixtures (run db:export:product-review-fixtures)",
+    );
     return;
   }
   for (const benchmarkCase of cases) {
     assert.match(benchmarkCase.caseId, /^rev-[0-9a-f]{12}$/, "hashed case id");
     assert.equal(benchmarkCase.source, "merchant_review");
     const serialized = JSON.stringify(benchmarkCase);
-    assert.doesNotMatch(serialized, /(?:\+?967|\+?966|05\d{8}|77\d{7})\d*/u, "no raw phone numbers");
+    assert.doesNotMatch(
+      serialized,
+      /(?:\+?967|\+?966|05\d{8}|77\d{7})\d*/u,
+      "no raw phone numbers",
+    );
     for (const field of benchmarkCase.incorrectFields ?? []) {
       assert.ok(
         Object.prototype.hasOwnProperty.call(benchmarkCase.verdicts, field),
         `${benchmarkCase.caseId}: ${field} recorded as incorrect`,
       );
     }
-    assert.deepEqual(evaluateNormalizedCorpusCase(benchmarkCase), [], benchmarkCase.caseId);
+    assert.deepEqual(
+      evaluateNormalizedCorpusCase(benchmarkCase),
+      [],
+      benchmarkCase.caseId,
+    );
   }
 });
 
@@ -59,7 +72,10 @@ test("Finding 11: fixture export redacts phones, JIDs, links and emails while pr
   const redacted = redactExtractionPii(raw);
   assert.match(redacted, /23505/);
   assert.match(redacted, /15000 ريال يمني/);
-  assert.doesNotMatch(redacted, /777123456|777654321|wa\.me|shop@example\.com|120363@g\.us/);
+  assert.doesNotMatch(
+    redacted,
+    /777123456|777654321|wa\.me|shop@example\.com|120363@g\.us/,
+  );
   assert.match(redacted, /<PHONE>/);
   assert.match(redacted, /<URL>/);
   assert.match(redacted, /<EMAIL>/);
@@ -82,22 +98,29 @@ test("Finding 11: fixture export redacts phones, JIDs, links and emails while pr
     fieldReview: { price: true, description: false },
     aiModel: "gpt-test",
     reviewedAt: "2026-12-01T00:00:00.000Z",
-    sources: [{
-      id: "real-message-uuid",
-      groupId: "real-group-uuid",
-      messageTimestamp: "2026-12-01T00:00:00.000Z",
-      replyToMessageId: null,
-      text: "فستان سهرة موديل 23505 بسعر ١٥٠٠٠ ريال يمني، متوفر. للتواصل 777123456",
-    }],
+    sources: [
+      {
+        id: "real-message-uuid",
+        groupId: "real-group-uuid",
+        messageTimestamp: "2026-12-01T00:00:00.000Z",
+        replyToMessageId: null,
+        text: "فستان سهرة موديل 23505 بسعر ١٥٠٠٠ ريال يمني، متوفر. للتواصل 777123456",
+      },
+    ],
   };
   const [fixture] = reviewFixturesFromSuggestions([suggestion]);
   assert.ok(fixture);
   const serialized = JSON.stringify(fixture);
-  assert.doesNotMatch(serialized, /777123456|real-message-uuid|suggestion-secret-id/);
+  assert.doesNotMatch(
+    serialized,
+    /777123456|real-message-uuid|suggestion-secret-id/,
+  );
   assert.match(serialized, /23505/);
   assertCorpusCaseDiscriminating(fixture);
   assert.equal(
-    redactReviewFixturePii(fixture).target.products[0].data.description.includes("<PHONE>"),
+    redactReviewFixturePii(
+      fixture,
+    ).target.products[0].data.description.includes("<PHONE>"),
     true,
   );
 });

@@ -571,12 +571,14 @@ test("review filter counts are hidden when the first load fails", () => {
   assert.match(tabs, /!unavailable &&\s*filter\.id !== "dismissed"/);
 });
 
-
 test("review counts explain overlapping tabs and scoped dismissed results", () => {
   assert.match(mobileScreen, /تحديثات المنتجات جزء من «تمت معالجتها»/);
   assert.match(mobileScreen, /الأعداد في التبويبات تشمل جميع المرسلين/);
   assert.match(mobileScreen, /النتائج المستبعدة/);
-  assert.match(serverRoute, /suggestionCounts\.total - suggestionCounts\.superseded/);
+  assert.match(
+    serverRoute,
+    /suggestionCounts\.total - suggestionCounts\.superseded/,
+  );
 });
 
 test("quota guidance promises a retry rather than an immediate resume", () => {
@@ -584,8 +586,10 @@ test("quota guidance promises a retry rather than an immediate resume", () => {
   assert.doesNotMatch(mobileQueueStrip, /رقِّ خطتك لمتابعتها الآن/);
 });
 
-
 test("deep queues stop with an explanation rather than repeating a page", () => {
   assert.match(mobileScreen, /وصلت إلى حد عرض النتائج/);
-  assert.match(serverRoute, /desc\(productExtractionSuggestions.createdAt\), desc\(productExtractionSuggestions.id\)/);
+  assert.match(
+    serverRoute,
+    /desc\(productExtractionSuggestions.createdAt\), desc\(productExtractionSuggestions.id\)/,
+  );
 });

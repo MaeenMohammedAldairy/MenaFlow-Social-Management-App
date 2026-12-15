@@ -59,7 +59,10 @@ function msg(overrides) {
     mediaGroupSource: overrides.mediaGroupSource ?? null,
     replyToRemoteId: overrides.replyToRemoteId ?? null,
     messageTimestamp: overrides.messageTimestamp ?? "2026-12-01T21:03:16.000Z",
-    createdAt: overrides.createdAt ?? overrides.messageTimestamp ?? "2026-12-01T21:03:16.000Z",
+    createdAt:
+      overrides.createdAt ??
+      overrides.messageTimestamp ??
+      "2026-12-01T21:03:16.000Z",
   };
 }
 
@@ -132,8 +135,16 @@ test("bundle settle delays single-half automatic messages and runs complete or m
   });
   assert.equal(futureSkew.getTime(), now.getTime() + 180_000);
 
-  assert.equal(resolveProductBundleSettleMs({}), DEFAULT_PRODUCT_BUNDLE_SETTLE_MS);
-  assert.equal(resolveProductBundleSettleMs({ PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "90000" }), 90_000);
+  assert.equal(
+    resolveProductBundleSettleMs({}),
+    DEFAULT_PRODUCT_BUNDLE_SETTLE_MS,
+  );
+  assert.equal(
+    resolveProductBundleSettleMs({
+      PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "90000",
+    }),
+    90_000,
+  );
 });
 
 test("captioned album members use the short album settle window instead of running immediately", () => {
@@ -177,7 +188,10 @@ test("captioned album members use the short album settle window instead of runni
 });
 
 test("album settle env has a bounded default", () => {
-  assert.equal(resolveWhatsAppAlbumSettleMs({}), DEFAULT_WHATSAPP_ALBUM_SETTLE_MS);
+  assert.equal(
+    resolveWhatsAppAlbumSettleMs({}),
+    DEFAULT_WHATSAPP_ALBUM_SETTLE_MS,
+  );
   assert.equal(
     resolveWhatsAppAlbumSettleMs({ WHATSAPP_ALBUM_SETTLE_MS: "20000" }),
     20_000,
@@ -364,44 +378,142 @@ test("strong-signal auto-accept falls back to merchant review on any ambiguity",
   // Ambiguity 1: Two distinct unlabelled albums equidistant (±1m) around the
   // same product text — neither is strictly closer, so neither may auto-link.
   const twoAlbums = [
-    msg({ id: "a1", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:00:00.000Z" }),
-    msg({ id: "a2", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:00:01.000Z" }),
-    msg({ id: "t1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:01:00.000Z" }),
-    msg({ id: "b1", mediaAvailable: true, mediaGroupId: "alb-2", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:02:00.000Z" }),
-    msg({ id: "b2", mediaAvailable: true, mediaGroupId: "alb-2", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:02:01.000Z" }),
+    msg({
+      id: "a1",
+      mediaAvailable: true,
+      mediaGroupId: "alb-1",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:00:00.000Z",
+    }),
+    msg({
+      id: "a2",
+      mediaAvailable: true,
+      mediaGroupId: "alb-1",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:00:01.000Z",
+    }),
+    msg({
+      id: "t1",
+      textBody: LIVE_YEMENI_EYE_MASK_TEXT,
+      messageTimestamp: "2026-12-01T21:01:00.000Z",
+    }),
+    msg({
+      id: "b1",
+      mediaAvailable: true,
+      mediaGroupId: "alb-2",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:02:00.000Z",
+    }),
+    msg({
+      id: "b2",
+      mediaAvailable: true,
+      mediaGroupId: "alb-2",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:02:01.000Z",
+    }),
   ];
   const twoAlbumsSuggestions = findWhatsAppProductBundleSuggestions(twoAlbums);
-  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(twoAlbumsSuggestions), []);
+  assert.deepEqual(
+    selectAutoAcceptableProductBundleSuggestions(twoAlbumsSuggestions),
+    [],
+  );
   assert.ok((twoAlbumsSuggestions.get("t1") ?? []).length > 0);
 
   // Ambiguity 2: Two distinct product texts within ±5 min of the album.
   const twoProducts = [
-    msg({ id: "t1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:00:00.000Z" }),
-    msg({ id: "p1", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:01:00.000Z" }),
-    msg({ id: "t2", textBody: "ساعة يد رجالي ضد الماء بسعر 15000 ريال", messageTimestamp: "2026-12-01T21:02:00.000Z" }),
+    msg({
+      id: "t1",
+      textBody: LIVE_YEMENI_EYE_MASK_TEXT,
+      messageTimestamp: "2026-12-01T21:00:00.000Z",
+    }),
+    msg({
+      id: "p1",
+      mediaAvailable: true,
+      mediaGroupId: "alb-1",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:01:00.000Z",
+    }),
+    msg({
+      id: "t2",
+      textBody: "ساعة يد رجالي ضد الماء بسعر 15000 ريال",
+      messageTimestamp: "2026-12-01T21:02:00.000Z",
+    }),
   ];
-  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(findWhatsAppProductBundleSuggestions(twoProducts)), []);
+  assert.deepEqual(
+    selectAutoAcceptableProductBundleSuggestions(
+      findWhatsAppProductBundleSuggestions(twoProducts),
+    ),
+    [],
+  );
 
   // Ambiguity 3: Gap longer than 5 minutes (6 minutes).
   const slowGap = [
-    msg({ id: "t1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:00:00.000Z" }),
-    msg({ id: "p1", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:06:01.000Z" }),
+    msg({
+      id: "t1",
+      textBody: LIVE_YEMENI_EYE_MASK_TEXT,
+      messageTimestamp: "2026-12-01T21:00:00.000Z",
+    }),
+    msg({
+      id: "p1",
+      mediaAvailable: true,
+      mediaGroupId: "alb-1",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:06:01.000Z",
+    }),
   ];
-  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(findWhatsAppProductBundleSuggestions(slowGap)), []);
+  assert.deepEqual(
+    selectAutoAcceptableProductBundleSuggestions(
+      findWhatsAppProductBundleSuggestions(slowGap),
+    ),
+    [],
+  );
 
   // Ambiguity 4: Different sender.
   const differentSender = [
-    msg({ id: "t1", senderId: "sender-a", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:00:00.000Z" }),
-    msg({ id: "p1", senderId: "sender-b", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:01:00.000Z" }),
+    msg({
+      id: "t1",
+      senderId: "sender-a",
+      textBody: LIVE_YEMENI_EYE_MASK_TEXT,
+      messageTimestamp: "2026-12-01T21:00:00.000Z",
+    }),
+    msg({
+      id: "p1",
+      senderId: "sender-b",
+      mediaAvailable: true,
+      mediaGroupId: "alb-1",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:01:00.000Z",
+    }),
   ];
-  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(findWhatsAppProductBundleSuggestions(differentSender)), []);
+  assert.deepEqual(
+    selectAutoAcceptableProductBundleSuggestions(
+      findWhatsAppProductBundleSuggestions(differentSender),
+    ),
+    [],
+  );
 
   // Ambiguity 5: Captioned album (already describes itself).
   const captionedAlbum = [
-    msg({ id: "t1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:00:00.000Z" }),
-    msg({ id: "p1", caption: "منتج مختلف تماماً", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:01:00.000Z" }),
+    msg({
+      id: "t1",
+      textBody: LIVE_YEMENI_EYE_MASK_TEXT,
+      messageTimestamp: "2026-12-01T21:00:00.000Z",
+    }),
+    msg({
+      id: "p1",
+      caption: "منتج مختلف تماماً",
+      mediaAvailable: true,
+      mediaGroupId: "alb-1",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: "2026-12-01T21:01:00.000Z",
+    }),
   ];
-  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(findWhatsAppProductBundleSuggestions(captionedAlbum)), []);
+  assert.deepEqual(
+    selectAutoAcceptableProductBundleSuggestions(
+      findWhatsAppProductBundleSuggestions(captionedAlbum),
+    ),
+    [],
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -410,8 +522,20 @@ test("strong-signal auto-accept falls back to merchant review on any ambiguity",
 
 test("album visual folding excludes empty containers and attaches unseen album photos to the extracted product", () => {
   const sources = [
-    { id: "text-1", groupId: "g1", messageTimestamp: null, replyToMessageId: null, text: LIVE_YEMENI_EYE_MASK_TEXT },
-    { id: "container-1", groupId: "g1", messageTimestamp: null, replyToMessageId: null, text: "" },
+    {
+      id: "text-1",
+      groupId: "g1",
+      messageTimestamp: null,
+      replyToMessageId: null,
+      text: LIVE_YEMENI_EYE_MASK_TEXT,
+    },
+    {
+      id: "container-1",
+      groupId: "g1",
+      messageTimestamp: null,
+      replyToMessageId: null,
+      text: "",
+    },
     ...Array.from({ length: 10 }, (_, idx) => ({
       id: `photo-${idx + 1}`,
       groupId: "g1",
@@ -421,11 +545,31 @@ test("album visual folding excludes empty containers and attaches unseen album p
     })),
   ];
   const metaById = new Map([
-    ["text-1", { id: "text-1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, mediaAvailable: false }],
-    ["container-1", { id: "container-1", mediaAvailable: false, mediaGroupId: "alb-1", mediaGroupSource: "provider_album_container" }],
+    [
+      "text-1",
+      {
+        id: "text-1",
+        textBody: LIVE_YEMENI_EYE_MASK_TEXT,
+        mediaAvailable: false,
+      },
+    ],
+    [
+      "container-1",
+      {
+        id: "container-1",
+        mediaAvailable: false,
+        mediaGroupId: "alb-1",
+        mediaGroupSource: "provider_album_container",
+      },
+    ],
     ...Array.from({ length: 10 }, (_, idx) => [
       `photo-${idx + 1}`,
-      { id: `photo-${idx + 1}`, mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association" },
+      {
+        id: `photo-${idx + 1}`,
+        mediaAvailable: true,
+        mediaGroupId: "alb-1",
+        mediaGroupSource: "protocol_association",
+      },
     ]),
   ]);
 
@@ -499,14 +643,14 @@ test("currencyCodeFromEvidence rejects non-ISO 3-letter words like DSP/LED/USB a
   assert.equal(currencyCodeFromEvidence("ماكينة DSP حلاقة رجالي"), null);
   assert.equal(currencyCodeFromEvidence("السعر 700 YER"), "YER");
   assert.equal(currencyCodeFromEvidence("250 SAR شامل التوصيل"), "SAR");
-  assert.deepEqual(
-    distinctCurrencyFamilies("150 AED أو 40 USD").sort(),
-    ["dirham", "dollar"],
-  );
-  assert.deepEqual(
-    distinctCurrencyFamilies("250 ج.م أو 5 دولار").sort(),
-    ["dollar", "pound"],
-  );
+  assert.deepEqual(distinctCurrencyFamilies("150 AED أو 40 USD").sort(), [
+    "dirham",
+    "dollar",
+  ]);
+  assert.deepEqual(distinctCurrencyFamilies("250 ج.م أو 5 دولار").sort(), [
+    "dollar",
+    "pound",
+  ]);
 });
 
 test("WhatsApp markdown/emoji description grounds cleanly, preserves Yemeni priceOptions, resolves YER, and remaps spans/facts to real UUIDs", () => {
@@ -531,24 +675,32 @@ test("WhatsApp markdown/emoji description grounds cleanly, preserves Yemeni pric
           sku: null,
           aliases: ["قناع عيون للنوم"],
           // Model stripped WhatsApp `*` markers and `👀` emoji — must STILL ground!
-          description: "غطاء عيون مع جل\nيلبس عند النوم او اثناء الاسترخاء او مع الصداع",
+          description:
+            "غطاء عيون مع جل\nيلبس عند النوم او اثناء الاسترخاء او مع الصداع",
           price: "700",
           currency: null,
           availability: null,
           features: [
             { value: "مريح جدا للعين", evidence: "مريح جدا للعين" },
-            { value: "يلبس عند النوم او اثناء الاسترخاء او مع الصداع", evidence: "يلبس عند النوم او اثناء الاسترخاء او مع الصداع" },
+            {
+              value: "يلبس عند النوم او اثناء الاسترخاء او مع الصداع",
+              evidence: "يلبس عند النوم او اثناء الاسترخاء او مع الصداع",
+            },
           ],
           specifications: [],
           accessories: [
-            { value: "كيس جل يوضع في الثلاجة", evidence: "يجي معه كيس جل يوضع في الثلاجة" },
+            {
+              value: "كيس جل يوضع في الثلاجة",
+              evidence: "يجي معه كيس جل يوضع في الثلاجة",
+            },
           ],
         },
         evidence: {
           name: "غطاء عيون مع جل",
           sku: null,
           aliases: "غطاء عيون مع جل",
-          description: "غطاء عيون مع جل\nيلبس عند النوم او اثناء الاسترخاء او مع الصداع",
+          description:
+            "غطاء عيون مع جل\nيلبس عند النوم او اثناء الاسترخاء او مع الصداع",
           price: "السعر 700 ريال فقط",
           currency: "ريال",
           availability: null,
@@ -567,9 +719,13 @@ test("WhatsApp markdown/emoji description grounds cleanly, preserves Yemeni pric
     nonProductMessageIds: [],
   });
 
-  const normalized = normalizeProductExtractionResponse(modelResponse, localSources, {
-    workspaceCountry: "YE",
-  });
+  const normalized = normalizeProductExtractionResponse(
+    modelResponse,
+    localSources,
+    {
+      workspaceCountry: "YE",
+    },
+  );
   const remapped = remapProductExtractionCandidates(normalized, realSources);
   assert.equal(remapped.length, 1);
 
@@ -638,7 +794,13 @@ test("cross-script Arabic aliases survive on a Latin product name and empty ghos
             availability: null,
           },
           confidence: {
-            name: 0.9, sku: 0, aliases: 0.8, description: 0.9, price: 0.9, currency: 0.9, availability: 0,
+            name: 0.9,
+            sku: 0,
+            aliases: 0.8,
+            description: 0.9,
+            price: 0.9,
+            currency: 0.9,
+            availability: 0,
           },
         },
         {
@@ -666,7 +828,13 @@ test("cross-script Arabic aliases survive on a Latin product name and empty ghos
             availability: null,
           },
           confidence: {
-            name: 0, sku: 0, aliases: 0, description: 0, price: 0, currency: 0, availability: 0,
+            name: 0,
+            sku: 0,
+            aliases: 0,
+            description: 0,
+            price: 0,
+            currency: 0,
+            availability: 0,
           },
         },
       ],
@@ -676,7 +844,10 @@ test("cross-script Arabic aliases survive on a Latin product name and empty ghos
   );
 
   assert.equal(normalized.candidates[0].classification, "product");
-  assert.deepEqual(normalized.candidates[0].data.aliases, ["مجفف شعر", "استشوار"]);
+  assert.deepEqual(normalized.candidates[0].data.aliases, [
+    "مجفف شعر",
+    "استشوار",
+  ]);
   assert.equal(normalized.candidates[1].classification, "not_product");
 });
 
@@ -778,17 +949,19 @@ test("colloquial redundant thousands («65000 الف ريال») does not multip
 test("camera watermark «OnePlus 12» after a SAR price never becomes a fake price option", () => {
   // Same-line and newline cases both keep only 499 SAR.
   assert.deepEqual(
-    findPriceMentions("نووووت 20 الترا السعر 499 ريال سعودي OnePlus 12 محفوظ تيليكوم").map(
-      (m) => ({ value: m.value, neighbourhood: m.neighbourhood }),
-    ),
+    findPriceMentions(
+      "نووووت 20 الترا السعر 499 ريال سعودي OnePlus 12 محفوظ تيليكوم",
+    ).map((m) => ({ value: m.value, neighbourhood: m.neighbourhood })),
     [{ value: "499", neighbourhood: "ريال سعودي" }],
   );
   // Legitimate leading currencies still parse cleanly.
   assert.deepEqual(
-    findPriceMentions("السعر بالريال السعودي: 125\nريال يمني 4500").map((m) => ({
-      value: m.value,
-      neighbourhood: m.neighbourhood,
-    })),
+    findPriceMentions("السعر بالريال السعودي: 125\nريال يمني 4500").map(
+      (m) => ({
+        value: m.value,
+        neighbourhood: m.neighbourhood,
+      }),
+    ),
     [
       { value: "125", neighbourhood: "ريال السعودي" },
       { value: "4500", neighbourhood: "ريال يمني" },
@@ -916,10 +1089,12 @@ test("dot-grouped thousands price («4.500») is preserved instead of nulled and
 
   // Multi-line YER + SAR prices keep clean per-line currencyEvidence.
   assert.deepEqual(
-    findPriceMentions("💰 السعر : 17,500 ريال\n💸 فقط : 125 ريال سعودي").map((m) => ({
-      value: m.value,
-      neighbourhood: m.neighbourhood,
-    })),
+    findPriceMentions("💰 السعر : 17,500 ريال\n💸 فقط : 125 ريال سعودي").map(
+      (m) => ({
+        value: m.value,
+        neighbourhood: m.neighbourhood,
+      }),
+    ),
     [
       { value: "17500", neighbourhood: "ريال" },
       { value: "125", neighbourhood: "ريال سعودي" },

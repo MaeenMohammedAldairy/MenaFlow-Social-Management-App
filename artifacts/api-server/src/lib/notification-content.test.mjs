@@ -77,9 +77,18 @@ test("customer messages are throttled to one alert per conversation per hour", (
     platform: "instagram",
   };
 
-  const first = buildNotificationContent({ ...base, at: new Date("2026-11-22T10:00:00Z") });
-  const second = buildNotificationContent({ ...base, at: new Date("2026-11-22T10:59:59Z") });
-  const nextHour = buildNotificationContent({ ...base, at: new Date("2026-11-22T11:00:00Z") });
+  const first = buildNotificationContent({
+    ...base,
+    at: new Date("2026-11-22T10:00:00Z"),
+  });
+  const second = buildNotificationContent({
+    ...base,
+    at: new Date("2026-11-22T10:59:59Z"),
+  });
+  const nextHour = buildNotificationContent({
+    ...base,
+    at: new Date("2026-11-22T11:00:00Z"),
+  });
 
   assert.equal(first.dedupeKey, second.dedupeKey);
   assert.notEqual(first.dedupeKey, nextHour.dedupeKey);
@@ -215,7 +224,8 @@ test("every deep link points at a route that exists in the mobile app", () => {
     }).data.route,
   ];
 
-  for (const route of routes) assert.ok(known.has(route), `غير معروف: ${route}`);
+  for (const route of routes)
+    assert.ok(known.has(route), `غير معروف: ${route}`);
 });
 
 test("Expo requires every data value to be a string", () => {
@@ -304,7 +314,11 @@ test("a Meta reply that already happened never claims the customer is waiting", 
     ["unknown", null],
   ];
   for (const [status, code] of silent) {
-    assert.equal(isUnansweredMetaReply(status, code), false, `${status}/${code}`);
+    assert.equal(
+      isUnansweredMetaReply(status, code),
+      false,
+      `${status}/${code}`,
+    );
   }
 });
 
@@ -322,7 +336,11 @@ test("a Meta reply that will not happen alerts, including unknown future codes",
     ["failed", "SOME_BRAND_NEW_FAILURE_CODE"],
   ];
   for (const [status, code] of alerting) {
-    assert.equal(isUnansweredMetaReply(status, code), true, `${status}/${code}`);
+    assert.equal(
+      isUnansweredMetaReply(status, code),
+      true,
+      `${status}/${code}`,
+    );
   }
 });
 
@@ -331,14 +349,23 @@ test("publication reasons are translated and unknown ones do not leak a code", (
     publishFailureLabel("INSTAGRAM_MEDIA_REQUIRED"),
     "إنستغرام يتطلب صورة أو فيديو",
   );
-  assert.equal(publishFailureLabel("META_ACCOUNT_NOT_CONNECTED"), "حساب التواصل غير متصل");
+  assert.equal(
+    publishFailureLabel("META_ACCOUNT_NOT_CONNECTED"),
+    "حساب التواصل غير متصل",
+  );
   // The four post-text refusals say which fact was wrong, not just «failed».
-  assert.equal(publishFailureLabel("PRODUCT_POST_TEXT_TOO_LONG"), "نص المنشور أطول من حد إنستغرام");
+  assert.equal(
+    publishFailureLabel("PRODUCT_POST_TEXT_TOO_LONG"),
+    "نص المنشور أطول من حد إنستغرام",
+  );
   assert.equal(
     publishFailureLabel("PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH"),
     "نص المنشور يخالف توفر المنتج",
   );
-  assert.equal(publishFailureLabel("PUBLISH_RESULT_UNCERTAIN"), "نتيجة النشر غير مؤكدة، تحقّق من الحساب");
+  assert.equal(
+    publishFailureLabel("PUBLISH_RESULT_UNCERTAIN"),
+    "نتيجة النشر غير مؤكدة، تحقّق من الحساب",
+  );
 
   // A verbatim Meta API error must not reach a merchant's lock screen.
   assert.equal(publishFailureLabel("(#100) Invalid parameter"), null);
@@ -492,17 +519,53 @@ test("an unspecified subjectKind still behaves as a product", () => {
 
 test("subscription warnings are distinct per threshold, meter, period and trial", () => {
   const at = new Date("2026-12-01T00:00:00Z");
-  const base = { eventType: "subscription_warning", kind: "quota", meter: "postsCreated", used: 8, limit: 10, periodKey: "2026-12", at };
+  const base = {
+    eventType: "subscription_warning",
+    kind: "quota",
+    meter: "postsCreated",
+    used: 8,
+    limit: 10,
+    periodKey: "2026-12",
+    at,
+  };
   const warning = buildNotificationContent(base);
-  const exhausted = buildNotificationContent({ eventType: "quota_exhausted", meter: "postsCreated", used: 10, limit: 10, periodKey: "2026-12", at });
-  const trial = buildNotificationContent({ eventType: "subscription_warning", kind: "trial", trialEndEpoch: 1234, at });
+  const exhausted = buildNotificationContent({
+    eventType: "quota_exhausted",
+    meter: "postsCreated",
+    used: 10,
+    limit: 10,
+    periodKey: "2026-12",
+    at,
+  });
+  const trial = buildNotificationContent({
+    eventType: "subscription_warning",
+    kind: "trial",
+    trialEndEpoch: 1234,
+    at,
+  });
   assert.match(warning.title, /اقتربت/);
   assert.match(trial.title, /التجريبية/);
   assert.notEqual(warning.dedupeKey, exhausted.dedupeKey);
-  assert.notEqual(warning.dedupeKey, buildNotificationContent({ ...base, meter: "aiGenerations" }).dedupeKey);
-  assert.notEqual(warning.dedupeKey, buildNotificationContent({ ...base, periodKey: "2027-01" }).dedupeKey);
+  assert.notEqual(
+    warning.dedupeKey,
+    buildNotificationContent({ ...base, meter: "aiGenerations" }).dedupeKey,
+  );
+  assert.notEqual(
+    warning.dedupeKey,
+    buildNotificationContent({ ...base, periodKey: "2027-01" }).dedupeKey,
+  );
   assert.equal(trial.data.route, "/(tabs)/more/settings");
-  assert.match(buildNotificationContent({ eventType: "quota_exhausted", meter: "channels", used: 2, limit: 2, periodKey: "2026-12", at }).body, /افصل قناة/);
+  assert.match(
+    buildNotificationContent({
+      eventType: "quota_exhausted",
+      meter: "channels",
+      used: 2,
+      limit: 2,
+      periodKey: "2026-12",
+      at,
+    }).body,
+    /افصل قناة/,
+  );
 });
 
 test("auto_reply_draft: Meta conversation routes to the thread, WhatsApp lands on the inbox", () => {

@@ -27,25 +27,37 @@ import {
 const at = (iso) => new Date(iso);
 
 test("a settle window falls back to its default for junk, and clamps to its ceiling", () => {
-  assert.equal(resolveProductBundleSettleMs({}), DEFAULT_PRODUCT_BUNDLE_SETTLE_MS);
+  assert.equal(
+    resolveProductBundleSettleMs({}),
+    DEFAULT_PRODUCT_BUNDLE_SETTLE_MS,
+  );
   for (const junk of ["", "   ", "abc", "-1", "NaN"]) {
     assert.equal(
-      resolveProductBundleSettleMs({ PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: junk }),
+      resolveProductBundleSettleMs({
+        PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: junk,
+      }),
       DEFAULT_PRODUCT_BUNDLE_SETTLE_MS,
       junk,
     );
   }
   assert.equal(
-    resolveProductBundleSettleMs({ PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "45000" }),
+    resolveProductBundleSettleMs({
+      PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "45000",
+    }),
     45_000,
   );
   // A mistyped variable must not park jobs for a day.
   assert.equal(
-    resolveProductBundleSettleMs({ PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "86400000" }),
+    resolveProductBundleSettleMs({
+      PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "86400000",
+    }),
     MAX_PRODUCT_BUNDLE_SETTLE_MS,
   );
 
-  assert.equal(resolveWhatsAppAlbumSettleMs({}), DEFAULT_WHATSAPP_ALBUM_SETTLE_MS);
+  assert.equal(
+    resolveWhatsAppAlbumSettleMs({}),
+    DEFAULT_WHATSAPP_ALBUM_SETTLE_MS,
+  );
   assert.equal(
     resolveWhatsAppAlbumSettleMs({ WHATSAPP_ALBUM_SETTLE_MS: "600000" }),
     MAX_WHATSAPP_ALBUM_SETTLE_MS,
@@ -69,7 +81,11 @@ test("a job runs immediately when nothing has to settle", () => {
     { intent: "automatic", hasText: true, mediaAvailable: false, settleMs: 0 },
   ]) {
     assert.deepEqual(
-      resolveInitialExtractionNextRunAt({ now, messageTimestamp: now, ...input }),
+      resolveInitialExtractionNextRunAt({
+        now,
+        messageTimestamp: now,
+        ...input,
+      }),
       now,
     );
   }
@@ -156,7 +172,11 @@ test("the arrival gate refuses to read an album it cannot prove stable", () => {
   const now = at("2026-12-09T10:00:00.000Z");
   // Not an album: nothing to gate.
   assert.deepEqual(
-    resolveAlbumArrivalQuietGate({ now, isAlbum: false, latestActivityAt: now }),
+    resolveAlbumArrivalQuietGate({
+      now,
+      isAlbum: false,
+      latestActivityAt: now,
+    }),
     { action: "ready" },
   );
   // Just moved: park until the window closes, and say exactly when.
@@ -186,7 +206,8 @@ test("the arrival gate refuses to read an album it cannot prove stable", () => {
   // No timestamp at all is «active now»: an album we cannot prove stable must
   // not be read early.
   assert.equal(
-    resolveAlbumArrivalQuietGate({ now, isAlbum: true, quietMs: 15_000 }).action,
+    resolveAlbumArrivalQuietGate({ now, isAlbum: true, quietMs: 15_000 })
+      .action,
     "wait",
   );
   const gate = resolveAlbumArrivalQuietGate({
@@ -211,29 +232,58 @@ test("the arrival gate refuses to read an album it cannot prove stable", () => {
 
 test("an owner-less album container is metadata, never a job", () => {
   const container = {
-    textBody: null, caption: null, mediaAvailable: false, mediaCount: 0,
-    mediaGroupId: "album-1", mediaGroupSource: "protocol_association",
+    textBody: null,
+    caption: null,
+    mediaAvailable: false,
+    mediaCount: 0,
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
   };
   assert.equal(isEmptyWhatsAppAlbumContainer(container), true);
   // Whitespace is not text.
-  assert.equal(isEmptyWhatsAppAlbumContainer({ ...container, caption: "   " }), true);
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({ ...container, caption: "   " }),
+    true,
+  );
   // Anything readable stops being an empty container.
-  assert.equal(isEmptyWhatsAppAlbumContainer({ ...container, caption: "ساعة" }), false);
-  assert.equal(isEmptyWhatsAppAlbumContainer({ ...container, mediaAvailable: true }), false);
-  assert.equal(isEmptyWhatsAppAlbumContainer({ ...container, mediaCount: 2 }), false);
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({ ...container, caption: "ساعة" }),
+    false,
+  );
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({ ...container, mediaAvailable: true }),
+    false,
+  );
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({ ...container, mediaCount: 2 }),
+    false,
+  );
   // A stored count is the live signal: a row still marked available but with
   // nothing on disk is empty.
   assert.equal(
-    isEmptyWhatsAppAlbumContainer({ ...container, mediaAvailable: true, storedMediaCount: 0 }),
+    isEmptyWhatsAppAlbumContainer({
+      ...container,
+      mediaAvailable: true,
+      storedMediaCount: 0,
+    }),
     true,
   );
-  assert.equal(isEmptyWhatsAppAlbumContainer({ ...container, storedMediaCount: 1 }), false);
-  // A guessed album is not a confirmed one.
   assert.equal(
-    isEmptyWhatsAppAlbumContainer({ ...container, mediaGroupSource: "media_group_id_guess" }),
+    isEmptyWhatsAppAlbumContainer({ ...container, storedMediaCount: 1 }),
     false,
   );
-  assert.equal(isEmptyWhatsAppAlbumContainer({ ...container, mediaGroupId: null }), false);
+  // A guessed album is not a confirmed one.
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({
+      ...container,
+      mediaGroupSource: "media_group_id_guess",
+    }),
+    false,
+  );
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({ ...container, mediaGroupId: null }),
+    false,
+  );
 });
 
 test("the job id is deterministic and scoped to its workspace", () => {

@@ -2,11 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
 
-async function loadMetaWorker({ item, connection, settings, sendReply, generateReply }) {
+async function loadMetaWorker({
+  item,
+  connection,
+  settings,
+  sendReply,
+  generateReply,
+}) {
   const events = { updates: [], released: [], completed: [], markedJobs: [] };
   let claimedOnce = false;
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (t, k) => t[k] ?? `${name}.${String(k)}` });
+    new Proxy(
+      { __table: name },
+      { get: (t, k) => t[k] ?? `${name}.${String(k)}` },
+    );
   const tables = Object.fromEntries(
     [
       "menaMetaAutoReplyJobs",
@@ -39,12 +48,18 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
       let tbl = "";
       const chain = {
         _forUpdate: false,
-        from: (t) => { tbl = t.__table; return chain; },
+        from: (t) => {
+          tbl = t.__table;
+          return chain;
+        },
         innerJoin: () => chain,
         where: () => chain,
         orderBy: () => chain,
         limit: () => chain,
-        for: () => { chain._forUpdate = true; return chain; },
+        for: () => {
+          chain._forUpdate = true;
+          return chain;
+        },
         then: (resolve) => {
           if (tbl === "menaMetaInboxItems") return resolve([item]);
           if (tbl === "menaMetaConnections") return resolve([connection]);
@@ -167,7 +182,9 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
 
   try {
     const result = await build({
-      entryPoints: [new URL("./meta-auto-reply-worker.ts", import.meta.url).pathname],
+      entryPoints: [
+        new URL("./meta-auto-reply-worker.ts", import.meta.url).pathname,
+      ],
       bundle: true,
       platform: "node",
       format: "esm",
@@ -178,7 +195,11 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, (args) => {
               const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              const hit = stubs[args.path]
+                ? args.path
+                : stubs[tail]
+                  ? tail
+                  : null;
               return hit ? { path: hit, namespace: "mw-stub" } : undefined;
             });
             builder.onLoad({ filter: /.*/, namespace: "mw-stub" }, (args) => ({
@@ -228,12 +249,20 @@ test("meta-auto-reply-worker skips stale 24h windows, preserves unknown send sta
     },
     connection: baseConnection,
     settings: baseSettings,
-    generateReply: async () => { aiCalled += 1; return { reply: "x" }; },
+    generateReply: async () => {
+      aiCalled += 1;
+      return { reply: "x" };
+    },
     sendReply: async () => ({ message_id: "m1" }),
   });
   await expired.mod.processMetaAutoReplyQueue(1);
   assert.equal(aiCalled, 0);
-  assert.ok(expired.events.markedJobs.some((j) => j.status === "skipped" && j.errorCode === "META_MESSAGE_WINDOW_EXPIRED"));
+  assert.ok(
+    expired.events.markedJobs.some(
+      (j) =>
+        j.status === "skipped" && j.errorCode === "META_MESSAGE_WINDOW_EXPIRED",
+    ),
+  );
 
   // 2. Network error after send starts locks reservation as "unknown" (never "available")
   const uncertain = await loadMetaWorker({
@@ -262,7 +291,12 @@ test("meta-auto-reply-worker skips stale 24h windows, preserves unknown send sta
   });
   await uncertain.mod.processMetaAutoReplyQueue(1);
   assert.deepEqual(uncertain.events.released, ["unknown"]);
-  assert.ok(uncertain.events.markedJobs.some((j) => j.status === "unknown" && j.errorCode === "META_SEND_RESULT_UNKNOWN"));
+  assert.ok(
+    uncertain.events.markedJobs.some(
+      (j) =>
+        j.status === "unknown" && j.errorCode === "META_SEND_RESULT_UNKNOWN",
+    ),
+  );
 
   // 3. Happy path completes reply and marks job "sent"
   const ok = await loadMetaWorker({

@@ -35,9 +35,19 @@ test("runs every enabled worker once, in registration order", async () => {
   const seen = [];
   const result = await runWorkerPass({
     definitions: [
-      worker("a", { run: async () => { seen.push("a"); return 2; } }),
+      worker("a", {
+        run: async () => {
+          seen.push("a");
+          return 2;
+        },
+      }),
       worker("b", { enabled: false }),
-      worker("c", { run: async () => { seen.push("c"); return 0; } }),
+      worker("c", {
+        run: async () => {
+          seen.push("c");
+          return 0;
+        },
+      }),
     ],
     inFlight: new Set(),
   });
@@ -73,12 +83,19 @@ test("a worker still running from an earlier pass is reported busy, not doubled"
   const inFlight = new Set();
   let release = () => {};
   const blocker = worker("slow", {
-    run: () => new Promise((resolve) => { release = () => resolve(1); }),
+    run: () =>
+      new Promise((resolve) => {
+        release = () => resolve(1);
+      }),
   });
 
   const first = runWorkerPass({ definitions: [blocker], inFlight });
   const second = await runWorkerPass({ definitions: [blocker], inFlight });
-  assert.deepEqual(second.busy, ["slow"], "two overlapping passes on one queue");
+  assert.deepEqual(
+    second.busy,
+    ["slow"],
+    "two overlapping passes on one queue",
+  );
   assert.deepEqual(second.ran, []);
 
   release();
@@ -124,8 +141,18 @@ test("only the named workers run, so one queue can be driven alone", async () =>
   const seen = [];
   const result = await runWorkerPass({
     definitions: [
-      worker("media-download", { run: async () => { seen.push("media"); return 0; } }),
-      worker("product-extraction", { run: async () => { seen.push("extraction"); return 0; } }),
+      worker("media-download", {
+        run: async () => {
+          seen.push("media");
+          return 0;
+        },
+      }),
+      worker("product-extraction", {
+        run: async () => {
+          seen.push("extraction");
+          return 0;
+        },
+      }),
     ],
     inFlight: new Set(),
     only: ["product-extraction"],
@@ -140,7 +167,14 @@ test("the elapsed time is reported, because a tick that took 30s is the finding"
   const startedAt = 10_000;
   let current = startedAt;
   const result = await runWorkerPass({
-    definitions: [worker("slow", { run: async () => { current += 250; return 0; } })],
+    definitions: [
+      worker("slow", {
+        run: async () => {
+          current += 250;
+          return 0;
+        },
+      }),
+    ],
     inFlight: new Set(),
     now: () => current,
   });
@@ -173,13 +207,19 @@ test("the worker list and the tick share one definition, not two", async () => {
   assert.match(tick, /workerTickAccessDecision|decideWorkerTickAccess/);
 });
 
-
 test("no new workers start after driver ownership is lost", async () => {
   let owned = true;
   const result = await runWorkerPass({
     inFlight: new Set(),
     shouldContinue: () => owned,
-    definitions: [worker("first", { run: async () => { owned = false; } }), worker("second")],
+    definitions: [
+      worker("first", {
+        run: async () => {
+          owned = false;
+        },
+      }),
+      worker("second"),
+    ],
   });
   assert.deepEqual(result.ran, ["first"]);
   assert.deepEqual(result.deferred, ["second"]);

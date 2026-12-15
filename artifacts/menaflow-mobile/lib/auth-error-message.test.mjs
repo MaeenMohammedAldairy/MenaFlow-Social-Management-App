@@ -6,23 +6,23 @@ test("translates common Clerk sign-in and verification errors", () => {
   assert.match(
     getAuthErrorMessage(
       { errors: [{ code: "form_identifier_not_found" }] },
-      "fallback"
+      "fallback",
     ),
-    /«نسيت كلمة المرور»/
+    /«نسيت كلمة المرور»/,
   );
   assert.match(
     getAuthErrorMessage(
       { errors: [{ code: "verification_attempt_exceeded" }] },
-      "fallback"
+      "fallback",
     ),
-    /تجاوزت عدد محاولات التحقق/
+    /تجاوزت عدد محاولات التحقق/,
   );
 });
 
 test("uses the provided fallback for unrecognized Clerk errors", () => {
   assert.equal(
     getAuthErrorMessage({ errors: [{ code: "unknown_code" }] }, "حدث خطأ"),
-    "حدث خطأ"
+    "حدث خطأ",
   );
 });
 test("distinguishes duplicate usernames from duplicate emails", () => {
@@ -30,12 +30,12 @@ test("distinguishes duplicate usernames from duplicate emails", () => {
     getAuthErrorMessage(
       {
         errors: [
-          { code: "form_identifier_exists", meta: { paramName: "username" } }
-        ]
+          { code: "form_identifier_exists", meta: { paramName: "username" } },
+        ],
       },
-      "fallback"
+      "fallback",
     ),
-    /اسم المستخدم مستخدم بالفعل/
+    /اسم المستخدم مستخدم بالفعل/,
   );
   assert.match(
     getAuthErrorMessage(
@@ -43,20 +43,20 @@ test("distinguishes duplicate usernames from duplicate emails", () => {
         errors: [
           {
             code: "form_identifier_exists",
-            meta: { param_name: "email_address" }
-          }
-        ]
+            meta: { param_name: "email_address" },
+          },
+        ],
       },
-      "fallback"
+      "fallback",
     ),
-    /البريد الإلكتروني مرتبط بحساب/
+    /البريد الإلكتروني مرتبط بحساب/,
   );
   assert.match(
     getAuthErrorMessage(
       { code: "form_identifier_exists", meta: { paramName: "phone_number" } },
-      "fallback"
+      "fallback",
     ),
-    /رقم الهاتف مرتبط بحساب/
+    /رقم الهاتف مرتبط بحساب/,
   );
 });
 
@@ -65,7 +65,7 @@ test("treats an unlabelled duplicate identifier as the email", () => {
   // only identifier that can collide in the default setup is the email.
   const message = getAuthErrorMessage(
     { errors: [{ code: "form_identifier_exists" }] },
-    "fallback"
+    "fallback",
   );
   assert.match(message, /البريد الإلكتروني/);
   assert.doesNotMatch(message, /اسم المستخدم/);
@@ -76,7 +76,7 @@ test("keeps format errors field-neutral instead of blaming the email", () => {
   // the user to fix their email address and left them stuck.
   const message = getAuthErrorMessage(
     { errors: [{ code: "form_param_format_invalid" }] },
-    "fallback"
+    "fallback",
   );
   assert.doesNotMatch(message, /البريد الإلكتروني/);
   assert.match(message, /الحقول/);
@@ -85,15 +85,15 @@ test("keeps format errors field-neutral instead of blaming the email", () => {
 test("translates Expo web browser popup blocker and OAuth errors", () => {
   assert.match(
     getAuthErrorMessage({ code: "ERR_WEB_BROWSER_BLOCKED" }, "fallback"),
-    /حظر المتصفح نافذة تسجيل الدخول/
+    /حظر المتصفح نافذة تسجيل الدخول/,
   );
   assert.match(
     getAuthErrorMessage({ code: "ERR_WEB_BROWSER_REDIRECT" }, "fallback"),
-    /تعذر إكمال العودة/
+    /تعذر إكمال العودة/,
   );
   assert.match(
     getAuthErrorMessage({ code: "oauth_access_denied" }, "fallback"),
-    /تم إلغاء الموافقة/
+    /تم إلغاء الموافقة/,
   );
 });
 
@@ -102,13 +102,13 @@ test("unwraps Clerk Core 3 error causes containing API response errors", () => {
     code: "clerk_runtime_error",
     cause: {
       errors: [
-        { code: "form_identifier_exists", meta: { paramName: "username" } }
-      ]
-    }
+        { code: "form_identifier_exists", meta: { paramName: "username" } },
+      ],
+    },
   });
   assert.match(
     getAuthErrorMessage(wrapped, "fallback"),
-    /اسم المستخدم مستخدم بالفعل/
+    /اسم المستخدم مستخدم بالفعل/,
   );
 });
 
@@ -118,7 +118,7 @@ test("does not reveal whether an email has an account (sign-in enumeration)", ()
   // must still give the user a route forward.
   const message = getAuthErrorMessage(
     { errors: [{ code: "form_identifier_not_found" }] },
-    "fallback"
+    "fallback",
   );
   assert.doesNotMatch(message, /لم نعثر على حساب/);
   assert.doesNotMatch(message, /أنشئ حساب/);
@@ -132,7 +132,7 @@ test("maps every captcha_* code to an actionable message", () => {
     "captcha_invalid_token",
     "captcha_missing",
     "captcha_unavailable",
-    "captcha_failed"
+    "captcha_failed",
   ]) {
     const message = getAuthErrorMessage({ code }, "fallback");
     assert.notEqual(message, "fallback", `${code} must not fall through`);
@@ -141,7 +141,7 @@ test("maps every captcha_* code to an actionable message", () => {
   // A code Clerk adds later must not regress to the opaque fallback.
   const future = getAuthErrorMessage(
     { code: "captcha_some_new_reason" },
-    "fallback"
+    "fallback",
   );
   assert.notEqual(future, "fallback");
   assert.match(future, /التحقق الأمني/);

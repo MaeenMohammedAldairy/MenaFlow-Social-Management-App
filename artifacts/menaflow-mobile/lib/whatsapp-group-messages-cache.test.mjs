@@ -251,7 +251,9 @@ test("React Query shares one in-flight fetch for an identical page key", async (
   try {
     const first = client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
     const second = client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
-    await new Promise((resolve) => {setImmediate(resolve)});
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(calls, 1);
 
     resolveRequest(response);
@@ -342,15 +344,23 @@ test("no extra request for a cancelled query, poll, offset page or non-timeout e
   }
 });
 
-test('transient network loss retries a visible cursor read, not cancelled fetches', async () => {
-  for (const message of ['Failed to fetch', 'Network request failed', 'Load failed']) {
+test("transient network loss retries a visible cursor read, not cancelled fetches", async () => {
+  for (const message of [
+    "Failed to fetch",
+    "Network request failed",
+    "Load failed",
+  ]) {
     const sizes = [];
-    const result = await loadWhatsAppMessagePage(async limit => {
-      sizes.push(limit);
-      if (sizes.length === 1) throw new TypeError(message);
-      return 'recovered';
-    }, new AbortController().signal, true);
-    assert.equal(result, 'recovered');
-    assert.deepEqual(sizes, [20,8]);
+    const result = await loadWhatsAppMessagePage(
+      async (limit) => {
+        sizes.push(limit);
+        if (sizes.length === 1) throw new TypeError(message);
+        return "recovered";
+      },
+      new AbortController().signal,
+      true,
+    );
+    assert.equal(result, "recovered");
+    assert.deepEqual(sizes, [20, 8]);
   }
 });

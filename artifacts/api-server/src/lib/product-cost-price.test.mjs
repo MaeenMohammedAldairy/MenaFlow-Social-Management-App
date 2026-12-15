@@ -29,7 +29,10 @@ test("an explicit null clears the cost", () => {
 });
 
 test("a cost without a price is refused", () => {
-  assert.equal(parseProductInput({ ...base, price: null, costPrice: "500" }), null);
+  assert.equal(
+    parseProductInput({ ...base, price: null, costPrice: "500" }),
+    null,
+  );
 });
 
 test("a malformed cost is refused", () => {

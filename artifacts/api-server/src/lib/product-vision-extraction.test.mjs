@@ -29,11 +29,36 @@ function mediaRow(overrides = {}) {
 
 test("vision extraction stays off until the deployment opts in", () => {
   assert.equal(visionProductExtractionEnabled({}), false);
-  assert.equal(visionProductExtractionEnabled({ PRODUCT_VISION_EXTRACTION_ENABLED: "false" }), false);
-  assert.equal(visionProductExtractionEnabled({ PRODUCT_VISION_EXTRACTION_ENABLED: "maybe" }), false);
-  assert.equal(visionProductExtractionEnabled({ PRODUCT_VISION_EXTRACTION_ENABLED: "TRUE" }), true);
-  assert.equal(visionProductExtractionEnabled({ PRODUCT_VISION_EXTRACTION_ENABLED: " 1 " }), true);
-  assert.equal(visionProductExtractionEnabled({ PRODUCT_VISION_EXTRACTION_ENABLED: "yes" }), true);
+  assert.equal(
+    visionProductExtractionEnabled({
+      PRODUCT_VISION_EXTRACTION_ENABLED: "false",
+    }),
+    false,
+  );
+  assert.equal(
+    visionProductExtractionEnabled({
+      PRODUCT_VISION_EXTRACTION_ENABLED: "maybe",
+    }),
+    false,
+  );
+  assert.equal(
+    visionProductExtractionEnabled({
+      PRODUCT_VISION_EXTRACTION_ENABLED: "TRUE",
+    }),
+    true,
+  );
+  assert.equal(
+    visionProductExtractionEnabled({
+      PRODUCT_VISION_EXTRACTION_ENABLED: " 1 ",
+    }),
+    true,
+  );
+  assert.equal(
+    visionProductExtractionEnabled({
+      PRODUCT_VISION_EXTRACTION_ENABLED: "yes",
+    }),
+    true,
+  );
 });
 
 test("the storage locator follows the provider and refuses unusable rows", () => {
@@ -43,16 +68,24 @@ test("the storage locator follows the provider and refuses unusable rows", () =>
   });
   assert.deepEqual(
     visionMediaStorageLocator(
-      mediaRow({ storageProvider: "local", storagePath: "/var/data/ws/abc.jpg" }),
+      mediaRow({
+        storageProvider: "local",
+        storagePath: "/var/data/ws/abc.jpg",
+      }),
     ),
     { provider: "local", locator: "/var/data/ws/abc.jpg" },
   );
   assert.equal(
-    visionMediaStorageLocator(mediaRow({ storageProvider: "local", storagePath: "relative/abc.jpg" })),
+    visionMediaStorageLocator(
+      mediaRow({ storageProvider: "local", storagePath: "relative/abc.jpg" }),
+    ),
     null,
   );
   assert.equal(visionMediaStorageLocator(mediaRow({ storageKey: "  " })), null);
-  assert.equal(visionMediaStorageLocator(mediaRow({ storageProvider: "s3" })), null);
+  assert.equal(
+    visionMediaStorageLocator(mediaRow({ storageProvider: "s3" })),
+    null,
+  );
 });
 
 test("only stored, readable images within the size cap are selected, in album order", () => {
@@ -71,7 +104,10 @@ test("only stored, readable images within the size cap are selected, in album or
   // Five readable photos, four of them read: a four-photo ad is read whole, and
   // the fifth is the one the cap holds back.
   assert.equal(MAX_VISION_IMAGES, 4);
-  assert.deepEqual(selected.map((row) => row.id), ["m1", "m3", "m7", "m8"]);
+  assert.deepEqual(
+    selected.map((row) => row.id),
+    ["m1", "m3", "m7", "m8"],
+  );
   assert.equal(selected.length, MAX_VISION_IMAGES);
 });
 
@@ -92,9 +128,17 @@ test("a small PNG passes through and a large phone JPEG is re-encoded and bounde
     .toBuffer();
   const prepared = await prepareVisionImage(large, "image/jpeg");
   assert.equal(prepared.mimeType, "image/jpeg");
-  const metadata = await sharp(Buffer.from(prepared.dataBase64, "base64")).metadata();
-  assert.ok(metadata.width <= 1024, `width ${metadata.width} should be bounded`);
-  assert.ok(metadata.height <= 1024, `height ${metadata.height} should be bounded`);
+  const metadata = await sharp(
+    Buffer.from(prepared.dataBase64, "base64"),
+  ).metadata();
+  assert.ok(
+    metadata.width <= 1024,
+    `width ${metadata.width} should be bounded`,
+  );
+  assert.ok(
+    metadata.height <= 1024,
+    `height ${metadata.height} should be bounded`,
+  );
   assert.ok(prepared.dataBase64.length < Buffer.from(large).length * 2);
 
   // An unsupported container is normalized to JPEG rather than rejected.
@@ -122,13 +166,12 @@ mock.module("./metered-ai-provider.ts", {
     textAiProviderOptions: realMetered.textAiProviderOptions,
   },
 });
-const { buildGeminiRequestBody, buildOpenAiRequestBody } = await import(
-  "./ai-provider.ts"
-);
-const { PRODUCT_EXTRACTION_PROMPT_VERSION } = await import(
-  "./product-extraction-prompt-version.ts",
-);
-const { extractWhatsAppProductCandidates } = await import("./product-extraction.ts");
+const { buildGeminiRequestBody, buildOpenAiRequestBody } =
+  await import("./ai-provider.ts");
+const { PRODUCT_EXTRACTION_PROMPT_VERSION } =
+  await import("./product-extraction-prompt-version.ts");
+const { extractWhatsAppProductCandidates } =
+  await import("./product-extraction.ts");
 
 const groupSource = (overrides = {}) => ({
   id: "0f0f0f0f-0000-4000-8000-000000000001",
@@ -164,8 +207,13 @@ visionAnswer = JSON.stringify({
         currency: "ريال",
       },
       confidence: {
-        name: 0.9, price: 0.9, currency: 0.9, sku: 0, aliases: 0,
-        description: 0.9, availability: 0,
+        name: 0.9,
+        price: 0.9,
+        currency: 0.9,
+        sku: 0,
+        aliases: 0,
+        description: 0.9,
+        availability: 0,
       },
     },
   ],
@@ -174,13 +222,20 @@ visionAnswer = JSON.stringify({
 
 test("the group's photos ride in the same request as its text", async () => {
   sent.length = 0;
-  const result = await extractWhatsAppProductCandidates("workspace-a", [groupSource()], {
-    images: [
-      { mimeType: "image/jpeg", dataBase64: "QUJD" },
-      { mimeType: "image/jpeg", dataBase64: "REVG" },
-    ],
-    imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001", "0f0f0f0f-0000-4000-8000-000000000001"],
-  });
+  const result = await extractWhatsAppProductCandidates(
+    "workspace-a",
+    [groupSource()],
+    {
+      images: [
+        { mimeType: "image/jpeg", dataBase64: "QUJD" },
+        { mimeType: "image/jpeg", dataBase64: "REVG" },
+      ],
+      imageSourceIds: [
+        "0f0f0f0f-0000-4000-8000-000000000001",
+        "0f0f0f0f-0000-4000-8000-000000000001",
+      ],
+    },
+  );
   const [options] = sent;
   assert.equal(sent.length, 1, "one reading of the group means one request");
   assert.equal(options.images.length, 2);
@@ -196,12 +251,20 @@ test("the group's photos ride in the same request as its text", async () => {
     2,
     "both photos ride in the same gemini turn",
   );
-  assert.match(geminiBody.systemInstruction.parts[0].text, /visibleTextByImage/);
-  assert.ok(options.geminiResponseFormat.text.schema.properties.visibleTextByImage);
-  assert.equal(options.geminiResponseFormat.text.schema.properties.visibleText, undefined);
+  assert.match(
+    geminiBody.systemInstruction.parts[0].text,
+    /visibleTextByImage/,
+  );
+  assert.ok(
+    options.geminiResponseFormat.text.schema.properties.visibleTextByImage,
+  );
+  assert.equal(
+    options.geminiResponseFormat.text.schema.properties.visibleText,
+    undefined,
+  );
   const openAiUser = openAiBody.messages.at(-1).content;
   const openAiText = openAiUser
-    .map((part) => (typeof part === "string" ? part : part.text ?? ""))
+    .map((part) => (typeof part === "string" ? part : (part.text ?? "")))
     .join("");
   assert.match(openAiText, /"id":"1"/, "openai got the source json");
   assert.equal(
@@ -232,17 +295,28 @@ test("the group's photos ride in the same request as its text", async () => {
   assert.match(geminiText, /نص الرسالة لا يصل إلى النموذج/);
   assert.match(openAiText, /نص الرسالة لا يصل إلى النموذج/);
   assert.ok(
-    options.geminiContents && options.openAiMessages && options.geminiSystemInstruction,
+    options.geminiContents &&
+      options.openAiMessages &&
+      options.geminiSystemInstruction,
     "a vision request carries the same keys a text request does",
   );
   const serialized = JSON.stringify([geminiBody, openAiBody]);
   // The message's words are the other half of the reading and ARE sent; what
   // must never leave the server is the identifier behind them.
   assert.doesNotMatch(serialized, /0f0f0f0f/, "database ids are not sent");
-  assert.doesNotMatch(serialized, /"groupId":"bundle/, "group keys are not sent");
+  assert.doesNotMatch(
+    serialized,
+    /"groupId":"bundle/,
+    "group keys are not sent",
+  );
   assert.equal(result.model, "vision-test-model");
   assert.equal(result.promptVersion, PRODUCT_EXTRACTION_PROMPT_VERSION);
-  assert.equal(JSON.parse(result.rawResponse).visibleTextByImage[0].text.includes("زيت أفغاني"), true);
+  assert.equal(
+    JSON.parse(result.rawResponse).visibleTextByImage[0].text.includes(
+      "زيت أفغاني",
+    ),
+    true,
+  );
 });
 
 test("each attached image is mapped in order to a local source id for both providers", async () => {
@@ -255,7 +329,10 @@ test("each attached image is mapped in order to a local source id for both provi
   sent.length = 0;
   try {
     const first = groupSource();
-    const second = groupSource({ id: "different-private-message-id", text: "" });
+    const second = groupSource({
+      id: "different-private-message-id",
+      text: "",
+    });
     await extractWhatsAppProductCandidates("workspace-a", [first, second], {
       images: [
         { mimeType: "image/jpeg", dataBase64: "QUJD" },
@@ -264,12 +341,24 @@ test("each attached image is mapped in order to a local source id for both provi
       ],
       imageSourceIds: [second.id, first.id, second.id],
     });
-    const bodies = [buildGeminiRequestBody(sent[0]), buildOpenAiRequestBody(sent[0])];
+    const bodies = [
+      buildGeminiRequestBody(sent[0]),
+      buildOpenAiRequestBody(sent[0]),
+    ];
     for (const body of bodies) {
       const serialized = JSON.stringify(body);
-      assert.match(serialized, /\\\"image\\\":1,\\\"sourceMessageId\\\":\\\"2\\\"/);
-      assert.match(serialized, /\\\"image\\\":2,\\\"sourceMessageId\\\":\\\"1\\\"/);
-      assert.match(serialized, /\\\"image\\\":3,\\\"sourceMessageId\\\":\\\"2\\\"/);
+      assert.match(
+        serialized,
+        /\\\"image\\\":1,\\\"sourceMessageId\\\":\\\"2\\\"/,
+      );
+      assert.match(
+        serialized,
+        /\\\"image\\\":2,\\\"sourceMessageId\\\":\\\"1\\\"/,
+      );
+      assert.match(
+        serialized,
+        /\\\"image\\\":3,\\\"sourceMessageId\\\":\\\"2\\\"/,
+      );
       assert.doesNotMatch(serialized, /different-private-message-id|0f0f0f0f/);
     }
   } finally {
@@ -278,7 +367,11 @@ test("each attached image is mapped in order to a local source id for both provi
 });
 
 test("image source mapping must be complete and reference only the supplied messages", async () => {
-  for (const imageSourceIds of [[], ["unknown"], ["0f0f0f0f-0000-4000-8000-000000000001", "unknown"]]) {
+  for (const imageSourceIds of [
+    [],
+    ["unknown"],
+    ["0f0f0f0f-0000-4000-8000-000000000001", "unknown"],
+  ]) {
     sent.length = 0;
     await assert.rejects(
       extractWhatsAppProductCandidates("workspace-a", [groupSource()], {
@@ -287,18 +380,24 @@ test("image source mapping must be complete and reference only the supplied mess
       }),
       /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
     );
-    assert.equal(sent.length, 0, "invalid attribution must fail before an AI call");
+    assert.equal(
+      sent.length,
+      0,
+      "invalid attribution must fail before an AI call",
+    );
   }
 });
 
 test("a fact read off a photo survives; one invented past it does not", async () => {
   sent.length = 0;
-  const { candidates } = await extractWhatsAppProductCandidates("workspace-a", [
-    groupSource({ text: "" }),
-  ], {
-    images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
-    imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
-  });
+  const { candidates } = await extractWhatsAppProductCandidates(
+    "workspace-a",
+    [groupSource({ text: "" })],
+    {
+      images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
+      imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
+    },
+  );
   // The message said nothing: everything the candidate carries came from the
   // photo, and each value was checked against the text the model read in it.
   assert.equal(candidates.length, 1);
@@ -330,19 +429,26 @@ test("a fact read off a photo survives; one invented past it does not", async ()
           currency: "ريال",
         },
         confidence: {
-          name: 0.99, price: 0.9, currency: 0.9, sku: 0.9, aliases: 0,
-          description: 0.95, availability: 0.9,
+          name: 0.99,
+          price: 0.9,
+          currency: 0.9,
+          sku: 0.9,
+          aliases: 0,
+          description: 0.95,
+          availability: 0.9,
         },
       },
     ],
     nonProductMessageIds: [],
   });
-  const invented = await extractWhatsAppProductCandidates("workspace-a", [
-    groupSource({ text: "" }),
-  ], {
-    images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
-    imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
-  });
+  const invented = await extractWhatsAppProductCandidates(
+    "workspace-a",
+    [groupSource({ text: "" })],
+    {
+      images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
+      imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
+    },
+  );
   const [item] = invented.candidates;
   // Dropped, not repaired: a name the photo does not carry is not the model's to
   // shorten until it fits. The grounded price next to it is kept, so the row is a
@@ -352,7 +458,11 @@ test("a fact read off a photo survives; one invented past it does not", async ()
   assert.equal(item.data.description, null);
   assert.equal(item.data.availability, null);
   assert.equal(item.data.price, "45");
-  assert.equal(item.complete, false, "an image reading is never auto-published");
+  assert.equal(
+    item.complete,
+    false,
+    "an image reading is never auto-published",
+  );
 });
 
 test("a request without images asks for no transcription", async () => {

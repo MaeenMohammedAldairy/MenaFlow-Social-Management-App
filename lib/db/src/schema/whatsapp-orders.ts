@@ -62,7 +62,7 @@ export const menaWhatsAppOrderIntakes = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_order_intakes_connection_fk",
-    }).onDelete("cascade"),
+    }).onDelete("cascade").onUpdate("cascade"),
     foreignKey({
       columns: [table.workspaceId, table.productId],
       foreignColumns: [products.workspaceId, products.id],

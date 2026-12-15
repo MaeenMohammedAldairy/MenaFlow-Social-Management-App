@@ -78,7 +78,7 @@ const mockSources = {
   "whatsapp-product-group-reopen": `
     export const GROUP_REOPEN_MEMBER_LIMIT=50;
   `,
-  "logger": `
+  logger: `
     const state=globalThis.__linkReviewRouteTest;
     export const logger={error:(context,message)=>state.logs.push([context,message])};
   `,
@@ -200,13 +200,19 @@ async function withRoutes(run) {
   state.selections = [];
   state.connections = [];
   state.updatedSelections = [];
-  const dir = await mkdtemp(path.join(here, ".whatsapp-link-review-route-test-"));
+  const dir = await mkdtemp(
+    path.join(here, ".whatsapp-link-review-route-test-"),
+  );
   const outfile = path.join(dir, "route.mjs");
   const plugin = {
     name: "isolated-link-review-route-dependencies",
     setup(builder) {
       builder.onResolve({ filter: /.*/ }, (args) => {
-        if (path.resolve(args.path) === path.join(here, "whatsapp-link-reviews.ts")) return null;
+        if (
+          path.resolve(args.path) ===
+          path.join(here, "whatsapp-link-reviews.ts")
+        )
+          return null;
         const base = path.basename(args.path).replace(/\.ts$/, "");
         const name = mockSources[args.path]
           ? args.path
@@ -240,10 +246,15 @@ async function withRoutes(run) {
     app.use(express.json());
     app.use("/api", route);
     server = app.listen(0, "127.0.0.1");
-    await new Promise((resolve) => { server.once("listening", resolve); });
+    await new Promise((resolve) => {
+      server.once("listening", resolve);
+    });
     await run(`http://127.0.0.1:${server.address().port}/api`);
   } finally {
-    if (server) await new Promise((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); });
+    if (server)
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
     delete globalThis.__linkReviewRouteTest;
     await rm(dir, { recursive: true, force: true });
   }
@@ -270,7 +281,11 @@ test("every link-review endpoint needs a workspace", async () => {
       });
       assert.equal(response.status, 401, `${method} ${url}`);
     }
-    assert.deepEqual(state.calls, [], "a rejected request must not reach the data layer");
+    assert.deepEqual(
+      state.calls,
+      [],
+      "a rejected request must not reach the data layer",
+    );
   });
 });
 
@@ -278,37 +293,73 @@ test("mutations refuse a read-only workspace before touching data", async () => 
   await withRoutes(async (base) => {
     state.canWrite = false;
     const requests = [
-      ["PATCH", `${base}/social/whatsapp/bundles/b1/members`, { updates: [{ messageId: "m1", included: false }] }],
-      ["PATCH", `${base}/social/whatsapp/group-selections/g1/link-automation`, { linkAutomation: "manual" }],
-      ["PATCH", `${base}/social/whatsapp/senders`, { groupId: "g1", senderId: "s1", role: "buyer" }],
-      ["POST", `${base}/social/whatsapp/webhook-inbox/replay`, { deliveryKeys: ["k1"] }],
+      [
+        "PATCH",
+        `${base}/social/whatsapp/bundles/b1/members`,
+        { updates: [{ messageId: "m1", included: false }] },
+      ],
+      [
+        "PATCH",
+        `${base}/social/whatsapp/group-selections/g1/link-automation`,
+        { linkAutomation: "manual" },
+      ],
+      [
+        "PATCH",
+        `${base}/social/whatsapp/senders`,
+        { groupId: "g1", senderId: "s1", role: "buyer" },
+      ],
+      [
+        "POST",
+        `${base}/social/whatsapp/webhook-inbox/replay`,
+        { deliveryKeys: ["k1"] },
+      ],
     ];
     for (const [method, url, body] of requests) {
-      const response = await fetch(url, { method, headers, body: JSON.stringify(body) });
+      const response = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(body),
+      });
       assert.equal(response.status, 403, url);
     }
     // Reads stay available to a viewer.
-    const listing = await fetch(`${base}/social/whatsapp/link-reviews`, { headers });
+    const listing = await fetch(`${base}/social/whatsapp/link-reviews`, {
+      headers,
+    });
     assert.equal(listing.status, 200);
-    assert.equal(state.calls.filter((call) => call.operation !== "list").length, 0);
+    assert.equal(
+      state.calls.filter((call) => call.operation !== "list").length,
+      0,
+    );
   });
 });
 
 test("the page limit is 50 and the default is 25", async () => {
   await withRoutes(async (base) => {
-    let response = await fetch(`${base}/social/whatsapp/link-reviews`, { headers });
+    let response = await fetch(`${base}/social/whatsapp/link-reviews`, {
+      headers,
+    });
     assert.equal(response.status, 200);
     assert.equal(state.calls.at(-1).input.limit, 25);
     assert.equal(state.calls.at(-1).input.status, "pending");
 
     for (const limit of ["0", "51", "abc", "1.5", "-1"]) {
       const before = state.calls.length;
-      response = await fetch(`${base}/social/whatsapp/link-reviews?limit=${limit}`, { headers });
+      response = await fetch(
+        `${base}/social/whatsapp/link-reviews?limit=${limit}`,
+        { headers },
+      );
       assert.equal(response.status, 400, `limit=${limit}`);
-      assert.equal(state.calls.length, before, `limit=${limit} must not reach the query`);
+      assert.equal(
+        state.calls.length,
+        before,
+        `limit=${limit} must not reach the query`,
+      );
     }
     // Exactly the ceiling is allowed: that is the largest page the screen pages by.
-    response = await fetch(`${base}/social/whatsapp/link-reviews?limit=50`, { headers });
+    response = await fetch(`${base}/social/whatsapp/link-reviews?limit=50`, {
+      headers,
+    });
     assert.equal(response.status, 200);
     assert.equal(state.calls.at(-1).input.limit, 50);
   });
@@ -317,12 +368,22 @@ test("the page limit is 50 and the default is 25", async () => {
 test("status and cursor are validated and passed through unchanged", async () => {
   await withRoutes(async (base) => {
     for (const status of ["pending", "accepted", "dismissed", "superseded"]) {
-      const response = await fetch(`${base}/social/whatsapp/link-reviews?status=${status}`, { headers });
+      const response = await fetch(
+        `${base}/social/whatsapp/link-reviews?status=${status}`,
+        { headers },
+      );
       assert.equal(response.status, 200, status);
       assert.equal(state.calls.at(-1).input.status, status);
     }
-    const invalid = await fetch(`${base}/social/whatsapp/link-reviews?status=undecided`, { headers });
-    assert.equal(invalid.status, 400, "an unknown status must not silently query something else");
+    const invalid = await fetch(
+      `${base}/social/whatsapp/link-reviews?status=undecided`,
+      { headers },
+    );
+    assert.equal(
+      invalid.status,
+      400,
+      "an unknown status must not silently query something else",
+    );
 
     const response = await fetch(
       `${base}/social/whatsapp/link-reviews?cursor=abc123&groupId=g1&status=pending`,
@@ -336,7 +397,9 @@ test("status and cursor are validated and passed through unchanged", async () =>
     assert.equal(state.calls.at(-1).input.workspaceId, "ws");
 
     // An empty groupId is «all groups», not «group called empty».
-    await fetch(`${base}/social/whatsapp/link-reviews?groupId=%20%20`, { headers });
+    await fetch(`${base}/social/whatsapp/link-reviews?groupId=%20%20`, {
+      headers,
+    });
     assert.equal(state.calls.at(-1).input.groupId, undefined);
   });
 });
@@ -351,7 +414,9 @@ test("a failing read is a 500 with a message, never a silent empty page", async 
       },
       set() {},
     });
-    const response = await fetch(`${base}/social/whatsapp/link-reviews`, { headers });
+    const response = await fetch(`${base}/social/whatsapp/link-reviews`, {
+      headers,
+    });
     assert.equal(response.status, 500);
     assert.match((await response.json()).error, /تعذّر/);
     assert.equal(state.logs.length, 1);
@@ -377,7 +442,12 @@ test("bundle member overrides validate their shape and map their errors", async 
       { updates: [{ messageId: "m1", included: true, coverMediaId: " " }] },
       { updates: [{ messageId: "m1", included: true, primaryAd: "true" }] },
       { moveToBundleId: 1, updates: [{ messageId: "m1", included: false }] },
-      { updates: Array.from({ length: 51 }, (_, i) => ({ messageId: `m${i}`, included: true })) },
+      {
+        updates: Array.from({ length: 51 }, (_, i) => ({
+          messageId: `m${i}`,
+          included: true,
+        })),
+      },
     ];
     for (const body of bad) {
       const response = await fetch(url, {
@@ -387,7 +457,11 @@ test("bundle member overrides validate their shape and map their errors", async 
       });
       assert.equal(response.status, 400, JSON.stringify(body).slice(0, 60));
     }
-    assert.equal(state.calls.length, 0, "invalid input must not reach the service");
+    assert.equal(
+      state.calls.length,
+      0,
+      "invalid input must not reach the service",
+    );
 
     // A batch body is an array; `{updates:[...]}` is the only accepted shape.
     const arrayBody = await fetch(url, {
@@ -400,7 +474,12 @@ test("bundle member overrides validate their shape and map their errors", async 
     const ok = await fetch(url, {
       method: "PATCH",
       headers: { ...headers, "x-user": "merchant" },
-      body: JSON.stringify({ updates: [{ messageId: "m1", included: false }, { messageId: "m2", included: true }] }),
+      body: JSON.stringify({
+        updates: [
+          { messageId: "m1", included: false },
+          { messageId: "m2", included: true },
+        ],
+      }),
     });
     assert.equal(ok.status, 200);
     const call = state.calls.at(-1);
@@ -424,7 +503,9 @@ test("bundle member overrides validate their shape and map their errors", async 
       const response = await fetch(url, {
         method: "PATCH",
         headers,
-        body: JSON.stringify({ updates: [{ messageId: "m1", included: false }] }),
+        body: JSON.stringify({
+          updates: [{ messageId: "m1", included: false }],
+        }),
       });
       assert.equal(response.status, status, code);
       assert.equal((await response.json()).code, code);
@@ -434,7 +515,8 @@ test("bundle member overrides validate their shape and map their errors", async 
 
 test("link automation mode is validated, scoped, and ambiguous groups are refused", async () => {
   await withRoutes(async (base) => {
-    const url = (groupId) => `${base}/social/whatsapp/group-selections/${groupId}/link-automation`;
+    const url = (groupId) =>
+      `${base}/social/whatsapp/group-selections/${groupId}/link-automation`;
     for (const body of [
       {},
       { linkAutomation: "automatic" },
@@ -442,15 +524,23 @@ test("link automation mode is validated, scoped, and ambiguous groups are refuse
       { linkAutomation: "manual", instanceName: "   " },
       { linkAutomation: "manual", instanceName: 7 },
     ]) {
-      const response = await fetch(url("g1"), { method: "PATCH", headers, body: JSON.stringify(body) });
+      const response = await fetch(url("g1"), {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify(body),
+      });
       assert.equal(response.status, 400, JSON.stringify(body));
     }
 
     // The group lives on two WhatsApp accounts: updating both would be a guess
     // about which one the merchant meant.
     const selection = (instanceName, overrides = {}) => ({
-      workspaceId: "ws", groupId: "g1", groupJid: "g1@g.us",
-      instanceName, linkAutomation: "auto", ...overrides,
+      workspaceId: "ws",
+      groupId: "g1",
+      groupJid: "g1@g.us",
+      instanceName,
+      linkAutomation: "auto",
+      ...overrides,
     });
     state.selections = [selection("instance-a"), selection("instance-b")];
     let response = await fetch(url("g1"), {
@@ -466,10 +556,16 @@ test("link automation mode is validated, scoped, and ambiguous groups are refuse
     response = await fetch(url("g1"), {
       method: "PATCH",
       headers,
-      body: JSON.stringify({ linkAutomation: "manual", instanceName: "instance-a" }),
+      body: JSON.stringify({
+        linkAutomation: "manual",
+        instanceName: "instance-a",
+      }),
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { groupId: "g1", linkAutomation: "manual" });
+    assert.deepEqual(await response.json(), {
+      groupId: "g1",
+      linkAutomation: "manual",
+    });
 
     // A group with no selection is a 404, not a silent success.
     state.selections = [];
@@ -494,7 +590,11 @@ test("sender policy updates need a sender policy, and a resolvable connection", 
       { groupId: "g1", senderId: "", role: "buyer" },
       { groupId: "g1", senderId: "s1", role: "buyer", instanceName: "  " },
     ]) {
-      const response = await fetch(url, { method: "PATCH", headers, body: JSON.stringify(body) });
+      const response = await fetch(url, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify(body),
+      });
       assert.equal(response.status, 400, JSON.stringify(body));
     }
     assert.equal(state.calls.length, 0);
@@ -519,38 +619,67 @@ test("sender policy updates need a sender policy, and a resolvable connection", 
       { workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" },
       { workspaceId: "ws", instanceName: "instance-b", ownerId: "owner-b" },
     ];
-    state.senders = [{ senderKey: "phone:967777000001", role: "buyer", trust: "normal" }];
+    state.senders = [
+      { senderKey: "phone:967777000001", role: "buyer", trust: "normal" },
+    ];
     response = await fetch(url, {
       method: "PATCH",
       headers,
-      body: JSON.stringify({ groupId: "g1", senderId: "s1", role: "buyer", instanceName: "instance-b" }),
+      body: JSON.stringify({
+        groupId: "g1",
+        senderId: "s1",
+        role: "buyer",
+        instanceName: "instance-b",
+      }),
     });
     assert.equal(response.status, 200);
-    assert.equal(state.calls.at(-1).input.ownerId, "owner-b", "the named account's owner, not the first one");
+    assert.equal(
+      state.calls.at(-1).input.ownerId,
+      "owner-b",
+      "the named account's owner, not the first one",
+    );
 
     // A group with no connection at all is a 404.
     state.connections = [];
     response = await fetch(url, {
       method: "PATCH",
       headers,
-      body: JSON.stringify({ groupId: "g1", senderId: "s1", role: "buyer", instanceName: "instance-a" }),
+      body: JSON.stringify({
+        groupId: "g1",
+        senderId: "s1",
+        role: "buyer",
+        instanceName: "instance-a",
+      }),
     });
     assert.equal(response.status, 404);
 
     // The resolved connection supplies the owner, not the request.
-    state.connections = [{ workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" }];
-    state.senders = [{ senderKey: "phone:967777000001", role: "buyer", trust: "normal" }];
+    state.connections = [
+      { workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" },
+    ];
+    state.senders = [
+      { senderKey: "phone:967777000001", role: "buyer", trust: "normal" },
+    ];
     response = await fetch(url, {
       method: "PATCH",
       headers: { ...headers, "x-user": "merchant" },
-      body: JSON.stringify({ groupId: "g1", senderId: "s1", role: "buyer", instanceName: "instance-a" }),
+      body: JSON.stringify({
+        groupId: "g1",
+        senderId: "s1",
+        role: "buyer",
+        instanceName: "instance-a",
+      }),
     });
     assert.equal(response.status, 200);
     const call = state.calls.at(-1);
     assert.equal(call.operation, "updateSender");
     assert.equal(call.input.ownerId, "owner-a");
     assert.equal(call.input.role, "buyer");
-    assert.equal(call.input.trust, undefined, "an omitted policy must stay unset");
+    assert.equal(
+      call.input.trust,
+      undefined,
+      "an omitted policy must stay unset",
+    );
   });
 });
 
@@ -558,16 +687,26 @@ test("sender listing requires a group and reports an unresolvable connection", a
   await withRoutes(async (base) => {
     let response = await fetch(`${base}/social/whatsapp/senders`, { headers });
     assert.equal(response.status, 400);
-    response = await fetch(`${base}/social/whatsapp/senders?groupId=%20`, { headers });
+    response = await fetch(`${base}/social/whatsapp/senders?groupId=%20`, {
+      headers,
+    });
     assert.equal(response.status, 400);
 
     state.connections = [];
-    response = await fetch(`${base}/social/whatsapp/senders?groupId=g1`, { headers });
+    response = await fetch(`${base}/social/whatsapp/senders?groupId=g1`, {
+      headers,
+    });
     assert.equal(response.status, 404);
 
-    state.connections = [{ workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" }];
-    state.senders = [{ senderKey: "phone:967777000001", role: "supplier", trust: "trusted" }];
-    response = await fetch(`${base}/social/whatsapp/senders?groupId=g1`, { headers });
+    state.connections = [
+      { workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" },
+    ];
+    state.senders = [
+      { senderKey: "phone:967777000001", role: "supplier", trust: "trusted" },
+    ];
+    response = await fetch(`${base}/social/whatsapp/senders?groupId=g1`, {
+      headers,
+    });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { senders: state.senders });
     const call = state.calls.at(-1);
@@ -586,22 +725,36 @@ test("dead letters are listed with a bounded limit and replayed from explicit ke
       assert.equal(response.status, 400, `limit=${limit}`);
     }
     // An empty instance name is a client bug, not «all instances».
-    const blank = await fetch(`${base}/social/whatsapp/webhook-inbox/dead-letters?instanceName=%20`, { headers });
+    const blank = await fetch(
+      `${base}/social/whatsapp/webhook-inbox/dead-letters?instanceName=%20`,
+      { headers },
+    );
     assert.equal(blank.status, 400);
 
     state.deadLetters = [{ deliveryKey: "k1" }];
-    const response = await fetch(`${base}/social/whatsapp/webhook-inbox/dead-letters?limit=10`, { headers });
+    const response = await fetch(
+      `${base}/social/whatsapp/webhook-inbox/dead-letters?limit=10`,
+      { headers },
+    );
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { items: state.deadLetters });
     assert.equal(state.calls.at(-1).input.limit, 10);
 
     // Replay needs an explicit target; an empty body is not «everything».
-    for (const body of [{}, { deliveryKeys: [] }, { deliveryKeys: ["  "] }, { instanceName: "   " }]) {
-      const invalid = await fetch(`${base}/social/whatsapp/webhook-inbox/replay`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-      });
+    for (const body of [
+      {},
+      { deliveryKeys: [] },
+      { deliveryKeys: ["  "] },
+      { instanceName: "   " },
+    ]) {
+      const invalid = await fetch(
+        `${base}/social/whatsapp/webhook-inbox/replay`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        },
+      );
       assert.equal(invalid.status, 400, JSON.stringify(body));
     }
     state.replayResult = { replayed: 2 };
@@ -619,16 +772,34 @@ test("dead letters are listed with a bounded limit and replayed from explicit ke
 
 test("a service failure is a 500 and is logged, never a silent success", async () => {
   await withRoutes(async (base) => {
-    state.selections = [{ workspaceId: "ws", groupId: "g1", groupJid: "g1@g.us", instanceName: "instance-a" }];
-    state.connections = [{ workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" }];
+    state.selections = [
+      {
+        workspaceId: "ws",
+        groupId: "g1",
+        groupJid: "g1@g.us",
+        instanceName: "instance-a",
+      },
+    ];
+    state.connections = [
+      { workspaceId: "ws", instanceName: "instance-a", ownerId: "owner-a" },
+    ];
     state.senders = [];
     // `updateWhatsAppSenderPolicy` returns null when the sender row is gone.
     let response = await fetch(`${base}/social/whatsapp/senders`, {
       method: "PATCH",
       headers,
-      body: JSON.stringify({ groupId: "g1", senderId: "s1", role: "buyer", instanceName: "instance-a" }),
+      body: JSON.stringify({
+        groupId: "g1",
+        senderId: "s1",
+        role: "buyer",
+        instanceName: "instance-a",
+      }),
     });
-    assert.equal(response.status, 404, "a missing sender row is not a successful update");
+    assert.equal(
+      response.status,
+      404,
+      "a missing sender row is not a successful update",
+    );
     assert.match((await response.json()).error, /المُرسل/);
   });
 });

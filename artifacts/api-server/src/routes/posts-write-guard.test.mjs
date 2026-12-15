@@ -22,7 +22,14 @@ const chain = (rows) => ({
 const dbMock = mock.module("@workspace/db", {
   namedExports: {
     db: {
-      select: (fields) => chain(fields?.pageId ? [{ pageId: "page-1" }] : state.currentPost ? [state.currentPost] : []),
+      select: (fields) =>
+        chain(
+          fields?.pageId
+            ? [{ pageId: "page-1" }]
+            : state.currentPost
+              ? [state.currentPost]
+              : [],
+        ),
       insert: () => ({
         values: (values) => {
           if (state.failActivity) throw new Error("simulated activity failure");
@@ -55,18 +62,31 @@ const wsMock = mock.module("../lib/workspace-context.ts", {
   },
 });
 const subscriptionMock = mock.module("../lib/subscriptions.ts", {
-  namedExports: { notifyPostQuotaDenial: async () => {}, notifyQuotaApproaching: async () => {} },
+  namedExports: {
+    notifyPostQuotaDenial: async () => {},
+    notifyQuotaApproaching: async () => {},
+  },
 });
-const verificationMock = mock.module("../lib/product-publication-verification.ts", {
-  namedExports: { saveFacebookVerification: async () => state.savedVerification },
-});
+const verificationMock = mock.module(
+  "../lib/product-publication-verification.ts",
+  {
+    namedExports: {
+      saveFacebookVerification: async () => state.savedVerification,
+    },
+  },
+);
 const eventsMock = mock.module("../lib/post-events.ts", {
-  namedExports: { notifyPostsChanged: () => { state.changed += 1; } },
+  namedExports: {
+    notifyPostsChanged: () => {
+      state.changed += 1;
+    },
+  },
 });
 const domainMock = mock.module("./posts-domain.ts", {
   namedExports: {
     sendPostQuotaError: () => false,
-    normalizePostMediaUrls: (value) => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []),
+    normalizePostMediaUrls: (value) =>
+      Array.isArray(value) ? value.filter((v) => typeof v === "string") : [],
     normalizeClientSettableStatus: (value, fallback) => value ?? fallback,
     postActivityEvents: () => [],
     workspaceMediaIds: async (_ws, ids) => new Set(ids),
@@ -75,7 +95,9 @@ const domainMock = mock.module("./posts-domain.ts", {
   },
 });
 const metaMock = mock.module("../lib/meta-publishing.ts", {
-  namedExports: { verifyFacebookPublishStatus: async () => state.verification ?? ({}) },
+  namedExports: {
+    verifyFacebookPublishStatus: async () => state.verification ?? {},
+  },
 });
 const publishMock = mock.module("../lib/post-publish.ts", {
   namedExports: {
@@ -87,7 +109,11 @@ const publishMock = mock.module("../lib/post-publish.ts", {
 const recoveryMock = mock.module("../lib/post-publish-recovery.ts", {
   namedExports: {
     STALE_PUBLISHING_AFTER_MS: 3_600_000,
-    reconcileInterruptedPublish: () => ({ fullyPublished: false, publishResults: {}, error: null }),
+    reconcileInterruptedPublish: () => ({
+      fullyPublished: false,
+      publishResults: {},
+      error: null,
+    }),
   },
 });
 const activityMock = mock.module("../lib/post-activity.ts", {
@@ -95,22 +121,37 @@ const activityMock = mock.module("../lib/post-activity.ts", {
 });
 
 test.after(() => {
-  for (const m of [dbMock, authMock, wsMock, subscriptionMock, verificationMock, eventsMock, domainMock, metaMock, publishMock, recoveryMock, activityMock]) {
+  for (const m of [
+    dbMock,
+    authMock,
+    wsMock,
+    subscriptionMock,
+    verificationMock,
+    eventsMock,
+    domainMock,
+    metaMock,
+    publishMock,
+    recoveryMock,
+    activityMock,
+  ]) {
     m.restore();
   }
 });
 
-const [{ default: postsWriteRouter }, { default: postsPublishingRouter }] = await Promise.all([
-  import("./posts-write.ts"),
-  import("./posts-publishing.ts"),
-]);
+const [{ default: postsWriteRouter }, { default: postsPublishingRouter }] =
+  await Promise.all([
+    import("./posts-write.ts"),
+    import("./posts-publishing.ts"),
+  ]);
 
 const app = express();
 app.use(express.json());
 app.use("/api", postsWriteRouter);
 app.use("/api", postsPublishingRouter);
 const server = app.listen(0, "127.0.0.1");
-await new Promise((resolve) => {server.once("listening", resolve)});
+await new Promise((resolve) => {
+  server.once("listening", resolve);
+});
 const base = `http://127.0.0.1:${server.address().port}/api`;
 test.after(() => server.close());
 
@@ -126,7 +167,10 @@ test("PATCH refuses content edits once any channel is published", async () => {
     sourceType: "manual",
     mediaUrls: ["m1"],
     metadata: {},
-    publishResults: { facebook: { status: "published" }, instagram: { status: "failed" } },
+    publishResults: {
+      facebook: { status: "published" },
+      instagram: { status: "failed" },
+    },
     scheduledAt: null,
   };
   const res = await fetch(`${base}/posts/p1`, {
@@ -193,14 +237,30 @@ test("POST /posts/:id/publish refuses draft and review posts before claiming", a
   }
 });
 
- test("Facebook verification remains successful if the activity record fails after saving", async () => {
-  state.currentPost = { id: "p-verify", workspaceId: "ws-1", status: "failed", channels: ["facebook"], publishResults: { facebook: { status: "unknown" } }, updatedAt: new Date() };
-  state.savedVerification = { ...state.currentPost, status: "published", publishResults: { facebook: { status: "published", postId: "remote" } } };
-  state.verification = { status: "found", result: { status: "published", postId: "remote", url: null } };
+test("Facebook verification remains successful if the activity record fails after saving", async () => {
+  state.currentPost = {
+    id: "p-verify",
+    workspaceId: "ws-1",
+    status: "failed",
+    channels: ["facebook"],
+    publishResults: { facebook: { status: "unknown" } },
+    updatedAt: new Date(),
+  };
+  state.savedVerification = {
+    ...state.currentPost,
+    status: "published",
+    publishResults: { facebook: { status: "published", postId: "remote" } },
+  };
+  state.verification = {
+    status: "found",
+    result: { status: "published", postId: "remote", url: null },
+  };
   state.failActivity = true;
   state.changed = 0;
   try {
-    const response = await fetch(`${base}/posts/p-verify/verify-facebook`, { method: "POST" });
+    const response = await fetch(`${base}/posts/p-verify/verify-facebook`, {
+      method: "POST",
+    });
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.status, "found");

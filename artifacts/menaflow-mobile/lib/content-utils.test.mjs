@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { publishReasonLabel, canVerifyFacebookOutcome, publishChannelOutcomeReason } = await import("./content-utils.ts");
+const {
+  publishReasonLabel,
+  canVerifyFacebookOutcome,
+  publishChannelOutcomeReason,
+} = await import("./content-utils.ts");
 
 test("publishReasonLabel returns null for non-string reasons and passes through Arabic server messages", () => {
   assert.equal(publishReasonLabel(undefined), null);
   assert.equal(publishReasonLabel(null), null);
   assert.equal(publishReasonLabel(42), null);
-  assert.equal(publishReasonLabel("تعذّر الاتصال بالخادم."), "تعذّر الاتصال بالخادم.");
+  assert.equal(
+    publishReasonLabel("تعذّر الاتصال بالخادم."),
+    "تعذّر الاتصال بالخادم.",
+  );
 });
 
 test("publishReasonLabel explains every post readiness and write-lock code in Arabic", () => {
@@ -38,29 +45,53 @@ test("publishReasonLabel warns about duplicate-post risk on uncertain outcomes",
     "META_GRAPH_NETWORK_FAILED:media_publish",
   ]) {
     const label = publishReasonLabel(code);
-    assert.match(label, /تحقّق|تجنب|تكرار|مكرر/, `expected duplicate-risk guidance for ${code}: ${label}`);
-    assert.doesNotMatch(label, /^تعذّر النشر على هذه المنصة\. تحقق من اتصال الحساب/);
+    assert.match(
+      label,
+      /تحقّق|تجنب|تكرار|مكرر/,
+      `expected duplicate-risk guidance for ${code}: ${label}`,
+    );
+    assert.doesNotMatch(
+      label,
+      /^تعذّر النشر على هذه المنصة\. تحقق من اتصال الحساب/,
+    );
   }
 });
 
 test("publishReasonLabel distinguishes Meta reconnect, permission, and quota actions", () => {
   assert.match(publishReasonLabel("META_ACCOUNT_NOT_CONNECTED"), /اربط حساب/);
-  assert.match(publishReasonLabel("META_ACCESS_TOKEN_EXPIRED"), /انتهت صلاحية ربط حساب Meta/);
   assert.match(
-    publishReasonLabel("META_PUBLISH_PERMISSION_MISSING:instagram_content_publish"),
+    publishReasonLabel("META_ACCESS_TOKEN_EXPIRED"),
+    /انتهت صلاحية ربط حساب Meta/,
+  );
+  assert.match(
+    publishReasonLabel(
+      "META_PUBLISH_PERMISSION_MISSING:instagram_content_publish",
+    ),
     /يفتقد إذن النشر المطلوب/,
   );
-  assert.match(publishReasonLabel("META_PERMISSIONS_UNVERIFIED"), /لم يتم التحقق من صلاحيات/);
-  assert.match(publishReasonLabel("SUBSCRIPTION_LIMIT_REACHED:posts"), /حد المنشورات الشهري/);
-  assert.match(publishReasonLabel("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"), /الحد الشهري المتاح/);
+  assert.match(
+    publishReasonLabel("META_PERMISSIONS_UNVERIFIED"),
+    /لم يتم التحقق من صلاحيات/,
+  );
+  assert.match(
+    publishReasonLabel("SUBSCRIPTION_LIMIT_REACHED:posts"),
+    /حد المنشورات الشهري/,
+  );
+  assert.match(
+    publishReasonLabel("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"),
+    /الحد الشهري المتاح/,
+  );
 });
 
 test("publishReasonLabel explains public media URL requirements for Instagram", () => {
-  assert.match(publishReasonLabel("PUBLIC_MEDIA_BASE_URL_REQUIRED"), /MENA_PUBLIC_MEDIA_BASE_URL/);
+  assert.match(
+    publishReasonLabel("PUBLIC_MEDIA_BASE_URL_REQUIRED"),
+    /MENA_PUBLIC_MEDIA_BASE_URL/,
+  );
   assert.match(publishReasonLabel("PUBLIC_MEDIA_URL_MUST_USE_HTTPS"), /HTTPS/);
 });
 
- test("Facebook verification is offered only for uncertain failed posts", () => {
+test("Facebook verification is offered only for uncertain failed posts", () => {
   for (const channel of ["unknown", "publishing"]) {
     assert.equal(canVerifyFacebookOutcome("failed", channel), true);
     assert.equal(canVerifyFacebookOutcome("publishing", channel), false);
@@ -71,13 +102,40 @@ test("publishReasonLabel explains public media URL requirements for Instagram", 
 
 test("uncertain outcomes never suggest a blind retry even for network errors", () => {
   for (const marker of ["unknown", "publishing"]) {
-    assert.match(publishChannelOutcomeReason("failed", marker, "facebook", "META_GRAPH_NETWORK_FAILED:media_creation"), /قبل إعادة المحاولة لتجنب التكرار/);
-    assert.match(publishChannelOutcomeReason("failed", marker, "instagram", "META_GRAPH_NETWORK_FAILED:media_creation"), /يدويًا/);
+    assert.match(
+      publishChannelOutcomeReason(
+        "failed",
+        marker,
+        "facebook",
+        "META_GRAPH_NETWORK_FAILED:media_creation",
+      ),
+      /قبل إعادة المحاولة لتجنب التكرار/,
+    );
+    assert.match(
+      publishChannelOutcomeReason(
+        "failed",
+        marker,
+        "instagram",
+        "META_GRAPH_NETWORK_FAILED:media_creation",
+      ),
+      /يدويًا/,
+    );
   }
-  assert.match(publishChannelOutcomeReason("failed", "failed", "facebook", "META_ACCOUNT_NOT_CONNECTED"), /اربط/);
+  assert.match(
+    publishChannelOutcomeReason(
+      "failed",
+      "failed",
+      "facebook",
+      "META_ACCOUNT_NOT_CONNECTED",
+    ),
+    /اربط/,
+  );
 });
 
 test("explains Instagram aspect ratio rejection and temporary storage failure", () => {
-  assert.match(publishReasonLabel("The aspect ratio is not supported."), /أبعاد/);
+  assert.match(
+    publishReasonLabel("The aspect ratio is not supported."),
+    /أبعاد/,
+  );
   assert.match(publishReasonLabel("SUPABASE_STORAGE_READ_HTTP_503"), /مؤقت/);
 });

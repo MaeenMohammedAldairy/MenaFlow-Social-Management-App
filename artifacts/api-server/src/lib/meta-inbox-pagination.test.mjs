@@ -17,6 +17,8 @@ test("Meta inbox cursors preserve timestamp and ID tie-breaker", () => {
 test("Meta inbox cursors reject malformed payloads", () => {
   assert.throws(() => parseMetaInboxCursor("not-base64-json"));
   assert.throws(() =>
-    parseMetaInboxCursor(Buffer.from('{"occurredAt":"bad","id":"x"}').toString("base64url")),
+    parseMetaInboxCursor(
+      Buffer.from('{"occurredAt":"bad","id":"x"}').toString("base64url"),
+    ),
   );
 });

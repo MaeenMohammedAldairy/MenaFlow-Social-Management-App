@@ -20,7 +20,8 @@ import test from "node:test";
  * - A backup script that writes to `/tmp` produces backups a restart erases.
  */
 
-const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const read = (path) =>
+  readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 function sourceFiles(directory) {
   const root = new URL(`../${directory}/`, import.meta.url).pathname;
@@ -51,7 +52,11 @@ test("the image, corepack and CI all build with the same pnpm", () => {
     ciPnpm,
     `Dockerfile pins pnpm ${imagePnpm} but CI pins ${ciPnpm}; a mismatch rewrites pnpm-lock.yaml inside the image`,
   );
-  assert.equal(pkg.packageManager, `pnpm@${ciPnpm}`, "corepack packageManager must match CI");
+  assert.equal(
+    pkg.packageManager,
+    `pnpm@${ciPnpm}`,
+    "corepack packageManager must match CI",
+  );
 });
 
 test("workspace install policy never strips platform native binaries", () => {
@@ -63,7 +68,11 @@ test("workspace install policy never strips platform native binaries", () => {
   );
   const pkg = JSON.parse(read("package.json"));
   for (const dep of Object.keys(pkg.devDependencies ?? {})) {
-    assert.doesNotMatch(dep, /^@(esbuild|rollup)\/.+-/, "host-specific native binary must not be forced at root");
+    assert.doesNotMatch(
+      dep,
+      /^@(esbuild|rollup)\/.+-/,
+      "host-specific native binary must not be forced at root",
+    );
   }
 });
 
@@ -77,13 +86,20 @@ test("no runtime or operational script reads undocumented .env2 files", () => {
     "lib/db/drizzle.config.ts",
   ];
   for (const file of files) {
-    assert.ok(!read(file).includes(".env2"), `${file} still reads undocumented .env2`);
+    assert.ok(
+      !read(file).includes(".env2"),
+      `${file} still reads undocumented .env2`,
+    );
   }
 });
 
 test("the image runs what the repository builds, from the path the code resolves", () => {
   const dockerfile = read("Dockerfile");
-  assert.match(dockerfile, /pnpm run typecheck/, "the image must type-check before bundling");
+  assert.match(
+    dockerfile,
+    /pnpm run typecheck/,
+    "the image must type-check before bundling",
+  );
   assert.match(dockerfile, /--filter @workspace\/api-server run build/);
   // app.ts resolves the owner console as ../../owner-console/dist from dist/index.mjs.
   assert.match(dockerfile, /artifacts\/owner-console\/dist/);
@@ -106,20 +122,34 @@ test("the production env example only names variables the code reads", () => {
   // Every source file that reads configuration, not a hand-picked subset: the
   // point of this check is to catch a rename in a file nobody thought of.
   const code = sourceFiles("artifacts/api-server/src")
-    .concat(["lib/db/src/index.ts", "scripts/db-backup.mjs", "artifacts/api-server/build.mjs"])
+    .concat([
+      "lib/db/src/index.ts",
+      "scripts/db-backup.mjs",
+      "artifacts/api-server/build.mjs",
+    ])
     .map(read)
     .join("\n");
-  const names = [...env.matchAll(/^([A-Z_][A-Z0-9_]*)=/gm)].map((match) => match[1]);
+  const names = [...env.matchAll(/^([A-Z_][A-Z0-9_]*)=/gm)].map(
+    (match) => match[1],
+  );
   assert.ok(names.length >= 30, `only ${names.length} variables documented`);
   // Compose-only and client-only names are read by compose or the mobile build.
   const external = new Set([
-    "API_PORT", "EVOLUTION_PORT", "EVOLUTION_IMAGE", "EVOLUTION_PUBLIC_URL",
-    "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", "MENAFLOW_WORKER_LOCK_KEY",
+    "API_PORT",
+    "EVOLUTION_PORT",
+    "EVOLUTION_IMAGE",
+    "EVOLUTION_PUBLIC_URL",
+    "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+    "MENAFLOW_WORKER_LOCK_KEY",
   ]);
   const unknown = names.filter(
     (name) => !external.has(name) && !code.includes(name),
   );
-  assert.deepEqual(unknown, [], "these variables are documented but no code reads them");
+  assert.deepEqual(
+    unknown,
+    [],
+    "these variables are documented but no code reads them",
+  );
 });
 
 test("compose runs exactly one queue driver and no database it cannot reach", () => {
@@ -127,17 +157,33 @@ test("compose runs exactly one queue driver and no database it cannot reach", ()
   const apiServices = [...compose.matchAll(/^\s{2}(\w+):\s*$/gm)]
     .map((match) => match[1])
     .filter((name) => name === "api");
-  assert.equal(apiServices.length, 1, "one api service, never a replica: queues are in-process");
-  assert.match(compose, /stop_grace_period/, "shutdown must be allowed to release the queue lock");
+  assert.equal(
+    apiServices.length,
+    1,
+    "one api service, never a replica: queues are in-process",
+  );
+  assert.match(
+    compose,
+    /stop_grace_period/,
+    "shutdown must be allowed to release the queue lock",
+  );
   // lib/db refuses non-Supabase hosts; a compose Postgres would pass health
   // checks and then fail every query, so it must not be offered.
-  assert.doesNotMatch(compose, /image:\s*postgres:/, "the database is managed at Supabase");
+  assert.doesNotMatch(
+    compose,
+    /image:\s*postgres:/,
+    "the database is managed at Supabase",
+  );
   assert.match(
     compose,
     /127\.0\.0\.1:\$\{EVOLUTION_PORT/,
     "the WhatsApp bridge must not be published on all interfaces",
   );
-  assert.match(compose, /evolution_instances:/, "Evolution state must live in a named volume");
+  assert.match(
+    compose,
+    /evolution_instances:/,
+    "Evolution state must live in a named volume",
+  );
 });
 
 test("every file the contract test reads is actually committed", () => {
@@ -145,7 +191,9 @@ test("every file the contract test reads is actually committed", () => {
   // single `!.env.example` exception, so `.env.production.example` existed on the
   // author's machine, was never committed, and this file's own env check failed
   // in CI while passing locally. A template nobody can clone is not a template.
-  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n");
+  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split(
+    "\n",
+  );
   for (const path of [
     "Dockerfile",
     "compose.yml",
@@ -155,7 +203,10 @@ test("every file the contract test reads is actually committed", () => {
     "scripts/db-backup.mjs",
     "vercel.json",
   ]) {
-    assert.ok(tracked.includes(path), `${path} must be committed, not only present locally`);
+    assert.ok(
+      tracked.includes(path),
+      `${path} must be committed, not only present locally`,
+    );
   }
 });
 
@@ -172,11 +223,15 @@ test("Vercel web config lives at the repository root and never routes crons into
   // valid ONLY if /api/* is proxied to the external API before the SPA fallback.
   if (Array.isArray(vercel.crons) && vercel.crons.length > 0) {
     const apiRewriteIndex = vercel.rewrites.findIndex(
-      (rule) => rule.source.startsWith("/api/") && /^https:\/\//.test(rule.destination),
+      (rule) =>
+        rule.source.startsWith("/api/") && /^https:\/\//.test(rule.destination),
     );
-    const spaFallbackIndex = vercel.rewrites.findIndex((rule) => rule.destination === "/" && rule.source.includes(".*"));
+    const spaFallbackIndex = vercel.rewrites.findIndex(
+      (rule) => rule.destination === "/" && rule.source.includes(".*"),
+    );
     assert.ok(
-      apiRewriteIndex >= 0 && (spaFallbackIndex < 0 || apiRewriteIndex < spaFallbackIndex),
+      apiRewriteIndex >= 0 &&
+        (spaFallbackIndex < 0 || apiRewriteIndex < spaFallbackIndex),
       "Vercel crons targeting /api/internal/worker-tick require an /api/* HTTPS rewrite ahead of the SPA fallback",
     );
   }
@@ -187,7 +242,10 @@ test("the database module still refuses non-Supabase hosts outside tests and exp
   const index = read("lib/db/src/index.ts");
   assert.match(connectionUrl, /supabase\\.co/);
   assert.match(connectionUrl, /pooler\\.supabase\\.com/);
-  assert.match(connectionUrl, /MENA_ALLOW_LOCAL_DB must not be enabled in production/);
+  assert.match(
+    connectionUrl,
+    /MENA_ALLOW_LOCAL_DB must not be enabled in production/,
+  );
   assert.match(index, /assertAllowedDatabaseUrl\(databaseUrl\)/);
 });
 

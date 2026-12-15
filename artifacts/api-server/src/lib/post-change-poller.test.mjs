@@ -13,10 +13,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import {
-  installDrizzleMock,
-  installFakeDb,
-} from "./test-support/fake-db.mjs";
+import { installDrizzleMock, installFakeDb } from "./test-support/fake-db.mjs";
 import { postRow } from "./test-support/post-rows.mjs";
 
 await installDrizzleMock();
@@ -52,10 +49,16 @@ const snapshot = (ownerId, workspaceId, total, latest) => ({
 });
 
 /** Let every already-scheduled microtask and immediate run. */
-const flush = () => new Promise((resolve) => {setImmediate(resolve)});
+const flush = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 test("the first read is a baseline and reports nothing", () => {
-  assert.deepEqual(diffPostChangeSnapshots(null, [snapshot("o1", "w1", 3, "t1")]), []);
+  assert.deepEqual(
+    diffPostChangeSnapshots(null, [snapshot("o1", "w1", 3, "t1")]),
+    [],
+  );
 });
 
 test("an unchanged read reports nothing", () => {
@@ -71,9 +74,7 @@ test("an unchanged read reports nothing", () => {
 });
 
 test("a post added or removed is a change to both keys of its group", () => {
-  const previous = new Map([
-    ["o1\u0000w1", snapshot("o1", "w1", 3, "t1")],
-  ]);
+  const previous = new Map([["o1\u0000w1", snapshot("o1", "w1", 3, "t1")]]);
   assert.deepEqual(
     diffPostChangeSnapshots(previous, [snapshot("o1", "w1", 4, "t1")]).sort(),
     ["o1", "w1"],
@@ -108,9 +109,7 @@ test("a group that lost its last post counts as changed", () => {
 });
 
 test("a group that appeared after the baseline counts as changed", () => {
-  const previous = new Map([
-    ["o1\u0000w1", snapshot("o1", "w1", 1, "t1")],
-  ]);
+  const previous = new Map([["o1\u0000w1", snapshot("o1", "w1", 1, "t1")]]);
   assert.deepEqual(
     diffPostChangeSnapshots(previous, [
       snapshot("o1", "w1", 1, "t1"),
@@ -137,9 +136,7 @@ test("only the groups that moved are reported, and each key once", () => {
 });
 
 test("the same owner in two workspaces is two groups", () => {
-  const previous = new Map([
-    ["o1\u0000w1", snapshot("o1", "w1", 1, "t1")],
-  ]);
+  const previous = new Map([["o1\u0000w1", snapshot("o1", "w1", 1, "t1")]]);
   // The newer workspace has the same owner, a different workspace id and the
   // same numbers: it must still be seen as a new group.
   assert.deepEqual(
@@ -182,7 +179,9 @@ test("snapshots are read per owner and workspace", async () => {
   const rows = await readPostChangeSnapshots();
 
   assert.deepEqual(
-    rows.sort((left, right) => left.workspaceId.localeCompare(right.workspaceId)),
+    rows.sort((left, right) =>
+      left.workspaceId.localeCompare(right.workspaceId),
+    ),
     [
       snapshot("o1", "w1", 3, "2026-12-03T11:30:00.000Z"),
       snapshot("o2", "w2", 1, "2026-12-02T08:00:00.000Z"),
@@ -348,7 +347,8 @@ test("one poller serves every open stream and stops with the last of them", asyn
   );
   const releaseFirst = retainPostChangePoller();
   const releaseSecond = retainPostChangePoller();
-  const reads = () => db.state.log.filter((entry) => entry.op === "select").length;
+  const reads = () =>
+    db.state.log.filter((entry) => entry.op === "select").length;
   db.state.log.length = 0;
 
   try {
@@ -403,7 +403,10 @@ test("a stream that connects later starts from a fresh baseline", async () => {
       await flush();
       mock.timers.tick(POST_CHANGE_POLL_INTERVAL_MS);
       await flush();
-      assert.equal(db.state.log.filter((entry) => entry.op === "select").length, 2);
+      assert.equal(
+        db.state.log.filter((entry) => entry.op === "select").length,
+        2,
+      );
       assert.deepEqual(
         notified,
         [],

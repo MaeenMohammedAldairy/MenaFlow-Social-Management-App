@@ -59,14 +59,18 @@ test("requires an explicit public HTTPS webhook URL in production", () => {
     () =>
       assert.throws(
         () => whatsappWebhookUrl(),
-        (error) => error instanceof EvolutionApiError &&
+        (error) =>
+          error instanceof EvolutionApiError &&
           error.message === "WHATSAPP_WEBHOOK_URL_REQUIRED",
       ),
   );
 });
 
 test("rejects local or non-HTTPS webhook URLs in production", () => {
-  for (const value of ["http://hooks.example.com/callback", "https://localhost/callback"]) {
+  for (const value of [
+    "http://hooks.example.com/callback",
+    "https://localhost/callback",
+  ]) {
     withEnvironment(
       {
         NODE_ENV: "production",
@@ -75,7 +79,8 @@ test("rejects local or non-HTTPS webhook URLs in production", () => {
       () =>
         assert.throws(
           () => whatsappWebhookUrl(),
-          (error) => error instanceof EvolutionApiError &&
+          (error) =>
+            error instanceof EvolutionApiError &&
             error.message === "WHATSAPP_WEBHOOK_URL_INVALID",
         ),
     );
@@ -86,7 +91,8 @@ test("accepts a configured public HTTPS webhook URL in production", () => {
   withEnvironment(
     {
       NODE_ENV: "production",
-      WHATSAPP_EVOLUTION_WEBHOOK_URL: "https://api.example.com/api/social/whatsapp/webhook",
+      WHATSAPP_EVOLUTION_WEBHOOK_URL:
+        "https://api.example.com/api/social/whatsapp/webhook",
     },
     () =>
       assert.equal(
@@ -163,10 +169,7 @@ test("production webhook verification never accepts the Evolution admin key as t
       WHATSAPP_EVOLUTION_API_KEY: "evolution-admin-key",
     },
     () => {
-      assert.equal(
-        resolveWhatsAppWebhookSecret(),
-        "dedicated-webhook-secret",
-      );
+      assert.equal(resolveWhatsAppWebhookSecret(), "dedicated-webhook-secret");
       assert.equal(
         verifyWhatsAppWebhookSecret("dedicated-webhook-secret"),
         true,
@@ -309,13 +312,17 @@ test("requires HTTPS for Evolution in production but allows HTTP in development"
     process.env.WHATSAPP_EVOLUTION_API_KEY = "test-api-key";
     await assert.rejects(
       evolutionRequest("instance/state"),
-      (error) => error instanceof EvolutionApiError &&
+      (error) =>
+        error instanceof EvolutionApiError &&
         error.statusCode === 503 &&
         error.message === "EVOLUTION_API_URL_INVALID",
     );
 
     // Docker Compose internal service hostname and loopback are permitted over HTTP in production.
-    for (const internalBase of ["http://evolution:8080", "http://127.0.0.1:8082"]) {
+    for (const internalBase of [
+      "http://evolution:8080",
+      "http://127.0.0.1:8082",
+    ]) {
       process.env.WHATSAPP_EVOLUTION_BASE_URL = internalBase;
       let requestedInternalUrl;
       globalThis.fetch = async (url) => {
@@ -328,7 +335,10 @@ test("requires HTTPS for Evolution in production but allows HTTP in development"
       assert.deepEqual(await evolutionRequest("instance/state"), {
         connected: true,
       });
-      assert.equal(requestedInternalUrl.toString(), `${internalBase}/instance/state`);
+      assert.equal(
+        requestedInternalUrl.toString(),
+        `${internalBase}/instance/state`,
+      );
     }
 
     process.env.NODE_ENV = "development";
@@ -344,7 +354,10 @@ test("requires HTTPS for Evolution in production but allows HTTP in development"
     assert.deepEqual(await evolutionRequest("instance/state"), {
       connected: true,
     });
-    assert.equal(requestedUrl.toString(), "http://evolution.example/instance/state");
+    assert.equal(
+      requestedUrl.toString(),
+      "http://evolution.example/instance/state",
+    );
   } finally {
     globalThis.fetch = originalFetch;
     for (const [key, value] of previous) {
@@ -362,7 +375,8 @@ test("maps missing Evolution configuration and failed responses to typed errors"
     delete process.env.WHATSAPP_EVOLUTION_API_KEY;
     await assert.rejects(
       evolutionRequest("instance/create"),
-      (error) => error instanceof EvolutionApiError &&
+      (error) =>
+        error instanceof EvolutionApiError &&
         error.statusCode === 503 &&
         error.message === "EVOLUTION_API_NOT_CONFIGURED",
     );
@@ -372,7 +386,8 @@ test("maps missing Evolution configuration and failed responses to typed errors"
     globalThis.fetch = async () => new Response("not found", { status: 404 });
     await assert.rejects(
       evolutionRequest("instance/missing"),
-      (error) => error instanceof EvolutionApiError &&
+      (error) =>
+        error instanceof EvolutionApiError &&
         error.statusCode === 404 &&
         error.message === "EVOLUTION_INSTANCE_NOT_FOUND",
     );
@@ -415,7 +430,8 @@ test("rejects Evolution response bodies above their byte limit", async () => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await assert.rejects(
         evolutionRequest("instance/state", {}, 15_000, 8),
-        (error) => error instanceof EvolutionApiError &&
+        (error) =>
+          error instanceof EvolutionApiError &&
           error.statusCode === 502 &&
           error.message === "EVOLUTION_API_RESPONSE_TOO_LARGE",
       );
@@ -445,7 +461,8 @@ test("maps timed-out Evolution requests to a gateway timeout", async () => {
       new Promise((_resolve, reject) => {
         options.signal.addEventListener(
           "abort",
-          () => reject(new DOMException("The operation timed out", "TimeoutError")),
+          () =>
+            reject(new DOMException("The operation timed out", "TimeoutError")),
           { once: true },
         );
       });
@@ -485,7 +502,8 @@ test("propagates caller cancellation without converting it to an Evolution error
       return new Promise((_resolve, reject) => {
         options.signal.addEventListener(
           "abort",
-          () => reject(new DOMException("The operation was aborted", "AbortError")),
+          () =>
+            reject(new DOMException("The operation was aborted", "AbortError")),
           { once: true },
         );
       });
@@ -496,7 +514,9 @@ test("propagates caller cancellation without converting it to an Evolution error
       { signal: controller.signal },
       120_000,
     );
-    await new Promise((resolve) => {setImmediate(resolve)});
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     controller.abort();
     await assert.rejects(
       request,
@@ -624,6 +644,9 @@ test("accepts an empty successful Evolution delete response", async () => {
 test("allows deleting a legacy instance only when its database owner is unique", () => {
   assert.equal(isExclusiveWhatsAppInstance("owner-a", ["owner-a"]), true);
   assert.equal(isExclusiveWhatsAppInstance("owner-a", ["owner-b"]), false);
-  assert.equal(isExclusiveWhatsAppInstance("owner-a", ["owner-a", "owner-b"]), false);
+  assert.equal(
+    isExclusiveWhatsAppInstance("owner-a", ["owner-a", "owner-b"]),
+    false,
+  );
   assert.equal(isExclusiveWhatsAppInstance("owner-a", []), false);
 });

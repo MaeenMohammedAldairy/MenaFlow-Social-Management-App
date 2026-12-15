@@ -18,8 +18,14 @@ import {
 } from "./inbound-delivery-log-policy.ts";
 
 test("the retention window defaults to seven days", () => {
-  assert.equal(DEFAULT_INBOUND_WEBHOOK_EVENT_RETENTION_MS, 7 * 24 * 60 * 60 * 1000);
-  assert.equal(resolveInboundWebhookEventRetentionMs({}), DEFAULT_INBOUND_WEBHOOK_EVENT_RETENTION_MS);
+  assert.equal(
+    DEFAULT_INBOUND_WEBHOOK_EVENT_RETENTION_MS,
+    7 * 24 * 60 * 60 * 1000,
+  );
+  assert.equal(
+    resolveInboundWebhookEventRetentionMs({}),
+    DEFAULT_INBOUND_WEBHOOK_EVENT_RETENTION_MS,
+  );
   assert.equal(
     resolveInboundWebhookEventRetentionMs({
       INBOUND_WEBHOOK_EVENT_RETENTION_MS: "",
@@ -126,21 +132,29 @@ test("the record interval defaults to a minute and is floored at a second", () =
   assert.equal(MIN_INBOUND_WEBHOOK_RECORD_INTERVAL_MS, 1_000);
   assert.equal(resolveInboundWebhookRecordIntervalMs({}), 60_000);
   assert.equal(
-    resolveInboundWebhookRecordIntervalMs({ INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "0" }),
+    resolveInboundWebhookRecordIntervalMs({
+      INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "0",
+    }),
     60_000,
   );
   assert.equal(
-    resolveInboundWebhookRecordIntervalMs({ INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "abc" }),
+    resolveInboundWebhookRecordIntervalMs({
+      INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "abc",
+    }),
     60_000,
   );
   // A value below the floor is clamped, not defaulted: an operator who asks for
   // a tighter throttle gets the tightest one that still throttles.
   assert.equal(
-    resolveInboundWebhookRecordIntervalMs({ INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "10" }),
+    resolveInboundWebhookRecordIntervalMs({
+      INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "10",
+    }),
     1_000,
   );
   assert.equal(
-    resolveInboundWebhookRecordIntervalMs({ INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "5000" }),
+    resolveInboundWebhookRecordIntervalMs({
+      INBOUND_WEBHOOK_RECORD_INTERVAL_MS: "5000",
+    }),
     5_000,
   );
 });
@@ -167,7 +181,11 @@ test("the throttle key separates instances, accounts and outcomes", () => {
     inboundWebhookThrottleKey(base),
   );
   assert.notEqual(
-    inboundWebhookThrottleKey({ ...base, platform: null, accountId: "100105546131276" }),
+    inboundWebhookThrottleKey({
+      ...base,
+      platform: null,
+      accountId: "100105546131276",
+    }),
     inboundWebhookThrottleKey(base),
   );
 });
@@ -180,10 +198,22 @@ test("an accepted outcome is written once per interval, not once per event", () 
     intervalMs: 60_000,
     lastRecorded,
   };
-  assert.equal(shouldRecordInboundWebhookAttempt({ ...attempt, now: 1_000 }), true);
-  assert.equal(shouldRecordInboundWebhookAttempt({ ...attempt, now: 2_000 }), false);
-  assert.equal(shouldRecordInboundWebhookAttempt({ ...attempt, now: 60_999 }), false);
-  assert.equal(shouldRecordInboundWebhookAttempt({ ...attempt, now: 61_000 }), true);
+  assert.equal(
+    shouldRecordInboundWebhookAttempt({ ...attempt, now: 1_000 }),
+    true,
+  );
+  assert.equal(
+    shouldRecordInboundWebhookAttempt({ ...attempt, now: 2_000 }),
+    false,
+  );
+  assert.equal(
+    shouldRecordInboundWebhookAttempt({ ...attempt, now: 60_999 }),
+    false,
+  );
+  assert.equal(
+    shouldRecordInboundWebhookAttempt({ ...attempt, now: 61_000 }),
+    true,
+  );
   assert.equal(lastRecorded.size, 1);
 });
 

@@ -3,8 +3,16 @@ import test from "node:test";
 import { planWhatsAppGroupIdentityBackfill } from "./whatsapp-group-identity-migration.mjs";
 
 const connections = [
-  { workspace_id: "workspace-a", owner_id: "owner-a", instance_name: "instance-a" },
-  { workspace_id: "workspace-b", owner_id: "owner-b", instance_name: "instance-b" },
+  {
+    workspace_id: "workspace-a",
+    owner_id: "owner-a",
+    instance_name: "instance-a",
+  },
+  {
+    workspace_id: "workspace-b",
+    owner_id: "owner-b",
+    instance_name: "instance-b",
+  },
 ];
 
 function row(overrides = {}) {
@@ -87,14 +95,24 @@ test("does not merge JIDs or workspaces with similar values", () => {
   const plan = planWhatsAppGroupIdentityBackfill(
     [
       row(),
-      row({ source_row_id: "other-instance", instance_name: "instance-b", workspace_id: "workspace-b", owner_id: "owner-b" }),
-      row({ source_row_id: "other-jid", group_jid: "120363000000000001@g.us " }),
+      row({
+        source_row_id: "other-instance",
+        instance_name: "instance-b",
+        workspace_id: "workspace-b",
+        owner_id: "owner-b",
+      }),
+      row({
+        source_row_id: "other-jid",
+        group_jid: "120363000000000001@g.us ",
+      }),
     ],
     connections,
   );
 
   assert.equal(plan.identities.length, 3);
-  assert.ok(plan.identities.some(({ groupJid }) => groupJid.endsWith("@g.us ")));
+  assert.ok(
+    plan.identities.some(({ groupJid }) => groupJid.endsWith("@g.us ")),
+  );
 });
 
 test("produces the same exact-match plan on retry", () => {

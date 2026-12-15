@@ -34,7 +34,10 @@ test("no webhook configured means silently disabled", async () => {
   const calls = [];
   const notify = createOwnerAlertNotifier({ fetchImpl: fakeFetch(calls) });
   assert.equal(await notify(critical, {}), "disabled");
-  assert.equal(await notify(critical, { MENA_OWNER_ALERT_WEBHOOK_URL: "   " }), "disabled");
+  assert.equal(
+    await notify(critical, { MENA_OWNER_ALERT_WEBHOOK_URL: "   " }),
+    "disabled",
+  );
   assert.equal(calls.length, 0);
 });
 
@@ -42,7 +45,9 @@ test("only warnings never reach the webhook", async () => {
   const calls = [];
   const notify = createOwnerAlertNotifier({ fetchImpl: fakeFetch(calls) });
   assert.equal(
-    await notify(warningOnly, { MENA_OWNER_ALERT_WEBHOOK_URL: "https://hooks.example.com/x" }),
+    await notify(warningOnly, {
+      MENA_OWNER_ALERT_WEBHOOK_URL: "https://hooks.example.com/x",
+    }),
     "nothing-critical",
   );
   assert.equal(calls.length, 0);
@@ -50,7 +55,10 @@ test("only warnings never reach the webhook", async () => {
 
 test("a critical alert posts a Slack-compatible payload", async () => {
   const calls = [];
-  const notify = createOwnerAlertNotifier({ fetchImpl: fakeFetch(calls), now: () => 1_000 });
+  const notify = createOwnerAlertNotifier({
+    fetchImpl: fakeFetch(calls),
+    now: () => 1_000,
+  });
   const result = await notify(critical, {
     MENA_OWNER_ALERT_WEBHOOK_URL: "https://hooks.example.com/x",
   });

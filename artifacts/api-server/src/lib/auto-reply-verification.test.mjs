@@ -17,11 +17,17 @@ const product = {
 
 test("a reply that quotes the catalog price passes in Arabic and Latin digits", () => {
   assert.equal(
-    verifyAutoReplyFacts({ reply: "سعر الدفاية 6500 ريال وهي متوفرة.", matchingProduct: product }).ok,
+    verifyAutoReplyFacts({
+      reply: "سعر الدفاية 6500 ريال وهي متوفرة.",
+      matchingProduct: product,
+    }).ok,
     true,
   );
   assert.equal(
-    verifyAutoReplyFacts({ reply: "السعر ٦٥٠٠ ريال.", matchingProduct: product }).ok,
+    verifyAutoReplyFacts({
+      reply: "السعر ٦٥٠٠ ريال.",
+      matchingProduct: product,
+    }).ok,
     true,
   );
 });
@@ -46,11 +52,17 @@ test("an invented price is withheld, with or without a catalog product", () => {
 
 test("a price written with separators and Arabic decimal mark is normalized", () => {
   assert.equal(
-    verifyAutoReplyFacts({ reply: "السعر ٦,٥٠٠ ريال.", matchingProduct: product }).ok,
+    verifyAutoReplyFacts({
+      reply: "السعر ٦,٥٠٠ ريال.",
+      matchingProduct: product,
+    }).ok,
     true,
   );
   assert.equal(
-    verifyAutoReplyFacts({ reply: "السعر 6500٫00 ريال.", matchingProduct: product }).ok,
+    verifyAutoReplyFacts({
+      reply: "السعر 6500٫00 ريال.",
+      matchingProduct: product,
+    }).ok,
     true,
   );
 });
@@ -88,9 +100,14 @@ test("browse answers may quote only prices from the attached summary", () => {
 });
 
 test("availability claims cannot contradict a tracked out-of-stock product", () => {
-  const out = { ...product, availability: "out_of_stock", availableQuantity: 0 };
+  const out = {
+    ...product,
+    availability: "out_of_stock",
+    availableQuantity: 0,
+  };
   assert.equal(
-    verifyAutoReplyFacts({ reply: "نعم متوفرة الآن.", matchingProduct: out }).ok,
+    verifyAutoReplyFacts({ reply: "نعم متوفرة الآن.", matchingProduct: out })
+      .ok,
     false,
   );
   assert.equal(
@@ -98,7 +115,10 @@ test("availability claims cannot contradict a tracked out-of-stock product", () 
     true,
   );
   assert.equal(
-    verifyAutoReplyFacts({ reply: "غير متوفرة حاليًا.", matchingProduct: product }).ok,
+    verifyAutoReplyFacts({
+      reply: "غير متوفرة حاليًا.",
+      matchingProduct: product,
+    }).ok,
     false,
   );
 });
@@ -159,7 +179,10 @@ test("the safe fallback is a real sentence that confirms nothing", () => {
 });
 
 test("extracting instruction numbers is bounded and deduplicated", () => {
-  const many = Array.from({ length: 600 }, (_, index) => `سعر${index} ${1000 + index} ريال`).join("، ");
+  const many = Array.from(
+    { length: 600 },
+    (_, index) => `سعر${index} ${1000 + index} ريال`,
+  ).join("، ");
   const values = extractTrustedInstructionNumbers(many);
   assert.ok(values.length <= 500);
   assert.equal(new Set(values).size, values.length);

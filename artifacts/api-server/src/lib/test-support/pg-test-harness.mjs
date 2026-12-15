@@ -34,7 +34,10 @@ export function resolvePgTestTarget(env = process.env) {
       socket.startsWith("/"),
       "MENAFLOW_TEST_PG_SOCKET must be an absolute local socket directory",
     );
-    return { host: socket, database: env.MENAFLOW_TEST_PG_DATABASE || "postgres" };
+    return {
+      host: socket,
+      database: env.MENAFLOW_TEST_PG_DATABASE || "postgres",
+    };
   }
   if (url) return { connectionString: url };
   return { pglitePath };
@@ -105,7 +108,11 @@ export async function ensureVanillaPgShims(client) {
  * hand-built tables. Drops the schema in the caller's cleanup.
  */
 export async function applyMigrationsToSchema(client, schemaName) {
-  assert.match(schemaName, /^[a-z][a-z0-9_]*$/, "schema name must be a safe identifier");
+  assert.match(
+    schemaName,
+    /^[a-z][a-z0-9_]*$/,
+    "schema name must be a safe identifier",
+  );
   // The chain calls digest() (pgcrypto — preinstalled on Supabase) in one
   // grandfathering migration, and the test database is vanilla PostgreSQL.
   // Install the extension here (public, kept on the search_path below)
@@ -120,7 +127,8 @@ export async function applyMigrationsToSchema(client, schemaName) {
   await client.query(
     `CREATE TABLE "${schemaName}".storage_buckets (id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL DEFAULT false)`,
   );
-  const originalSearchPath = (await client.query("SHOW search_path")).rows[0].search_path;
+  const originalSearchPath = (await client.query("SHOW search_path")).rows[0]
+    .search_path;
   try {
     // Migrations call extension helpers (e.g. digest() from the pgcrypto
     // shim installed into public) unqualified, and Supabase resolves those
@@ -131,15 +139,21 @@ export async function applyMigrationsToSchema(client, schemaName) {
     for (const { name, sql } of readMigrationFiles()) {
       const scoped = sql
         .replaceAll("storage.buckets", `"${schemaName}".storage_buckets`)
-        .replace(/\bREVOKE\s+ALL\s+[\s\S]*?FROM\s+(?:anon\s*,\s*authenticated|authenticated\s*,\s*anon)\s*;/gi, "")
+        .replace(
+          /\bREVOKE\s+ALL\s+[\s\S]*?FROM\s+(?:anon\s*,\s*authenticated|authenticated\s*,\s*anon)\s*;/gi,
+          "",
+        )
         .replaceAll('"public".', `"${schemaName}".`)
         .replaceAll("public.", `"${schemaName}".`);
       try {
         await client.query(scoped);
       } catch (error) {
-        throw new Error(`Migration ${name} failed in schema ${schemaName}: ${error.message}`, {
-          cause: error,
-        });
+        throw new Error(
+          `Migration ${name} failed in schema ${schemaName}: ${error.message}`,
+          {
+            cause: error,
+          },
+        );
       }
     }
   } finally {

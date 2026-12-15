@@ -26,11 +26,13 @@ mock.module("@workspace/db/schema", {
   },
 });
 
-const { toLinkCandidateRecord, selectLinkCandidatesToPersist, WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION } =
-  await import("./whatsapp-link-candidates.ts");
-const { whatsappAssociationPairKey } = await import(
-  "./whatsapp-content-association-logic.ts"
-);
+const {
+  toLinkCandidateRecord,
+  selectLinkCandidatesToPersist,
+  WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION,
+} = await import("./whatsapp-link-candidates.ts");
+const { whatsappAssociationPairKey } =
+  await import("./whatsapp-content-association-logic.ts");
 
 const SENDER = "967777000001@s.whatsapp.net";
 
@@ -56,11 +58,18 @@ const text = (id, body = "ساعة NAVIFORCE 25000 ريال") =>
   message({ id, remoteMessageId: `r-${id}`, textBody: body });
 const photo = (id, overrides = {}) =>
   message({
-    id, remoteMessageId: `r-${id}`, mediaAvailable: true, mediaCount: 1,
-    storedMediaCount: 1, ...overrides,
+    id,
+    remoteMessageId: `r-${id}`,
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    ...overrides,
   });
 const albumPhoto = (id, albumId) =>
-  photo(id, { mediaGroupId: albumId, mediaGroupSource: "protocol_association" });
+  photo(id, {
+    mediaGroupId: albumId,
+    mediaGroupSource: "protocol_association",
+  });
 
 function suggestion(overrides) {
   return {
@@ -101,10 +110,18 @@ test("a suggestion becomes one row describing what the merchant will see", () =>
 });
 
 test("confidence is clamped into the range the column and the UI expect", () => {
-  for (const [input, expected] of [[1.4, 1], [-0.2, 0], [0.5, 0.5]]) {
+  for (const [input, expected] of [
+    [1.4, 1],
+    [-0.2, 0],
+    [0.5, 0.5],
+  ]) {
     const row = toLinkCandidateRecord({
       suggestion: suggestion({
-        evidence: { rule: "proximity", confidence: input, autoAcceptable: false },
+        evidence: {
+          rule: "proximity",
+          confidence: input,
+          autoAcceptable: false,
+        },
       }),
       sourceMessage: text("text"),
       candidateMessage: photo("photo"),
@@ -120,7 +137,9 @@ test("a cross-sender pair is refused even if the pipeline proposed it", () => {
     toLinkCandidateRecord({
       suggestion: suggestion(),
       sourceMessage: text("text"),
-      candidateMessage: photo("photo", { senderId: "967777000002@s.whatsapp.net" }),
+      candidateMessage: photo("photo", {
+        senderId: "967777000002@s.whatsapp.net",
+      }),
     }),
     null,
   );
@@ -142,7 +161,10 @@ test("two confirmed siblings of one album are never offered as a link", () => {
   const candidate = albumPhoto("album-b", "album-1");
   assert.equal(
     toLinkCandidateRecord({
-      suggestion: suggestion({ sourceMessageId: "album-a", candidateMessageId: "album-b" }),
+      suggestion: suggestion({
+        sourceMessageId: "album-a",
+        candidateMessageId: "album-b",
+      }),
       sourceMessage: source,
       candidateMessage: candidate,
     }),
@@ -152,7 +174,10 @@ test("two confirmed siblings of one album are never offered as a link", () => {
   const other = albumPhoto("album-c", "album-2");
   assert.ok(
     toLinkCandidateRecord({
-      suggestion: suggestion({ sourceMessageId: "album-a", candidateMessageId: "album-c" }),
+      suggestion: suggestion({
+        sourceMessageId: "album-a",
+        candidateMessageId: "album-c",
+      }),
       sourceMessage: source,
       candidateMessage: other,
     }),
@@ -178,7 +203,9 @@ test("a known decision removes the pair from review", () => {
     assert.deepEqual(
       selectLinkCandidatesToPersist({
         ...base,
-        decisions: new Map([[whatsappAssociationPairKey("text", "photo"), decision]]),
+        decisions: new Map([
+          [whatsappAssociationPairKey("text", "photo"), decision],
+        ]),
       }),
       [],
       decision,
@@ -227,9 +254,15 @@ test("a rejection across a bundle blocks the whole pair, not one edge", () => {
   ]);
   const result = selectLinkCandidatesToPersist({
     suggestionsByMessage: new Map([
-      ["text", [
-        suggestion({ candidateMediaGroupId: "album-1", candidateGroupKey: "album:album-1" }),
-      ]],
+      [
+        "text",
+        [
+          suggestion({
+            candidateMediaGroupId: "album-1",
+            candidateGroupKey: "album:album-1",
+          }),
+        ],
+      ],
     ]),
     messagesById: messages,
     decisions,
@@ -287,13 +320,21 @@ test("an album candidate carries its whole membership for preview", () => {
     ["a1", albumPhoto("a1", "album-1")],
     ["a2", albumPhoto("a2", "album-1")],
     // A metadata-only album container must not be counted as a photo.
-    ["container", message({
-      id: "container", remoteMessageId: "r-container",
-      mediaGroupId: "album-1", mediaGroupSource: "protocol_association",
-    })],
+    [
+      "container",
+      message({
+        id: "container",
+        remoteMessageId: "r-container",
+        mediaGroupId: "album-1",
+        mediaGroupSource: "protocol_association",
+      }),
+    ],
   ]);
   const row = toLinkCandidateRecord({
-    suggestion: suggestion({ candidateMessageId: "a1", candidateMediaGroupId: "album-1" }),
+    suggestion: suggestion({
+      candidateMessageId: "a1",
+      candidateMediaGroupId: "album-1",
+    }),
     sourceMessage: text("text"),
     candidateMessage: messages.get("a1"),
     allMessages: [...messages.values()],
@@ -304,9 +345,10 @@ test("an album candidate carries its whole membership for preview", () => {
   assert.match(row.candidateGroupKey, /^album:/);
 });
 
-test('feedback is conservative, needs 20 human labels, and moves at most 10 points', async () => {
-  const { calibratedReviewConfidence: score } = await import('./whatsapp-link-candidates.ts');
-  assert.equal(score(0.4,19,19),0.4);
-  assert.equal(score(0.4,100,100),0.5);
-  assert.equal(score(0.4,0,100),0.3);
+test("feedback is conservative, needs 20 human labels, and moves at most 10 points", async () => {
+  const { calibratedReviewConfidence: score } =
+    await import("./whatsapp-link-candidates.ts");
+  assert.equal(score(0.4, 19, 19), 0.4);
+  assert.equal(score(0.4, 100, 100), 0.5);
+  assert.equal(score(0.4, 0, 100), 0.3);
 });

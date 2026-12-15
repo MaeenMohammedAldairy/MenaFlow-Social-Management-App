@@ -2,7 +2,10 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const workspaceRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 for (const envFile of [
   path.join(workspaceRoot, ".env"),
   path.join(workspaceRoot, "artifacts", "api-server", ".env"),
@@ -44,9 +47,15 @@ function waitForTunnelUrl() {
   return new Promise((resolve, reject) => {
     let output = "";
     let settled = false;
-    const timeout = setTimeout(() => finish(new Error(
-      "Timed out waiting for Cloudflare Tunnel. Check your network and cloudflared installation.",
-    )), 90_000);
+    const timeout = setTimeout(
+      () =>
+        finish(
+          new Error(
+            "Timed out waiting for Cloudflare Tunnel. Check your network and cloudflared installation.",
+          ),
+        ),
+      90_000,
+    );
 
     function finish(error, url) {
       if (settled) return;
@@ -70,9 +79,11 @@ function waitForTunnelUrl() {
       finish(new Error(`Unable to start cloudflared: ${error.message}`));
     });
     tunnel.once("exit", (code, signal) => {
-      finish(new Error(
-        `cloudflared exited before creating a tunnel (code ${code ?? "none"}, signal ${signal ?? "none"}).`,
-      ));
+      finish(
+        new Error(
+          `cloudflared exited before creating a tunnel (code ${code ?? "none"}, signal ${signal ?? "none"}).`,
+        ),
+      );
     });
   });
 }
@@ -82,22 +93,20 @@ try {
   if (stopping) process.exit(0);
 
   console.log(`\nInstagram media URL: ${publicBaseUrl}`);
-  console.log("Starting the API and Expo app with this temporary public HTTPS address. Keep this terminal open.\n");
-
-  api = spawn(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "dev"],
-    {
-      cwd: workspaceRoot,
-      env: {
-        ...process.env,
-        MENA_PUBLIC_MEDIA_BASE_URL: publicBaseUrl,
-        EXPO_PUBLIC_DOMAIN: publicBaseUrl,
-      },
-      shell: process.platform === "win32",
-      stdio: "inherit",
-    },
+  console.log(
+    "Starting the API and Expo app with this temporary public HTTPS address. Keep this terminal open.\n",
   );
+
+  api = spawn("pnpm", ["--filter", "@workspace/api-server", "run", "dev"], {
+    cwd: workspaceRoot,
+    env: {
+      ...process.env,
+      MENA_PUBLIC_MEDIA_BASE_URL: publicBaseUrl,
+      EXPO_PUBLIC_DOMAIN: publicBaseUrl,
+    },
+    shell: process.platform === "win32",
+    stdio: "inherit",
+  });
 
   app = spawn(
     "pnpm",
@@ -116,7 +125,9 @@ try {
 
   tunnel.once("exit", (code, signal) => {
     if (stopping) return;
-    console.error(`Cloudflare Tunnel stopped (code ${code ?? "none"}, signal ${signal ?? "none"}).`);
+    console.error(
+      `Cloudflare Tunnel stopped (code ${code ?? "none"}, signal ${signal ?? "none"}).`,
+    );
     process.exitCode = 1;
     stopChildren();
   });

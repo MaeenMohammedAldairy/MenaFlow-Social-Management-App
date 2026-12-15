@@ -22,7 +22,7 @@ import {
 } from "@workspace/db";
 
 import { Router, type IRouter } from "express";
-import { requestOwnerId } from "../lib/owner-access";
+import { requireOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 import {
@@ -62,6 +62,19 @@ import { whatsappExtractionCoverage, whatsappGroupJobDisplay } from "../lib/what
 const router: IRouter = Router();
 
 const WHATSAPP_MEDIA_STORAGE_ROOT = resolveWhatsAppMediaStorageRoot();
+
+/**
+ * Ceiling on the numbered-page path, in rows.
+ *
+ * Deep navigation uses `cursor` (`nextCursor` from the previous response), so
+ * the numbered path only needs to reach the first screenfuls. An unbounded
+ * `offset` is the expensive kind of pagination — PostgreSQL walks and discards
+ * every skipped row — and the old ceiling of ten million pages at a limit of 50
+ * allowed an offset of five hundred million rows. Ten thousand rows is four
+ * hundred pages at the maximum limit, which is where a client should switch to
+ * the cursor.
+ */
+const WHATSAPP_MESSAGES_MAX_OFFSET = 10_000;
 
 type WhatsAppAcceptedContentAssociationSummary = {
   linkOrigin: "automatic" | "manual" | "vision" | "reply" | "album";
@@ -410,15 +423,12 @@ router.get(
   "/social/whatsapp/groups/:groupJid/messages",
   requireWorkspace,
   async (req, res) => {
-    const ownerId = requestOwnerId(req);
+    const ownerId = requireOwnerId(req, res);
+    if (!ownerId) return;
     const workspaceId = requestWorkspaceId(req);
     const groupJid = Array.isArray(req.params.groupJid)
       ? req.params.groupJid[0]
       : req.params.groupJid;
-    if (!ownerId) {
-      res.status(401).json({ error: "سجّل الدخول أولاً." });
-      return;
-    }
     const requestHost = req.get("host");
     const requestOrigin = requestHost
       ? `${req.protocol}://${requestHost}`
@@ -603,8 +613,14 @@ router.get(
       const rawSender = Array.isArray(req.query.sender)
         ? req.query.sender[0]
         : req.query.sender;
-      const page = Math.max(1, Math.min(10_000_000, Math.trunc(Number(rawPage)) || 1));
       const limit = Math.min(50, Math.max(1, Math.trunc(Number(rawLimit)) || 25));
+      // Derived from the offset ceiling, so `page` and the offset it produces
+      // cannot disagree: at the maximum limit this allows page 201.
+      const maxPage = Math.floor(WHATSAPP_MESSAGES_MAX_OFFSET / limit) + 1;
+      const page = Math.min(
+        Math.max(1, Math.trunc(Number(rawPage)) || 1),
+        maxPage,
+      );
       const sort = rawSort === "asc" ? "asc" : "desc";
       const searchQuery =
         typeof rawQuery === "string" ? rawQuery.trim().slice(0, 120) : "";
@@ -1642,15 +1658,12 @@ router.get(
   "/social/whatsapp/media/:mediaId/url",
   requireWorkspace,
   async (req, res) => {
-    const ownerId = requestOwnerId(req);
+    const ownerId = requireOwnerId(req, res);
+    if (!ownerId) return;
     const workspaceId = requestWorkspaceId(req);
     const mediaId = Array.isArray(req.params.mediaId)
       ? req.params.mediaId[0]
       : req.params.mediaId;
-    if (!ownerId) {
-      res.status(401).json({ error: "سجّل الدخول أولاً." });
-      return;
-    }
 
     try {
       const media = await getWhatsAppMediaRecord(mediaId, workspaceId);
@@ -1725,15 +1738,12 @@ router.get(
   "/social/whatsapp/media/:mediaId",
   requireWorkspace,
   async (req, res) => {
-    const ownerId = requestOwnerId(req);
+    const ownerId = requireOwnerId(req, res);
+    if (!ownerId) return;
     const workspaceId = requestWorkspaceId(req);
     const mediaId = Array.isArray(req.params.mediaId)
       ? req.params.mediaId[0]
       : req.params.mediaId;
-    if (!ownerId) {
-      res.status(401).json({ error: "سجّل الدخول أولاً." });
-      return;
-    }
 
     try {
       const media = await getWhatsAppMediaRecord(mediaId, workspaceId);

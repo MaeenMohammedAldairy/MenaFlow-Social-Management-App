@@ -55,7 +55,10 @@ test("builds UTF-8 BOM CSV for products and orders", () => {
     },
   ]);
   assert.equal(productsCsv.startsWith("\uFEFF"), true);
-  assert.match(productsCsv, /الاسم,رمز المنتج,السعر,العملة,الحالة,التوفر,المخزون المتاح,الوصف/);
+  assert.match(
+    productsCsv,
+    /الاسم,رمز المنتج,السعر,العملة,الحالة,التوفر,المخزون المتاح,الوصف/,
+  );
   assert.match(productsCsv, /ساعة ذكية,W-10,120,SAR,مفعّل,متوفر,8,مقاومة للماء/);
 
   const ordersCsv = buildOrdersCsv([
@@ -71,5 +74,8 @@ test("builds UTF-8 BOM CSV for products and orders", () => {
     },
   ]);
   assert.equal(ordersCsv.startsWith("\uFEFF"), true);
-  assert.match(ordersCsv, /MF-20261201-ABC,أحمد,'\+967777123456,مؤكد,في الطريق,15000\.00,YER/);
+  assert.match(
+    ordersCsv,
+    /MF-20261201-ABC,أحمد,'\+967777123456,مؤكد,في الطريق,15000\.00,YER/,
+  );
 });

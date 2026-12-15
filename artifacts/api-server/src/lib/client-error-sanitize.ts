@@ -56,16 +56,6 @@ function boundedText(
   return cleaned.length > maxLength ? cleaned.slice(0, maxLength) : cleaned;
 }
 
-function boundedMultiline(
-  value: unknown,
-  maxLength: number,
-): string | null {
-  if (typeof value !== "string") return null;
-  const cleaned = stripUnsafeCharacters(value).trim();
-  if (!cleaned) return null;
-  return cleaned.length > maxLength ? cleaned.slice(0, maxLength) : cleaned;
-}
-
 export function sanitizeClientErrorReport(
   body: unknown,
 ): ClientErrorReport | null {
@@ -86,8 +76,12 @@ export function sanitizeClientErrorReport(
     code: codeRaw,
     name,
     message,
-    stack: boundedMultiline(record.stack, MAX_STACK_LENGTH),
-    componentStack: boundedMultiline(
+    // A stack is bounded exactly like any other text: `stripUnsafeCharacters`
+    // keeps `\n`, so the frames survive, and the length cap is what keeps one
+    // report from filling the row. A separate "multiline" helper would have
+    // been the same function under a name that promised different behaviour.
+    stack: boundedText(record.stack, MAX_STACK_LENGTH),
+    componentStack: boundedText(
       record.componentStack,
       MAX_COMPONENT_STACK_LENGTH,
     ),

@@ -119,7 +119,8 @@ export async function replay(client, workspaceId) {
         }));
       if (
         !images.length ||
-        Math.max(...members.map(r => r.expected ?? 0)) > members.reduce((n,r) => n+r.tracked,0) ||
+        Math.max(...members.map((r) => r.expected ?? 0)) >
+          members.reduce((n, r) => n + r.tracked, 0) ||
         images.some((i) => !i.fingerprint) ||
         new Set(images.map((i) => i.id)).size !== images.length
       ) {

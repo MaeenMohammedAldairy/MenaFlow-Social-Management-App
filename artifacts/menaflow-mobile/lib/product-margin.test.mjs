@@ -38,7 +38,11 @@ test("a blank or whitespace cost is unknown, not free", () => {
 });
 
 test("a product without a price cannot have a margin", () => {
-  const margin = productMargin({ price: null, costPrice: "650", currency: "YER" });
+  const margin = productMargin({
+    price: null,
+    costPrice: "650",
+    currency: "YER",
+  });
   assert.equal(margin.kind, "unknown");
   assert.equal(margin.reason, "no-price");
   assert.match(marginMissingReason(margin), /سعر البيع/);
@@ -52,7 +56,11 @@ test("a zero price is its own reason, not a division by zero", () => {
 });
 
 test("selling below cost is a loss, and says so", () => {
-  const margin = productMargin({ price: "1000", costPrice: "1200", currency: "YER" });
+  const margin = productMargin({
+    price: "1000",
+    costPrice: "1200",
+    currency: "YER",
+  });
   assert.equal(margin.kind, "known");
   assert.equal(margin.loss, true);
   assert.equal(margin.percent, -20);
@@ -62,7 +70,11 @@ test("selling below cost is a loss, and says so", () => {
 
 test("a tiny loss does not round to break-even", () => {
   // -0.4% rounded naively becomes 0 and reads as "no profit", not "losing money".
-  const margin = productMargin({ price: "1000", costPrice: "1004", currency: "YER" });
+  const margin = productMargin({
+    price: "1000",
+    costPrice: "1004",
+    currency: "YER",
+  });
   assert.equal(margin.kind, "known");
   assert.equal(margin.loss, true);
   assert.equal(margin.percent, -0);
@@ -70,7 +82,11 @@ test("a tiny loss does not round to break-even", () => {
 });
 
 test("selling at exactly cost is a zero margin, not a loss", () => {
-  const margin = productMargin({ price: "1000", costPrice: "1000", currency: "YER" });
+  const margin = productMargin({
+    price: "1000",
+    costPrice: "1000",
+    currency: "YER",
+  });
   assert.equal(margin.kind, "known");
   assert.equal(margin.percent, 0);
   assert.equal(margin.loss, false);
@@ -78,14 +94,22 @@ test("selling at exactly cost is a zero margin, not a loss", () => {
 });
 
 test("a fractional cost keeps its precision", () => {
-  const margin = productMargin({ price: "100", costPrice: "66.5", currency: "USD" });
+  const margin = productMargin({
+    price: "100",
+    costPrice: "66.5",
+    currency: "USD",
+  });
   assert.equal(margin.kind, "known");
   assert.equal(margin.percent, 34);
   assert.equal(margin.profitLabel, "33.5 دولار");
 });
 
 test("no currency still formats a number", () => {
-  const margin = productMargin({ price: "1000", costPrice: "500", currency: null });
+  const margin = productMargin({
+    price: "1000",
+    costPrice: "500",
+    currency: null,
+  });
   assert.equal(margin.profitLabel, "500");
 });
 

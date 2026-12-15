@@ -26,11 +26,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const {
-  decideWorkerTickAccess,
-  workerTickSecrets,
-  workerTickBudgetMs,
-} = await import("./worker-tick-policy.ts");
+const { decideWorkerTickAccess, workerTickSecrets, workerTickBudgetMs } =
+  await import("./worker-tick-policy.ts");
 
 const SECRET = "a-very-long-worker-tick-secret-1";
 const ROTATED = "another-very-long-worker-tick-secret-2";
@@ -152,7 +149,10 @@ test("a short value is not treated as a secret", () => {
       "TICK_DISABLED",
     );
   }
-  assert.equal(workerTickSecrets({ MENA_WORKER_TICK_SECRET: "x".repeat(24) }).length, 1);
+  assert.equal(
+    workerTickSecrets({ MENA_WORKER_TICK_SECRET: "x".repeat(24) }).length,
+    1,
+  );
 });
 
 test("blank entries around the separators do not count", () => {
@@ -162,7 +162,10 @@ test("blank entries around the separators do not count", () => {
 
 test("the budget defaults to a value a platform timeout will not cut in half", () => {
   assert.equal(workerTickBudgetMs({}), 25_000);
-  assert.equal(workerTickBudgetMs({ MENA_WORKER_TICK_BUDGET_MS: "9000" }), 9_000);
+  assert.equal(
+    workerTickBudgetMs({ MENA_WORKER_TICK_BUDGET_MS: "9000" }),
+    9_000,
+  );
   // 0 is a real answer: "run everything, I am on a long-lived worker service".
   assert.equal(workerTickBudgetMs({ MENA_WORKER_TICK_BUDGET_MS: "0" }), 0);
   for (const garbage of ["abc", "-5", "1e999", ""]) {

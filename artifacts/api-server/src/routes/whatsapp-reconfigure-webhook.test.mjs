@@ -6,7 +6,12 @@ import { build } from "esbuild";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const routeEntry = path.join(here, "whatsapp-sync.ts");
-const selfHealEntry = path.join(here, "..", "lib", "whatsapp-webhook-self-heal.ts");
+const selfHealEntry = path.join(
+  here,
+  "..",
+  "lib",
+  "whatsapp-webhook-self-heal.ts",
+);
 
 let bundleSeq = 0;
 
@@ -236,7 +241,8 @@ test("POST /social/whatsapp/reconfigure-webhook rejects non-operator users", asy
   const { routes, state } = await loadWhatsAppSyncRouter();
   const route = routes.find(
     (entry) =>
-      entry.method === "POST" && entry.path === "/social/whatsapp/reconfigure-webhook",
+      entry.method === "POST" &&
+      entry.path === "/social/whatsapp/reconfigure-webhook",
   );
   assert.ok(route);
 
@@ -253,7 +259,8 @@ test("POST /social/whatsapp/reconfigure-webhook scopes the sweep and filters cro
   const { routes, state } = await loadWhatsAppSyncRouter();
   const route = routes.find(
     (entry) =>
-      entry.method === "POST" && entry.path === "/social/whatsapp/reconfigure-webhook",
+      entry.method === "POST" &&
+      entry.path === "/social/whatsapp/reconfigure-webhook",
   );
   assert.ok(route);
 
@@ -281,7 +288,8 @@ test("POST /social/whatsapp/reconfigure-webhook returns an error when reconfigur
   const { routes, state } = await loadWhatsAppSyncRouter();
   const route = routes.find(
     (entry) =>
-      entry.method === "POST" && entry.path === "/social/whatsapp/reconfigure-webhook",
+      entry.method === "POST" &&
+      entry.path === "/social/whatsapp/reconfigure-webhook",
   );
   assert.ok(route);
 
@@ -358,7 +366,12 @@ test("repairWhatsAppInbound records reconfigureFailures when configureWhatsAppWe
   );
   const repaired = await mod.repairWhatsAppInbound({
     trigger: "support",
-    plan: { action: "reconfigure", reasons: [], needsSweep: false, needsReconfigure: false },
+    plan: {
+      action: "reconfigure",
+      reasons: [],
+      needsSweep: false,
+      needsReconfigure: false,
+    },
     probe: {
       windowMs: 0,
       unknownInstanceNames: [],
@@ -366,7 +379,11 @@ test("repairWhatsAppInbound records reconfigureFailures when configureWhatsAppWe
       lastRejectedAt: null,
       lastAcceptedAt: null,
       activeConnections: [
-        { workspaceId: "ws-1", instanceName: "menaflow-ws1", phoneNumber: "+967777187184" },
+        {
+          workspaceId: "ws-1",
+          instanceName: "menaflow-ws1",
+          phoneNumber: "+967777187184",
+        },
       ],
     },
     forceReconfigure: true,
@@ -399,7 +416,11 @@ test("WhatsApp sync mutations require the workspace owner role", async () => {
     ownerGuard({}, res, () => {
       nextCalled = true;
     });
-    assert.equal(nextCalled, false, `${method} ${routePath} should block member`);
+    assert.equal(
+      nextCalled,
+      false,
+      `${method} ${routePath} should block member`,
+    );
     assert.equal(res.statusCode, 403);
     assert.equal(res.body.code, "WORKSPACE_MANAGEMENT_REQUIRED");
   }

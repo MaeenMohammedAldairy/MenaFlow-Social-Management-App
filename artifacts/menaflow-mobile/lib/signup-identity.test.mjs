@@ -39,6 +39,13 @@ test("Arabic names are valid display names", () => {
 test("username format is checked against the instance's own limits", () => {
   assert.equal(usernameFormatError("mohammed_1"), null);
   assert.match(usernameFormatError("mohammed_1", { maxLength: 5 }), /5 حرفاً/);
-  assert.match(usernameFormatError("abc", { minLength: 6 }), /6 أحرف على الأقل/);
-  assert.equal(usernameFormatError("   "), null, "empty is canCreate's concern");
+  assert.match(
+    usernameFormatError("abc", { minLength: 6 }),
+    /6 أحرف على الأقل/,
+  );
+  assert.equal(
+    usernameFormatError("   "),
+    null,
+    "empty is canCreate's concern",
+  );
 });

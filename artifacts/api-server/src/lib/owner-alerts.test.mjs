@@ -32,11 +32,15 @@ test("a healthy deployment raises nothing", () => {
 });
 
 test("an unreachable database is critical and is reported once, not also as a schema gap", () => {
-  assert.deepEqual(codes({ ...healthy, databaseOk: false }), ["database-unreachable"]);
+  assert.deepEqual(codes({ ...healthy, databaseOk: false }), [
+    "database-unreachable",
+  ]);
 });
 
 test("a reachable database without the core tables is critical", () => {
-  assert.deepEqual(codes({ ...healthy, schemaPresent: false }), ["schema-not-migrated"]);
+  assert.deepEqual(codes({ ...healthy, schemaPresent: false }), [
+    "schema-not-migrated",
+  ]);
 });
 
 test("no workers at all is critical: the API started but its loops did not", () => {
@@ -54,7 +58,9 @@ test("a stale worker is critical, a repeatedly failing one is a warning", () => 
   assert.deepEqual(
     codes({
       ...healthy,
-      workers: [{ ...healthy.workers[0], consecutiveErrors: 3, lastError: "boom" }],
+      workers: [
+        { ...healthy.workers[0], consecutiveErrors: 3, lastError: "boom" },
+      ],
     }),
     ["worker-failing:push-notifications"],
   );
@@ -97,7 +103,10 @@ test("alerts that reached no device warn once they add up", () => {
 
 test("a leftover removed feature flag warns instead of pretending it still works", () => {
   assert.deepEqual(
-    codes({ ...healthy, env: { ...healthy.env, WHATSAPP_MARKETING_WORKER_ENABLED: "false" } }),
+    codes({
+      ...healthy,
+      env: { ...healthy.env, WHATSAPP_MARKETING_WORKER_ENABLED: "false" },
+    }),
     ["removed-config:WHATSAPP_MARKETING_WORKER_ENABLED"],
   );
 });
@@ -106,24 +115,39 @@ test("every alert says what it is and what to do about it", () => {
   const alerts = computeOwnerAlerts({
     databaseOk: false,
     schemaPresent: false,
-    workers: [{ ...healthy.workers[0], stale: true }, { ...healthy.workers[0], name: "b", consecutiveErrors: 5 }],
+    workers: [
+      { ...healthy.workers[0], stale: true },
+      { ...healthy.workers[0], name: "b", consecutiveErrors: 5 },
+    ],
     pushAlertsWithoutRecipients: 0,
     clientCrashOccurrences24h: 0,
     env: { WHATSAPP_MARKETING_WORKER_ENABLED: "true" },
   });
   // database + 2 workers (one stale, one failing) + push token + removed flag
-  assert.ok(alerts.length >= 5, `got ${alerts.length}: ${alerts.map((a) => a.code).join(",")}`);
+  assert.ok(
+    alerts.length >= 5,
+    `got ${alerts.length}: ${alerts.map((a) => a.code).join(",")}`,
+  );
   for (const alert of alerts) {
     assert.ok(alert.message.length > 0, alert.code);
-    assert.ok(alert.hint.length > 0, `${alert.code}: an alert without a fix is noise`);
+    assert.ok(
+      alert.hint.length > 0,
+      `${alert.code}: an alert without a fix is noise`,
+    );
     assert.ok(["critical", "warning"].includes(alert.severity));
   }
 });
 
 test("media worker alerts use its current registered name", () => {
   const media = { ...healthy.workers[0], name: "media-download" };
-  assert.deepEqual(codes({ ...healthy, workers: [{ ...media, stale: true }] }), ["worker-stale:media-download"]);
-  assert.deepEqual(codes({ ...healthy, workers: [{ ...media, consecutiveErrors: 3 }] }), ["worker-failing:media-download"]);
+  assert.deepEqual(
+    codes({ ...healthy, workers: [{ ...media, stale: true }] }),
+    ["worker-stale:media-download"],
+  );
+  assert.deepEqual(
+    codes({ ...healthy, workers: [{ ...media, consecutiveErrors: 3 }] }),
+    ["worker-failing:media-download"],
+  );
 });
 
 test("disabling in-process workers suppresses false workers-not-running critical alerts", () => {

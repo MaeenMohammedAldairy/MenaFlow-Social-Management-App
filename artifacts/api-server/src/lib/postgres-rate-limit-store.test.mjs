@@ -9,15 +9,27 @@ import {
 } from "./postgres-rate-limit-store.ts";
 
 test("resolveRateLimitStoreMode defaults to postgres in production and memory otherwise", () => {
-  assert.equal(resolveRateLimitStoreMode({ NODE_ENV: "production" }), "postgres");
-  assert.equal(resolveRateLimitStoreMode({ NODE_ENV: "development" }), "memory");
+  assert.equal(
+    resolveRateLimitStoreMode({ NODE_ENV: "production" }),
+    "postgres",
+  );
+  assert.equal(
+    resolveRateLimitStoreMode({ NODE_ENV: "development" }),
+    "memory",
+  );
   assert.equal(resolveRateLimitStoreMode({ NODE_ENV: "test" }), "memory");
   assert.equal(
-    resolveRateLimitStoreMode({ NODE_ENV: "production", MENA_RATE_LIMIT_STORE: "memory" }),
+    resolveRateLimitStoreMode({
+      NODE_ENV: "production",
+      MENA_RATE_LIMIT_STORE: "memory",
+    }),
     "memory",
   );
   assert.equal(
-    resolveRateLimitStoreMode({ NODE_ENV: "development", MENA_RATE_LIMIT_STORE: "postgres" }),
+    resolveRateLimitStoreMode({
+      NODE_ENV: "development",
+      MENA_RATE_LIMIT_STORE: "postgres",
+    }),
     "postgres",
   );
   assert.throws(
@@ -27,19 +39,30 @@ test("resolveRateLimitStoreMode defaults to postgres in production and memory ot
 });
 
 test("isTransientDatabaseUnavailableError recognises connection failures through cause chains", () => {
-  assert.equal(isTransientDatabaseUnavailableError(Object.assign(new Error("down"), { code: "ECONNREFUSED" })), true);
   assert.equal(
     isTransientDatabaseUnavailableError(
-      new Error("Failed query", { cause: Object.assign(new Error("closed"), { code: "08006" }) }),
+      Object.assign(new Error("down"), { code: "ECONNREFUSED" }),
     ),
     true,
   );
   assert.equal(
-    isTransientDatabaseUnavailableError(new Error("timeout exceeded when trying to connect")),
+    isTransientDatabaseUnavailableError(
+      new Error("Failed query", {
+        cause: Object.assign(new Error("closed"), { code: "08006" }),
+      }),
+    ),
     true,
   );
   assert.equal(
-    isTransientDatabaseUnavailableError(Object.assign(new Error("missing"), { code: "42P01" })),
+    isTransientDatabaseUnavailableError(
+      new Error("timeout exceeded when trying to connect"),
+    ),
+    true,
+  );
+  assert.equal(
+    isTransientDatabaseUnavailableError(
+      Object.assign(new Error("missing"), { code: "42P01" }),
+    ),
     false,
   );
 });
@@ -54,7 +77,9 @@ test("PostgresRateLimitStore hashes keys, validates windowMs, and implements Sto
         const [hash, windowMs] = params;
         const current = rowsByHash.get(hash);
         const hits = current ? current.hits + 1 : 1;
-        const resetAt = current ? current.reset_at : new Date(Date.now() + windowMs);
+        const resetAt = current
+          ? current.reset_at
+          : new Date(Date.now() + windowMs);
         rowsByHash.set(hash, { hits, reset_at: resetAt });
         return { rows: [{ hits, reset_at: resetAt }] };
       }
@@ -71,7 +96,11 @@ test("PostgresRateLimitStore hashes keys, validates windowMs, and implements Sto
         rowsByHash.delete(params[0]);
         return { rows: [] };
       }
-      if (sql.includes("WHERE reset_at < statement_timestamp() - interval '1 hour'")) {
+      if (
+        sql.includes(
+          "WHERE reset_at < statement_timestamp() - interval '1 hour'",
+        )
+      ) {
         return { rows: [{ key_hash: "expired-1" }], rowCount: 1 };
       }
       return { rows: [] };
@@ -116,7 +145,9 @@ test("PostgresRateLimitStore propagates database errors to fail closed", async (
   const store = new PostgresRateLimitStore(
     {
       query: async () => {
-        throw Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+        throw Object.assign(new Error("connection refused"), {
+          code: "ECONNREFUSED",
+        });
       },
     },
     "ai-content",

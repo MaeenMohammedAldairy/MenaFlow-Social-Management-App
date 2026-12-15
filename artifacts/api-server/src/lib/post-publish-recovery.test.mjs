@@ -14,10 +14,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import {
-  installDrizzleMock,
-  installFakeDb,
-} from "./test-support/fake-db.mjs";
+import { installDrizzleMock, installFakeDb } from "./test-support/fake-db.mjs";
 import { postRow } from "./test-support/post-rows.mjs";
 
 await installDrizzleMock();
@@ -80,7 +77,11 @@ function seed(...rows) {
 
 test("a channel with a publishing marker becomes uncertain and keeps its attempt time", () => {
   const outcome = reconcileInterruptedPublish(["facebook", "instagram"], {
-    facebook: { status: "publishing", reason: "PUBLISH_RESULT_PENDING", attemptedAt: ATTEMPTED_AT },
+    facebook: {
+      status: "publishing",
+      reason: "PUBLISH_RESULT_PENDING",
+      attemptedAt: ATTEMPTED_AT,
+    },
   });
 
   assert.deepEqual(outcome.publishResults.facebook, {
@@ -94,8 +95,17 @@ test("a channel with a publishing marker becomes uncertain and keeps its attempt
     reason: "PUBLISH_INTERRUPTED_BEFORE_SEND",
   });
   assert.deepEqual(outcome.changedChannels, [
-    { channel: "facebook", status: "unknown", reason: "PUBLISH_INTERRUPTED", attemptedAt: ATTEMPTED_AT },
-    { channel: "instagram", status: "failed", reason: "PUBLISH_INTERRUPTED_BEFORE_SEND" },
+    {
+      channel: "facebook",
+      status: "unknown",
+      reason: "PUBLISH_INTERRUPTED",
+      attemptedAt: ATTEMPTED_AT,
+    },
+    {
+      channel: "instagram",
+      status: "failed",
+      reason: "PUBLISH_INTERRUPTED_BEFORE_SEND",
+    },
   ]);
   assert.equal(outcome.fullyPublished, false);
   assert.equal(
@@ -106,7 +116,11 @@ test("a channel with a publishing marker becomes uncertain and keeps its attempt
 
 test("a channel that already succeeded is not undone by another's interruption (BR-06)", () => {
   const outcome = reconcileInterruptedPublish(["facebook", "instagram"], {
-    facebook: { status: "published", postId: "page-1_1", url: "https://example.test/1" },
+    facebook: {
+      status: "published",
+      postId: "page-1_1",
+      url: "https://example.test/1",
+    },
     instagram: { status: "publishing", attemptedAt: ATTEMPTED_AT },
   });
 
@@ -116,15 +130,25 @@ test("a channel that already succeeded is not undone by another's interruption (
     url: "https://example.test/1",
   });
   assert.equal(outcome.publishResults.instagram.status, "unknown");
-  assert.deepEqual(outcome.changedChannels.map((entry) => entry.channel), ["instagram"]);
+  assert.deepEqual(
+    outcome.changedChannels.map((entry) => entry.channel),
+    ["instagram"],
+  );
 });
 
 test("a channel whose earlier attempt already concluded is left exactly as it was", () => {
   const before = {
-    facebook: { status: "unknown", reason: "PREVIOUS_RESULT_UNCERTAIN", attemptedAt: ATTEMPTED_AT },
+    facebook: {
+      status: "unknown",
+      reason: "PREVIOUS_RESULT_UNCERTAIN",
+      attemptedAt: ATTEMPTED_AT,
+    },
     instagram: { status: "failed", reason: "Invalid parameter" },
   };
-  const outcome = reconcileInterruptedPublish(["facebook", "instagram"], before);
+  const outcome = reconcileInterruptedPublish(
+    ["facebook", "instagram"],
+    before,
+  );
 
   assert.deepEqual(outcome.publishResults, before);
   assert.deepEqual(outcome.changedChannels, []);
@@ -136,7 +160,10 @@ test("only channels Meta can publish to are considered", () => {
     {},
   );
   assert.deepEqual(Object.keys(outcome.publishResults), ["facebook"]);
-  assert.equal(outcome.publishResults.facebook.reason, "PUBLISH_INTERRUPTED_BEFORE_SEND");
+  assert.equal(
+    outcome.publishResults.facebook.reason,
+    "PUBLISH_INTERRUPTED_BEFORE_SEND",
+  );
 });
 
 test("a post whose every channel succeeded is recognised as published", () => {
@@ -246,7 +273,12 @@ test("an attempt that may still be running is left alone", async () => {
 
   const summary = await recoverStalePublishingPosts({ now: NOW });
 
-  assert.deepEqual(summary, { scanned: 0, recovered: 0, published: 0, failed: 0 });
+  assert.deepEqual(summary, {
+    scanned: 0,
+    recovered: 0,
+    published: 0,
+    failed: 0,
+  });
   assert.equal(fresh.status, "publishing");
   assert.deepEqual(alerts, []);
 });
@@ -314,7 +346,10 @@ test("a pass recovers what it can and reports a post whose write failed", async 
     assert.equal(good.status, "failed");
     // Still stale, so the next pass tries it again.
     assert.equal(bad.status, "publishing");
-    assert.deepEqual(alerts.map((alert) => alert.postId), ["good"]);
+    assert.deepEqual(
+      alerts.map((alert) => alert.postId),
+      ["good"],
+    );
     assert.ok(
       logged.some((entry) => entry?.postId === "bad"),
       "the failure is logged with the post id",
@@ -325,7 +360,11 @@ test("a pass recovers what it can and reports a post whose write failed", async 
 });
 
 test("the pass is bounded so one tick cannot run away", async () => {
-  seed(...Array.from({ length: 30 }, (_, index) => stalePost({ id: `post-${index}` })));
+  seed(
+    ...Array.from({ length: 30 }, (_, index) =>
+      stalePost({ id: `post-${index}` }),
+    ),
+  );
 
   const summary = await recoverStalePublishingPosts({ now: NOW, limit: 25 });
 
@@ -343,7 +382,8 @@ test("the staleness window can be overridden for a caller that knows better", as
 
   assert.equal((await recoverStalePublishingPosts({ now: NOW })).scanned, 0);
   assert.equal(
-    (await recoverStalePublishingPosts({ now: NOW, staleAfterMs: 60_000 })).recovered,
+    (await recoverStalePublishingPosts({ now: NOW, staleAfterMs: 60_000 }))
+      .recovered,
     1,
   );
 });

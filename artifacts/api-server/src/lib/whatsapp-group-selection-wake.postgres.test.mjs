@@ -27,7 +27,10 @@ test(
     const admin = new pg.Client(pgConnectionOptions());
     await admin.connect();
     await admin.query(`CREATE SCHEMA "${schema}"`);
-    const scoped = { ...pgConnectionOptions(), options: `-c search_path=${schema}` };
+    const scoped = {
+      ...pgConnectionOptions(),
+      options: `-c search_path=${schema}`,
+    };
     const pool = new pg.Pool(scoped);
 
     const selected = "group-chosen";
@@ -70,7 +73,16 @@ test(
            (id, workspace_id, instance_name, group_id, media_available,
             media_download_status, message_status, message_timestamp, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7, now() - ($8 || ' days')::interval, now())`,
-        [id, ws, instance, groupId, available, downloadStatus, status, String(ageDays)],
+        [
+          id,
+          ws,
+          instance,
+          groupId,
+          available,
+          downloadStatus,
+          status,
+          String(ageDays),
+        ],
       );
     };
 
@@ -117,11 +129,13 @@ test(
     });
     const { mock } = await import("node:test");
     mock.module("@workspace/db", {
-      namedExports: { db: drizzle(pool), menaWhatsAppGroupSelections: selections },
+      namedExports: {
+        db: drizzle(pool),
+        menaWhatsAppGroupSelections: selections,
+      },
     });
-    const { saveWhatsAppGroupSelections } = await import(
-      "./whatsapp-group-selection-save.ts"
-    );
+    const { saveWhatsAppGroupSelections } =
+      await import("./whatsapp-group-selection-save.ts");
 
     try {
       await step(BEHAVIOURS[0], async () => {
@@ -133,7 +147,9 @@ test(
           workspaceId: workspace,
           instanceName: "instance-main",
           ownerId: "owner",
-          groups: [{ groupId: selected, groupJid: "chosen@g.us", name: "Chosen" }],
+          groups: [
+            { groupId: selected, groupJid: "chosen@g.us", name: "Chosen" },
+          ],
           autoJids: [],
           verifiedAt: new Date(),
         });
@@ -161,7 +177,9 @@ test(
           workspaceId: workspace,
           instanceName: "instance-main",
           ownerId: "owner",
-          groups: [{ groupId: selected, groupJid: "chosen@g.us", name: "Chosen" }],
+          groups: [
+            { groupId: selected, groupJid: "chosen@g.us", name: "Chosen" },
+          ],
           autoJids: [],
           verifiedAt: new Date(),
         });
@@ -183,7 +201,9 @@ test(
           workspaceId: workspace,
           instanceName: "instance-main",
           ownerId: "owner",
-          groups: [{ groupId: selected, groupJid: "chosen@g.us", name: "Chosen" }],
+          groups: [
+            { groupId: selected, groupJid: "chosen@g.us", name: "Chosen" },
+          ],
           autoJids: [],
           verifiedAt: new Date(),
         });
@@ -213,7 +233,9 @@ test(
           workspaceId: workspace,
           instanceName: "instance-main",
           ownerId: "owner",
-          groups: [{ groupId: selected, groupJid: "chosen@g.us", name: "Chosen" }],
+          groups: [
+            { groupId: selected, groupJid: "chosen@g.us", name: "Chosen" },
+          ],
           autoJids: [],
           verifiedAt: new Date(),
         });

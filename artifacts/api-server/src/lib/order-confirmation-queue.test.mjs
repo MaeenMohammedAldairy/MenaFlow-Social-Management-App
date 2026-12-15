@@ -43,7 +43,9 @@ async function loadOrderQueueModule() {
     `,
   };
   const result = await build({
-    entryPoints: [new URL("./order-confirmation-queue.ts", import.meta.url).pathname],
+    entryPoints: [
+      new URL("./order-confirmation-queue.ts", import.meta.url).pathname,
+    ],
     bundle: true,
     platform: "node",
     format: "esm",
@@ -54,7 +56,11 @@ async function loadOrderQueueModule() {
         setup(builder) {
           builder.onResolve({ filter: /.*/ }, (args) => {
             const tail = args.path.split("/").at(-1);
-            const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+            const hit = stubs[args.path]
+              ? args.path
+              : stubs[tail]
+                ? tail
+                : null;
             return hit ? { path: hit, namespace: "oq-stub" } : undefined;
           });
           builder.onLoad({ filter: /.*/, namespace: "oq-stub" }, (args) => ({
@@ -89,7 +95,12 @@ test("claimNextOrderConfirmation throttles staleSweeps while still claiming ever
     orderBy: "asc",
     staleSweeps: [
       { from: "sending", to: "unknown", error: "UNKNOWN" },
-      { from: "processing", to: "failed", error: "FAILED", exhaustedOnly: true },
+      {
+        from: "processing",
+        to: "failed",
+        error: "FAILED",
+        exhaustedOnly: true,
+      },
     ],
     process: async () => {},
   };

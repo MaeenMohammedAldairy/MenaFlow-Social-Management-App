@@ -76,7 +76,11 @@ test("no issue means no repair call", async () => {
   const result = await executeSelfHealCycle(harness.value);
   assert.equal(result.action, "none");
   assert.equal(harness.calls.repair, 0);
-  assert.ok(harness.log.lines.some((line) => line.message === "WHATSAPP_SELF_HEAL_NO_ACTION"));
+  assert.ok(
+    harness.log.lines.some(
+      (line) => line.message === "WHATSAPP_SELF_HEAL_NO_ACTION",
+    ),
+  );
 });
 
 test("UNKNOWN_INSTANCE calls repair with a sweep plan", async () => {
@@ -96,7 +100,10 @@ test("UNKNOWN_INSTANCE calls repair with a sweep plan", async () => {
 
 test("invalid configuration prevents a blind reconfigure", async () => {
   const harness = deps({
-    validateConfig: () => ({ valid: false, code: "WHATSAPP_WEBHOOK_SECRET_REQUIRED" }),
+    validateConfig: () => ({
+      valid: false,
+      code: "WHATSAPP_WEBHOOK_SECRET_REQUIRED",
+    }),
     probeHealth: async () =>
       probe({
         rejectedSecretCount: 1,
@@ -175,7 +182,9 @@ test("advisory lock lets only one cycle run at a time", async () => {
   };
   const run = async () => {
     runs += 1;
-    await new Promise((resolve) => {setTimeout(resolve, 5)});
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
     return runs;
   };
   const [first, second] = await Promise.all([

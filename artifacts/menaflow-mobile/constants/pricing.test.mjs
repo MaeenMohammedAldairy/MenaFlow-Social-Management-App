@@ -15,7 +15,9 @@ test("landing-page plans match the server catalogue exactly", () => {
   );
 
   for (const serverPlan of subscriptionPlans) {
-    const landingPlan = marketingPlans.find((plan) => plan.id === serverPlan.id);
+    const landingPlan = marketingPlans.find(
+      (plan) => plan.id === serverPlan.id,
+    );
     assert.ok(landingPlan, serverPlan.id);
     assert.equal(landingPlan.name, serverPlan.name, serverPlan.id);
     assert.equal(
@@ -45,8 +47,16 @@ test("the shown bullet points are generated from those numbers", () => {
       assert.match(plan.limits[0], /غير محدود/, plan.id);
       assert.match(plan.limits[1], /غير محدود/, plan.id);
     } else {
-      assert.match(plan.limits[0], new RegExp(`^${limits.postsCreated}\\b`), plan.id);
-      assert.match(plan.limits[1], new RegExp(`^${limits.aiGenerations}\\b`), plan.id);
+      assert.match(
+        plan.limits[0],
+        new RegExp(`^${limits.postsCreated}\\b`),
+        plan.id,
+      );
+      assert.match(
+        plan.limits[1],
+        new RegExp(`^${limits.aiGenerations}\\b`),
+        plan.id,
+      );
     }
   }
 });

@@ -12,7 +12,10 @@ test("an exhausted quota is a pause, and the sentence says it resumes alone", ()
     isWhatsAppAutoReplyPausedCode("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"),
     true,
   );
-  assert.equal(isWhatsAppAutoReplyQuotaCode("SUBSCRIPTION_LIMIT_REACHED"), true);
+  assert.equal(
+    isWhatsAppAutoReplyQuotaCode("SUBSCRIPTION_LIMIT_REACHED"),
+    true,
+  );
   const message = whatsAppAutoReplyPausedMessage(
     "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
   );
@@ -49,7 +52,9 @@ test("legacy rows stored under the class name are still understood", () => {
     whatsAppAutoReplyPausedMessage("SubscriptionAiQuotaError"),
     /حصة الذكاء الاصطناعي/,
   );
-  const failure = whatsAppAutoReplyLimitFailureMessage("SubscriptionAiQuotaError");
+  const failure = whatsAppAutoReplyLimitFailureMessage(
+    "SubscriptionAiQuotaError",
+  );
   assert.match(failure, /يدويًا/);
   assert.match(failure, /تُؤجَّل الآن تلقائيًا/);
 });
@@ -69,7 +74,11 @@ test("codes that are not limits produce no pause copy", () => {
     assert.equal(isWhatsAppAutoReplyPausedCode(code), false, String(code));
     assert.equal(isWhatsAppAutoReplyQuotaCode(code), false, String(code));
     assert.equal(whatsAppAutoReplyPausedMessage(code), null, String(code));
-    assert.equal(whatsAppAutoReplyLimitFailureMessage(code), null, String(code));
+    assert.equal(
+      whatsAppAutoReplyLimitFailureMessage(code),
+      null,
+      String(code),
+    );
   }
 });
 

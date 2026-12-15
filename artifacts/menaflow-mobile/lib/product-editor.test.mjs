@@ -505,7 +505,8 @@ test("an update omits an untouched stock count so shipped orders are not undone"
 
   // An intentional quantity change is sent as typed.
   assert.equal(
-    withoutUntouchedStock({ ...baseline, stockOnHand: 15 }, baseline).stockOnHand,
+    withoutUntouchedStock({ ...baseline, stockOnHand: 15 }, baseline)
+      .stockOnHand,
     15,
   );
   // Turning tracking on sends the opening count even when it equals the old value.
@@ -521,8 +522,17 @@ test("an update omits an untouched stock count so shipped orders are not undone"
 });
 
 test("selecting an unlabeled price clears a prior SAR; an explicit unit follows its own amount", async () => {
-  const {applyExtractionCardAnswers} = await import("./product-editor.ts");
-  const draft = {name:"ساعة", currency:"SAR", price:"37"};
-  assert.deepEqual(applyExtractionCardAnswers(draft,{overridePrice:"5000",currency:""}),{...draft,price:"5000",currency:""});
-  assert.equal(applyExtractionCardAnswers(draft,{overridePrice:"5000",currency:"YER"}).currency,"YER");
+  const { applyExtractionCardAnswers } = await import("./product-editor.ts");
+  const draft = { name: "ساعة", currency: "SAR", price: "37" };
+  assert.deepEqual(
+    applyExtractionCardAnswers(draft, { overridePrice: "5000", currency: "" }),
+    { ...draft, price: "5000", currency: "" },
+  );
+  assert.equal(
+    applyExtractionCardAnswers(draft, {
+      overridePrice: "5000",
+      currency: "YER",
+    }).currency,
+    "YER",
+  );
 });

@@ -7,8 +7,8 @@
     "dev": "node scripts/dev.mjs",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "lint": "eslint .",
-    "format": "prettier --write \"artifacts/**/*.{ts,tsx}\" \"lib/**/*.{ts,tsx}\"",
-    "format:check": "prettier --check \"artifacts/**/*.{ts,tsx}\" \"lib/**/*.{ts,tsx}\"",
+    "format": "prettier --write \"artifacts/**/*.{ts,tsx}\" \"lib/**/*.{ts,tsx}\" \"**/*.mjs\"",
+    "format:check": "prettier --check \"artifacts/**/*.{ts,tsx}\" \"lib/**/*.{ts,tsx}\" \"**/*.mjs\"",
     "test": "node --experimental-strip-types --experimental-test-module-mocks --test",
     "test:pg": "MENAFLOW_REQUIRE_PG=true pnpm test",
     "verify": "pnpm run lint && pnpm run typecheck && pnpm test",
@@ -27,7 +27,7 @@
   },
   "private": true,
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.15.0",
     "pnpm": ">=12.8.1"
   },
   "devDependencies": {

@@ -175,10 +175,22 @@ function wardrobeResponse() {
           currency: null,
           availability: "in_stock",
           variants: [
-            { label: "6 فتحات", price: 9000, evidence: "ابو 6 خانات ب 9000 رياال" },
-            { label: "8 فتحات", price: 10500, evidence: "ابو 8 خانات 10500 ريال" },
+            {
+              label: "6 فتحات",
+              price: 9000,
+              evidence: "ابو 6 خانات ب 9000 رياال",
+            },
+            {
+              label: "8 فتحات",
+              price: 10500,
+              evidence: "ابو 8 خانات 10500 ريال",
+            },
             // A size and a price the merchant never wrote.
-            { label: "10 فتحات", price: 12000, evidence: "ابو 10 خانات 12000 ريال" },
+            {
+              label: "10 فتحات",
+              price: 12000,
+              evidence: "ابو 10 خانات 12000 ريال",
+            },
           ],
           features: [
             { value: "قابل للفك والتركيب", evidence: "قابل للفك والتركيب" },
@@ -229,22 +241,33 @@ test("wardrobe ad: the two prices are the merchant's, and the door counts are no
 test("wardrobe ad: a held-down key is still the currency word", () => {
   // The price parser has always read «رياال»; the currency resolver did not,
   // so the same ad had a currency token and no currency.
-  assert.deepEqual(resolveCurrencyFromEvidence({ evidence: "رياال", country: "YE" }), {
-    code: "YER",
-    derivedFromCountry: true,
-  });
-  assert.deepEqual(resolveCurrencyFromEvidence({ evidence: "رياال", country: "SA" }), {
-    code: "SAR",
-    derivedFromCountry: true,
-  });
-  assert.deepEqual(resolveCurrencyFromEvidence({ evidence: "رياال", country: null }), {
-    code: null,
-    derivedFromCountry: false,
-  });
+  assert.deepEqual(
+    resolveCurrencyFromEvidence({ evidence: "رياال", country: "YE" }),
+    {
+      code: "YER",
+      derivedFromCountry: true,
+    },
+  );
+  assert.deepEqual(
+    resolveCurrencyFromEvidence({ evidence: "رياال", country: "SA" }),
+    {
+      code: "SAR",
+      derivedFromCountry: true,
+    },
+  );
+  assert.deepEqual(
+    resolveCurrencyFromEvidence({ evidence: "رياال", country: null }),
+    {
+      code: null,
+      derivedFromCountry: false,
+    },
+  );
 });
 
 test("wardrobe ad: a price option shows its amount whole, never cut in the middle", () => {
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify(wardrobeResponse()),
     [source("m1", wardrobeText)],
     { workspaceCountry: "YE", imageSourceIds: ["m1"] },
@@ -264,7 +287,9 @@ test("wardrobe ad: a price option shows its amount whole, never cut in the middl
 });
 
 test("wardrobe ad: each size keeps its own price and the product has none", () => {
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify(wardrobeResponse()),
     [source("m1", wardrobeText)],
     { workspaceCountry: "YE", imageSourceIds: ["m1"] },
@@ -272,8 +297,18 @@ test("wardrobe ad: each size keeps its own price and the product has none", () =
 
   assert.equal(candidate.classification, "product");
   assert.deepEqual(candidate.data.variants, [
-    { label: "6 فتحات", price: "9000", rawPriceText: "9000", quote: "ابو 6 خانات ب 9000 رياال" },
-    { label: "8 فتحات", price: "10500", rawPriceText: "10500", quote: "ابو 8 خانات 10500 ريال" },
+    {
+      label: "6 فتحات",
+      price: "9000",
+      rawPriceText: "9000",
+      quote: "ابو 6 خانات ب 9000 رياال",
+    },
+    {
+      label: "8 فتحات",
+      price: "10500",
+      rawPriceText: "10500",
+      quote: "ابو 8 خانات 10500 ريال",
+    },
   ]);
   assert.equal(candidate.data.price, null);
   assert.equal(candidate.data.priceStatus, "ambiguous");
@@ -281,7 +316,9 @@ test("wardrobe ad: each size keeps its own price and the product has none", () =
 });
 
 test("wardrobe ad: the display name and the cleaned description keep the merchant's words", () => {
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify(wardrobeResponse()),
     [source("m1", wardrobeText)],
     { workspaceCountry: "YE", imageSourceIds: ["m1"] },
@@ -292,7 +329,10 @@ test("wardrobe ad: the display name and the cleaned description keep the merchan
     candidate.data.originalName,
     "دواليب تخزين ملابس الاطفال البلاستيك المتين المزود باطار من الحديد الفولاذ",
   );
-  assert.deepEqual(candidate.data.aliases, ["دولاب ملابس أطفال", "خزانة ملابس اطفال"]);
+  assert.deepEqual(candidate.data.aliases, [
+    "دولاب ملابس أطفال",
+    "خزانة ملابس اطفال",
+  ]);
   // The three sentences the merchant wrote, and not the model's fourth.
   assert.equal(
     candidate.data.description,
@@ -302,7 +342,9 @@ test("wardrobe ad: the display name and the cleaned description keep the merchan
 });
 
 test("wardrobe ad: a fact the model spaced differently is still the merchant's fact", () => {
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify(wardrobeResponse()),
     [source("m1", wardrobeText)],
     { workspaceCountry: "YE", imageSourceIds: ["m1"] },
@@ -318,7 +360,10 @@ test("wardrobe ad: a fact the model spaced differently is still the merchant's f
     candidate.facts.specifications.map((fact) => fact.value),
     ["6 فتحات", "8 فتحات", "111cm", "42 inch"],
   );
-  assert.deepEqual(candidate.facts.specifications.map((fact) => fact.verified), [true, true, false, false]);
+  assert.deepEqual(
+    candidate.facts.specifications.map((fact) => fact.verified),
+    [true, true, false, false],
+  );
   assert.deepEqual(candidate.facts.accessories, []);
 });
 
@@ -384,7 +429,10 @@ test("kitchen ad: a price with no currency and no availability is kept, and noth
           availability: null,
           variants: [],
           features: [
-            { value: "مقابض خشبية مقاومة للحرارة", evidence: "مقابض خشبية مقاومة للحرارة" },
+            {
+              value: "مقابض خشبية مقاومة للحرارة",
+              evidence: "مقابض خشبية مقاومة للحرارة",
+            },
             { value: "مضادة للخدوش", evidence: "مضادة للخدوش" },
             { value: "سهل التنظيف", evidence: "سهل التنظيف" },
             { value: "خالية من البيسفينول", evidence: "خالية من البيسفينول" },
@@ -397,15 +445,30 @@ test("kitchen ad: a price with no currency and no availability is kept, and noth
             { value: "علبه حامل للمجموعه", evidence: "علبه حامل للمجموعه" },
             { value: "ملعقه طبخ سيلكون", evidence: "ملعقه طبخ سيلكون" },
             { value: "ملعقه غرف سيلكون", evidence: "ملعقه غرف سيلكون" },
-            { value: "ملعقه شوك غرف مكرونه سيلكون", evidence: "ملعقه شوك غرف مكرونه سيلكون" },
+            {
+              value: "ملعقه شوك غرف مكرونه سيلكون",
+              evidence: "ملعقه شوك غرف مكرونه سيلكون",
+            },
             { value: "ملعقه غرف مشن سيلكون", evidence: "ملعقه غرف مشن سيلكون" },
-            { value: "ملقاط لرفع الطعام ستيل مع راس سيلكون", evidence: "ملقاط لرفع الطعام ستيل مع راس سيلكون" },
+            {
+              value: "ملقاط لرفع الطعام ستيل مع راس سيلكون",
+              evidence: "ملقاط لرفع الطعام ستيل مع راس سيلكون",
+            },
             { value: "مربشه سيلكون", evidence: "مربشه سيلكون" },
             { value: "فرشه تمليس سيلكون", evidence: "فرشه تمليس سيلكون" },
-            { value: "ملعقه قلب مسطحه سيلكون", evidence: "ملعقه قلب مسطحه سيلكون" },
-            { value: "ملعقه قلب مشققه سيلكون", evidence: "ملعقه قلب مشققه سيلكون" },
+            {
+              value: "ملعقه قلب مسطحه سيلكون",
+              evidence: "ملعقه قلب مسطحه سيلكون",
+            },
+            {
+              value: "ملعقه قلب مشققه سيلكون",
+              evidence: "ملعقه قلب مشققه سيلكون",
+            },
             { value: "ملعقه تمليس سيلكون", evidence: "ملعقه تمليس سيلكون" },
-            { value: "ملعقه طبخ مشققه سيلكون", evidence: "ملعقه طبخ مشققه سيلكون" },
+            {
+              value: "ملعقه طبخ مشققه سيلكون",
+              evidence: "ملعقه طبخ مشققه سيلكون",
+            },
           ],
         },
         evidence: {
@@ -430,7 +493,9 @@ test("kitchen ad: a price with no currency and no availability is kept, and noth
     ],
     nonProductMessageIds: [],
   };
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify(response),
     [source("m1", kitchenText)],
     { workspaceCountry: "YE" },
@@ -463,8 +528,11 @@ test("kitchen ad: a price with no currency and no availability is kept, and noth
   assert.equal(candidate.facts.specifications.length, 2);
   assert.equal(candidate.facts.accessories.length, 12);
   assert.ok(
-    [...candidate.facts.features, ...candidate.facts.specifications, ...candidate.facts.accessories]
-      .every((fact) => fact.verified),
+    [
+      ...candidate.facts.features,
+      ...candidate.facts.specifications,
+      ...candidate.facts.accessories,
+    ].every((fact) => fact.verified),
   );
 });
 
@@ -509,7 +577,9 @@ test("kitchen ad: a guessed currency, a guessed availability and a paraphrased n
     ],
     nonProductMessageIds: [],
   };
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify(response),
     [source("m1", kitchenText)],
     { workspaceCountry: "YE" },
@@ -528,7 +598,9 @@ test("a currency quote from another number cannot be lent to this price", () => 
   // «بـ 3,000 او 21 ريال سعودي»: the rial belongs to the 21. The model's quote
   // is grounded in the message, but it is not the phrase beside the 3,000.
   const text = "كبير (XL): 34×24 سم — بـ 3,000 او 21 ريال سعودي";
-  const { candidates: [candidate] } = normalizeProductExtractionResponse(
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
     JSON.stringify({
       products: [
         {
@@ -579,16 +651,42 @@ test("a currency quote from another number cannot be lent to this price", () => 
   assert.equal(candidate.confidence.currency, 0);
 });
 
-test('retain both correction and wholesale price tiers without guessing a preferred price', async () => {
-  const {resolveExtractedPrice} = await import('./product-price-parsing.ts');
+test("retain both correction and wholesale price tiers without guessing a preferred price", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
   for (const [sourceText, expected] of [
-    ['قديم 5.500\nجديد 16.000\nسعودي 39',[['قديم','5500'],['جديد','16000'],['سعودي','39']]],
-    ['تعديل السعر الأصلي ب1000 العادي 700',[['الأصلي','1000'],['العادي','700']]],
-    ['سعر الجملة 5500\nسعر القطاعي 6700',[['الجملة','5500'],['القطاعي','6700']]],
+    [
+      "قديم 5.500\nجديد 16.000\nسعودي 39",
+      [
+        ["قديم", "5500"],
+        ["جديد", "16000"],
+        ["سعودي", "39"],
+      ],
+    ],
+    [
+      "تعديل السعر الأصلي ب1000 العادي 700",
+      [
+        ["الأصلي", "1000"],
+        ["العادي", "700"],
+      ],
+    ],
+    [
+      "سعر الجملة 5500\nسعر القطاعي 6700",
+      [
+        ["الجملة", "5500"],
+        ["القطاعي", "6700"],
+      ],
+    ],
   ]) {
-    const result = resolveExtractedPrice({sourceText,claimed:null,evidenceQuote:null});
-    assert.deepEqual(result.options.map(o=>[o.label,o.price]),expected);
-    assert.equal(result.status,'ambiguous');
-    assert.equal(result.price,null);
+    const result = resolveExtractedPrice({
+      sourceText,
+      claimed: null,
+      evidenceQuote: null,
+    });
+    assert.deepEqual(
+      result.options.map((o) => [o.label, o.price]),
+      expected,
+    );
+    assert.equal(result.status, "ambiguous");
+    assert.equal(result.price, null);
   }
 });

@@ -102,7 +102,12 @@ test("inline base64 and jpegThumbnail are stripped from stored metadata", () => 
     "media reference fields required for download must remain intact",
   );
   assert.deepEqual(
-    stripInlineMediaData({ base64: "x", data: "y", buffer: "z", jpegThumbnail: "t" }),
+    stripInlineMediaData({
+      base64: "x",
+      data: "y",
+      buffer: "z",
+      jpegThumbnail: "t",
+    }),
     {},
   );
 });
@@ -147,7 +152,10 @@ test("a repeated webhook yields the same idempotency identity", () => {
 });
 
 test("download failures keep the text path and expose a diagnosable code", () => {
-  const label = whatsappDirectMediaFailureLabel("image", "MEDIA_DOWNLOAD_TIMEOUT");
+  const label = whatsappDirectMediaFailureLabel(
+    "image",
+    "MEDIA_DOWNLOAD_TIMEOUT",
+  );
   assert.match(label, /الصورة/);
   assert.match(label, /MEDIA_DOWNLOAD_TIMEOUT/);
 });
@@ -172,14 +180,12 @@ test("the inbox attachment wire shape has signed URLs and no storage path", () =
     },
     sign,
   );
-  assert.equal(
-    JSON.stringify(view).includes("secret/photo.jpg"),
-    false,
-  );
+  assert.equal(JSON.stringify(view).includes("secret/photo.jpg"), false);
   assert.match(view.url, /variant=original/);
   assert.match(view.thumbnailUrl, /variant=thumbnail/);
-  const schema = ListWhatsAppDirectMessagesResponse.shape.messages.element.shape
-    .attachments.element;
+  const schema =
+    ListWhatsAppDirectMessagesResponse.shape.messages.element.shape.attachments
+      .element;
   assert.deepEqual(schema.parse(view), view);
 });
 
@@ -226,7 +232,11 @@ test("the shared extractor still feeds group media without group identity leakin
   assert.equal(groupItems[0].caption, "صورة جماعية");
 
   const directRow = plan(imageMessage())[0].row;
-  assert.equal("groupId" in directRow, false, "direct rows never use a group identity");
+  assert.equal(
+    "groupId" in directRow,
+    false,
+    "direct rows never use a group identity",
+  );
   assert.equal("groupJid" in directRow, false);
   assert.equal(directRow.directMessageId, IDENTITY.directMessageId);
 });
@@ -236,15 +246,33 @@ test("an album yields one idempotency identity per media node", () => {
     key: { id: "ALBUM-1", remoteJid: "967777187184@s.whatsapp.net" },
     albumMessage: {
       messages: [
-        { imageMessage: { mimetype: "image/jpeg", directPath: "/a/1", fileLength: 10 } },
-        { imageMessage: { mimetype: "image/png", directPath: "/a/2", fileLength: 20 } },
+        {
+          imageMessage: {
+            mimetype: "image/jpeg",
+            directPath: "/a/1",
+            fileLength: 10,
+          },
+        },
+        {
+          imageMessage: {
+            mimetype: "image/png",
+            directPath: "/a/2",
+            fileLength: 20,
+          },
+        },
       ],
     },
   };
   const planned = plan(album);
   assert.equal(planned.length, 2);
-  assert.deepEqual(planned.map((entry) => entry.row.mediaIndex), [0, 1]);
-  assert.deepEqual(planned.map((entry) => entry.row.sourceUrl), ["/a/1", "/a/2"]);
+  assert.deepEqual(
+    planned.map((entry) => entry.row.mediaIndex),
+    [0, 1],
+  );
+  assert.deepEqual(
+    planned.map((entry) => entry.row.sourceUrl),
+    ["/a/1", "/a/2"],
+  );
   assert.equal(
     new Set(planned.map((entry) => entry.row.sourceMetadata.mediaIndex)).size,
     2,

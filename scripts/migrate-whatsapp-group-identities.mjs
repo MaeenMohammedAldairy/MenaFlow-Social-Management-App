@@ -1,6 +1,9 @@
 import { createRequire } from "node:module";
 import { planWhatsAppGroupIdentityBackfill } from "./whatsapp-group-identity-migration.mjs";
-import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../lib/db/src/connection-url.ts";
+import {
+  assertAllowedDatabaseUrl,
+  parseDatabaseUrl,
+} from "../lib/db/src/connection-url.ts";
 
 const requireApiServerDependency = createRequire(
   new URL("../artifacts/api-server/package.json", import.meta.url),
@@ -16,10 +19,14 @@ const sourceTables = [
 const mode = process.argv[2];
 
 if (!["--report", "--apply"].includes(mode)) {
-  throw new Error("Usage: node scripts/migrate-whatsapp-group-identities.mjs --report|--apply");
+  throw new Error(
+    "Usage: node scripts/migrate-whatsapp-group-identities.mjs --report|--apply",
+  );
 }
 if (!process.env.DATABASE_URL) {
-  throw new Error("DATABASE_URL must be set explicitly. No environment files are loaded.");
+  throw new Error(
+    "DATABASE_URL must be set explicitly. No environment files are loaded.",
+  );
 }
 if (
   mode === "--apply" &&
@@ -60,22 +67,30 @@ async function loadPlan() {
 }
 
 function printReport(plan) {
-  console.log(JSON.stringify({
-    mode,
-    exactIdentityCount: plan.identities.length,
-    exactRowAssignments: plan.assignments.length,
-    requiresManualReview: plan.issues.length,
-    identities: plan.identities.map(({ sourceRows, ...identity }) => ({
-      ...identity,
-      affectedRows: sourceRows.length,
-    })),
-    assignments: plan.assignments,
-    issues: plan.issues,
-  }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        mode,
+        exactIdentityCount: plan.identities.length,
+        exactRowAssignments: plan.assignments.length,
+        requiresManualReview: plan.issues.length,
+        identities: plan.identities.map(({ sourceRows, ...identity }) => ({
+          ...identity,
+          affectedRows: sourceRows.length,
+        })),
+        assignments: plan.assignments,
+        issues: plan.issues,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 async function lockForApply() {
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('mena_whatsapp_group_identity_backfill', 0))");
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('mena_whatsapp_group_identity_backfill', 0))",
+  );
   await client.query(`
     LOCK TABLE
       public.mena_whatsapp_connections,

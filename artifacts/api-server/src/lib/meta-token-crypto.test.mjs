@@ -54,10 +54,9 @@ test("requires an encryption key instead of silently using a default", () => {
   const configuredKey = process.env.ENCRYPTION_KEY;
   try {
     delete process.env.ENCRYPTION_KEY;
-    assert.throws(
-      () => encryptMetaToken("meta-access-token"),
-      { message: "MISSING_ENCRYPTION_KEY" },
-    );
+    assert.throws(() => encryptMetaToken("meta-access-token"), {
+      message: "MISSING_ENCRYPTION_KEY",
+    });
   } finally {
     if (configuredKey === undefined) {
       delete process.env.ENCRYPTION_KEY;
@@ -97,11 +96,15 @@ test("decrypts with an explicitly configured previous key and returns a rotated 
     assert.equal(result.accessToken, "legacy-test-token");
     assert.ok(result.rotatedCiphertext);
     assert.notEqual(result.rotatedCiphertext, oldCiphertext);
-    assert.equal(decryptMetaToken(result.rotatedCiphertext), "legacy-test-token");
+    assert.equal(
+      decryptMetaToken(result.rotatedCiphertext),
+      "legacy-test-token",
+    );
   } finally {
     if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = configuredKey;
-    if (configuredPreviousKey === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (configuredPreviousKey === undefined)
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
     else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPreviousKey;
   }
 });
@@ -113,13 +116,15 @@ test("does not fall back to an embedded legacy key", () => {
     process.env.ENCRYPTION_KEY = "current-test-encryption-key";
     delete process.env.ENCRYPTION_KEY_PREVIOUS;
     assert.throws(
-      () => decryptMetaToken("legacy-ciphertext-that-current-key-cannot-decrypt"),
+      () =>
+        decryptMetaToken("legacy-ciphertext-that-current-key-cannot-decrypt"),
       { message: "INVALID_ENCRYPTED_TOKEN" },
     );
   } finally {
     if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = configuredKey;
-    if (configuredPreviousKey === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (configuredPreviousKey === undefined)
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
     else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPreviousKey;
   }
 });
@@ -128,12 +133,12 @@ test("rejects malformed and tampered encrypted tokens", () => {
   const configuredKey = process.env.ENCRYPTION_KEY;
   try {
     process.env.ENCRYPTION_KEY = "test-encryption-key";
-    assert.throws(
-      () => decryptMetaToken("not-an-encrypted-token"),
-      { message: "INVALID_ENCRYPTED_TOKEN" },
-    );
+    assert.throws(() => decryptMetaToken("not-an-encrypted-token"), {
+      message: "INVALID_ENCRYPTED_TOKEN",
+    });
 
-    const [, iv, tag, ciphertext] = encryptMetaToken("meta-access-token").split(":");
+    const [, iv, tag, ciphertext] =
+      encryptMetaToken("meta-access-token").split(":");
     const tamperedTag = `${tag[0] === "A" ? "B" : "A"}${tag.slice(1)}`;
     const tampered = `${iv}:${tamperedTag}:${ciphertext}`;
     assert.throws(() => decryptMetaToken(tampered));
@@ -154,7 +159,10 @@ function legacyPayloadFor(value, secret) {
     createHash("sha256").update(secret, "utf8").digest(),
     iv,
   );
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  const encrypted = Buffer.concat([
+    cipher.update(value, "utf8"),
+    cipher.final(),
+  ]);
   return [
     iv.toString("base64url"),
     cipher.getAuthTag().toString("base64url"),
@@ -168,7 +176,10 @@ test("payloads written before v2 still decrypt and rotate to v2", () => {
   try {
     process.env.ENCRYPTION_KEY = "current-test-encryption-key-for-legacy";
     delete process.env.ENCRYPTION_KEY_PREVIOUS;
-    const legacy = legacyPayloadFor("stored-before-v2", process.env.ENCRYPTION_KEY);
+    const legacy = legacyPayloadFor(
+      "stored-before-v2",
+      process.env.ENCRYPTION_KEY,
+    );
     assert.equal(decryptMetaToken(legacy), "stored-before-v2");
 
     process.env.ENCRYPTION_KEY_PREVIOUS = "previous-test-encryption-key-legacy";
@@ -180,11 +191,15 @@ test("payloads written before v2 still decrypt and rotate to v2", () => {
     const rotated = decryptMetaTokenForRotation(legacyUnderPrevious);
     assert.equal(rotated.accessToken, "rotated-from-legacy");
     assert.match(rotated.rotatedCiphertext, /^v2:/);
-    assert.equal(decryptMetaToken(rotated.rotatedCiphertext), "rotated-from-legacy");
+    assert.equal(
+      decryptMetaToken(rotated.rotatedCiphertext),
+      "rotated-from-legacy",
+    );
   } finally {
     if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = configuredKey;
-    if (configuredPreviousKey === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (configuredPreviousKey === undefined)
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
     else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPreviousKey;
   }
 });

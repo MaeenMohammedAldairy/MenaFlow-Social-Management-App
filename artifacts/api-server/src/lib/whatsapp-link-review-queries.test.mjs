@@ -27,12 +27,14 @@ mock.module("@workspace/db", {
   },
 });
 mock.module("@workspace/db/schema", {
-  namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: { __table: "menaWhatsAppSenders" } },
+  namedExports: {
+    menaWhatsAppMessages: {},
+    menaWhatsAppSenders: { __table: "menaWhatsAppSenders" },
+  },
 });
 
-const { isActivePendingLinkCandidate, LINK_REVIEW_PAGE_MAX } = await import(
-  "./whatsapp-link-review-queries.ts"
-);
+const { isActivePendingLinkCandidate, LINK_REVIEW_PAGE_MAX } =
+  await import("./whatsapp-link-review-queries.ts");
 
 /** Two received messages from the same supplier, linked by a text->photo rule. */
 function candidate(overrides = {}) {
@@ -40,8 +42,14 @@ function candidate(overrides = {}) {
     sourceMessageId: "text-1",
     candidateMessageId: "photo-1",
     reason: "MEDIA_FOLLOWS",
-    source: { senderId: "967777000001@s.whatsapp.net", messageStatus: "received" },
-    candidate: { senderId: "967777000001@s.whatsapp.net", messageStatus: "received" },
+    source: {
+      senderId: "967777000001@s.whatsapp.net",
+      messageStatus: "received",
+    },
+    candidate: {
+      senderId: "967777000001@s.whatsapp.net",
+      messageStatus: "received",
+    },
     ...overrides,
   };
 }
@@ -58,7 +66,10 @@ test("manual mode removes the suggestion from review entirely", () => {
   );
   // Any other mode (or none) leaves the queue alone.
   for (const mode of ["auto", null, undefined]) {
-    assert.equal(isActivePendingLinkCandidate(candidate({ linkAutomation: mode })), true);
+    assert.equal(
+      isActivePendingLinkCandidate(candidate({ linkAutomation: mode })),
+      true,
+    );
   }
 });
 
@@ -76,7 +87,9 @@ test("album siblings are handled by the album, not by a review card", () => {
   // the album path — asking the merchant to approve «this photo belongs to that
   // album» for every sibling is the noise this predicate exists to remove.
   assert.equal(
-    isActivePendingLinkCandidate(candidate({ reason: "WHATSAPP_ALBUM_REFERENCE" })),
+    isActivePendingLinkCandidate(
+      candidate({ reason: "WHATSAPP_ALBUM_REFERENCE" }),
+    ),
     false,
   );
   // Every other rule still reaches review.
@@ -86,14 +99,25 @@ test("album siblings are handled by the album, not by a review card", () => {
     "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW",
     "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
   ]) {
-    assert.equal(isActivePendingLinkCandidate(candidate({ reason })), true, reason);
+    assert.equal(
+      isActivePendingLinkCandidate(candidate({ reason })),
+      true,
+      reason,
+    );
   }
 });
 
 test("a message that is not received is not reviewable", () => {
   // Deleted, edited or otherwise withdrawn: the merchant cannot act on it, and
   // a decision on a message that no longer exists blocks the bundle forever.
-  for (const status of ["deleted", "edited", "failed", "pending", null, undefined]) {
+  for (const status of [
+    "deleted",
+    "edited",
+    "failed",
+    "pending",
+    null,
+    undefined,
+  ]) {
     assert.equal(
       isActivePendingLinkCandidate(
         candidate({ source: { senderId: "a", messageStatus: status } }),
@@ -114,16 +138,28 @@ test("a message that is not received is not reviewable", () => {
 test("a missing endpoint row fails closed", () => {
   // The row was read from the DB; if it is gone, the card cannot be rendered and
   // must not be offered.
-  assert.equal(isActivePendingLinkCandidate(candidate({ source: null })), false);
-  assert.equal(isActivePendingLinkCandidate(candidate({ candidate: undefined })), false);
+  assert.equal(
+    isActivePendingLinkCandidate(candidate({ source: null })),
+    false,
+  );
+  assert.equal(
+    isActivePendingLinkCandidate(candidate({ candidate: undefined })),
+    false,
+  );
 });
 
 test("two different people are never linked to each other", () => {
   assert.equal(
     isActivePendingLinkCandidate(
       candidate({
-        source: { senderId: "967777000001@s.whatsapp.net", messageStatus: "received" },
-        candidate: { senderId: "967777000002@s.whatsapp.net", messageStatus: "received" },
+        source: {
+          senderId: "967777000001@s.whatsapp.net",
+          messageStatus: "received",
+        },
+        candidate: {
+          senderId: "967777000002@s.whatsapp.net",
+          messageStatus: "received",
+        },
       }),
     ),
     false,
@@ -135,10 +171,17 @@ test("the same person under two spellings still counts as one sender", () => {
   // they are the same human, and without it the pair looks cross-sender.
   const alias = new Map([["lid:184920173645", "phone:967777000001"]]);
   const pair = candidate({
-    source: { senderId: "967777000001@s.whatsapp.net", messageStatus: "received" },
+    source: {
+      senderId: "967777000001@s.whatsapp.net",
+      messageStatus: "received",
+    },
     candidate: { senderId: "184920173645@lid", messageStatus: "received" },
   });
-  assert.equal(isActivePendingLinkCandidate(pair), false, "unknown alias is not proof");
+  assert.equal(
+    isActivePendingLinkCandidate(pair),
+    false,
+    "unknown alias is not proof",
+  );
   assert.equal(
     isActivePendingLinkCandidate({ ...pair, senderAliases: alias }),
     true,
@@ -148,15 +191,27 @@ test("the same person under two spellings still counts as one sender", () => {
 
 test("a buyer or muted sender is never auto-suggested for linking", () => {
   const policies = new Map([
-    ["phone:967777000001", { senderKey: "phone:967777000001", role: "buyer", trust: "normal" }],
-    ["phone:967777000002", { senderKey: "phone:967777000002", role: "supplier", trust: "muted" }],
+    [
+      "phone:967777000001",
+      { senderKey: "phone:967777000001", role: "buyer", trust: "normal" },
+    ],
+    [
+      "phone:967777000002",
+      { senderKey: "phone:967777000002", role: "supplier", trust: "muted" },
+    ],
   ]);
   // The buyer's own message blocks the pair whichever side it is on.
   assert.equal(
     isActivePendingLinkCandidate(
       candidate({
-        source: { senderId: "967777000001@s.whatsapp.net", messageStatus: "received" },
-        candidate: { senderId: "967777000001@s.whatsapp.net", messageStatus: "received" },
+        source: {
+          senderId: "967777000001@s.whatsapp.net",
+          messageStatus: "received",
+        },
+        candidate: {
+          senderId: "967777000001@s.whatsapp.net",
+          messageStatus: "received",
+        },
         senderPolicies: policies,
       }),
     ),
@@ -165,8 +220,14 @@ test("a buyer or muted sender is never auto-suggested for linking", () => {
   assert.equal(
     isActivePendingLinkCandidate(
       candidate({
-        source: { senderId: "967777000002@s.whatsapp.net", messageStatus: "received" },
-        candidate: { senderId: "967777000002@s.whatsapp.net", messageStatus: "received" },
+        source: {
+          senderId: "967777000002@s.whatsapp.net",
+          messageStatus: "received",
+        },
+        candidate: {
+          senderId: "967777000002@s.whatsapp.net",
+          messageStatus: "received",
+        },
         senderPolicies: policies,
       }),
     ),
@@ -176,8 +237,14 @@ test("a buyer or muted sender is never auto-suggested for linking", () => {
   assert.equal(
     isActivePendingLinkCandidate(
       candidate({
-        source: { senderId: "967777000009@s.whatsapp.net", messageStatus: "received" },
-        candidate: { senderId: "967777000009@s.whatsapp.net", messageStatus: "received" },
+        source: {
+          senderId: "967777000009@s.whatsapp.net",
+          messageStatus: "received",
+        },
+        candidate: {
+          senderId: "967777000009@s.whatsapp.net",
+          messageStatus: "received",
+        },
         senderPolicies: policies,
       }),
     ),
@@ -192,8 +259,21 @@ test("the page ceiling is the batch ceiling", () => {
 });
 
 test("a legacy remote OCR-only match is not shown, but an explicit conflict stays reviewable", () => {
-  const evidence = { gapMs:-48746000, visionScore:2, matchedWords:["essential","oil"] };
-  const row = candidate({reason:"WHATSAPP_VISION_MATCH_REQUIRES_REVIEW", evidence});
-  assert.equal(isActivePendingLinkCandidate(row),false);
-  assert.equal(isActivePendingLinkCandidate({...row,evidence:{...evidence,note:"mixed_album"}}),true);
+  const evidence = {
+    gapMs: -48746000,
+    visionScore: 2,
+    matchedWords: ["essential", "oil"],
+  };
+  const row = candidate({
+    reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+    evidence,
+  });
+  assert.equal(isActivePendingLinkCandidate(row), false);
+  assert.equal(
+    isActivePendingLinkCandidate({
+      ...row,
+      evidence: { ...evidence, note: "mixed_album" },
+    }),
+    true,
+  );
 });

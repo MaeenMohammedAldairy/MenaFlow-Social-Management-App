@@ -104,7 +104,9 @@ test("does not serialize requests for users who already have a workspace", async
   const initialLockCalls = repository.lockCalls;
 
   await Promise.all(
-    Array.from({ length: 8 }, () => resolveWorkspaceContext(repository, "user-a")),
+    Array.from({ length: 8 }, () =>
+      resolveWorkspaceContext(repository, "user-a"),
+    ),
   );
 
   assert.equal(repository.lockCalls, initialLockCalls);

@@ -47,10 +47,13 @@ const db = {
           return thenable(scenario.connectionRows);
         }
         const stateSelects = calls.filter(
-          (call) => call.op === "select" && call.table === "menaWhatsAppSyncStates",
+          (call) =>
+            call.op === "select" && call.table === "menaWhatsAppSyncStates",
         ).length;
         return thenable(
-          stateSelects === 1 ? scenario.existingByGroupRows : scenario.existingByJidRows,
+          stateSelects === 1
+            ? scenario.existingByGroupRows
+            : scenario.existingByJidRows,
         );
       },
     };
@@ -101,26 +104,34 @@ test("ensureSyncState round trips", async (t) => {
   const { ensureSyncState } = await import("./whatsapp-sync-state.ts");
   const prefetched = { ownerId: "owner-1", workspaceId: "ws-1" };
 
-  await t.test("a prefetched connection skips the connection lookup entirely", () => {
-    reset({ insertRows: [{ id: "sync-1", groupId: "group-1" }] });
-    return ensureSyncState(
-      "ws-1",
-      "instance-1",
-      "group-1@g.us",
-      "group-1",
-      prefetched,
-    ).then((created) => {
-      assert.deepEqual(created, { id: "sync-1", groupId: "group-1" });
-      assert.deepEqual(callLog(), ["insert:menaWhatsAppSyncStates"]);
-    });
-  });
+  await t.test(
+    "a prefetched connection skips the connection lookup entirely",
+    () => {
+      reset({ insertRows: [{ id: "sync-1", groupId: "group-1" }] });
+      return ensureSyncState(
+        "ws-1",
+        "instance-1",
+        "group-1@g.us",
+        "group-1",
+        prefetched,
+      ).then((created) => {
+        assert.deepEqual(created, { id: "sync-1", groupId: "group-1" });
+        assert.deepEqual(callLog(), ["insert:menaWhatsAppSyncStates"]);
+      });
+    },
+  );
 
   await t.test("without a prefetch the connection is selected first", () => {
     reset({
       connectionRows: [prefetched],
       insertRows: [{ id: "sync-1" }],
     });
-    return ensureSyncState("ws-1", "instance-1", "group-1@g.us", "group-1").then(() => {
+    return ensureSyncState(
+      "ws-1",
+      "instance-1",
+      "group-1@g.us",
+      "group-1",
+    ).then(() => {
       assert.deepEqual(callLog(), [
         "select:menaWhatsAppConnections",
         "insert:menaWhatsAppSyncStates",
@@ -128,32 +139,38 @@ test("ensureSyncState round trips", async (t) => {
     });
   });
 
-  await t.test("a missing connection fails closed instead of creating an orphaned state", async () => {
-    reset();
-    await assert.rejects(
-      () => ensureSyncState("ws-1", "instance-1", "group-1@g.us", "group-1"),
-      /WHATSAPP_CONNECTION_NOT_FOUND/,
-    );
-  });
+  await t.test(
+    "a missing connection fails closed instead of creating an orphaned state",
+    async () => {
+      reset();
+      await assert.rejects(
+        () => ensureSyncState("ws-1", "instance-1", "group-1@g.us", "group-1"),
+        /WHATSAPP_CONNECTION_NOT_FOUND/,
+      );
+    },
+  );
 
-  await t.test("when the insert conflicts, the existing row is returned", async () => {
-    const existing = { id: "sync-9", groupId: "group-1", status: "idle" };
-    reset({
-      connectionRows: [prefetched],
-      insertRows: [],
-      existingByGroupRows: [existing],
-    });
-    const resolved = await ensureSyncState(
-      "ws-1",
-      "instance-1",
-      "group-1@g.us",
-      "group-1",
-      prefetched,
-    );
-    assert.equal(resolved, existing);
-    assert.deepEqual(callLog(), [
-      "insert:menaWhatsAppSyncStates",
-      "select:menaWhatsAppSyncStates",
-    ]);
-  });
+  await t.test(
+    "when the insert conflicts, the existing row is returned",
+    async () => {
+      const existing = { id: "sync-9", groupId: "group-1", status: "idle" };
+      reset({
+        connectionRows: [prefetched],
+        insertRows: [],
+        existingByGroupRows: [existing],
+      });
+      const resolved = await ensureSyncState(
+        "ws-1",
+        "instance-1",
+        "group-1@g.us",
+        "group-1",
+        prefetched,
+      );
+      assert.equal(resolved, existing);
+      assert.deepEqual(callLog(), [
+        "insert:menaWhatsAppSyncStates",
+        "select:menaWhatsAppSyncStates",
+      ]);
+    },
+  );
 });

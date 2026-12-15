@@ -35,10 +35,7 @@ test("sentinel map covers every table and column added since the 0000 baseline s
     readFileSync(path.join(SNAPSHOT_META_DIR, tags[0]), "utf8"),
   );
   const latest = JSON.parse(
-    readFileSync(
-      path.join(SNAPSHOT_META_DIR, tags[tags.length - 1]),
-      "utf8",
-    ),
+    readFileSync(path.join(SNAPSHOT_META_DIR, tags[tags.length - 1]), "utf8"),
   );
 
   const expected = new Set();
@@ -53,7 +50,10 @@ test("sentinel map covers every table and column added since the 0000 baseline s
       }
     }
   }
-  assert.ok(expected.size > 200, "snapshot diff should cover all post-baseline columns");
+  assert.ok(
+    expected.size > 200,
+    "snapshot diff should cover all post-baseline columns",
+  );
 
   assert.ok(Object.keys(REQUIRED_SCHEMA_COLUMNS).length >= 30);
   const actual = new Set(
@@ -71,11 +71,17 @@ test("sentinel map covers every table and column added since the 0000 baseline s
   // Every sentinel must still exist in the latest snapshot (no stale names).
   for (const [tableName, columnName] of flattenRequiredSchemaColumns()) {
     const table = latest.tables[`public.${tableName}`];
-    assert.ok(table, `sentinel table ${tableName} missing from latest snapshot`);
+    assert.ok(
+      table,
+      `sentinel table ${tableName} missing from latest snapshot`,
+    );
     const hasColumn = Object.values(table.columns).some(
       (col) => col.name === columnName,
     );
-    assert.ok(hasColumn, `sentinel ${tableName}.${columnName} not in latest snapshot`);
+    assert.ok(
+      hasColumn,
+      `sentinel ${tableName}.${columnName} not in latest snapshot`,
+    );
   }
 
   // Includes the columns whose absence caused the 2026-12-05 Render worker storm.
@@ -126,19 +132,32 @@ test("readiness probe, worker loops and cron pass all delegate to the shared sch
     /FROM \(VALUES\s*\('mena_/,
     "health.ts must not grow a second hardcoded column list",
   );
-  assert.match(appWorkers, /beforeRun: \(\) => processSchemaGate\.shouldRun\(\)/);
-  assert.match(appWorkers, /schemaBehind: \[\.\.\.processSchemaGate\.snapshot\(\)\.missing\]/);
+  assert.match(
+    appWorkers,
+    /beforeRun: \(\) => processSchemaGate\.shouldRun\(\)/,
+  );
+  assert.match(
+    appWorkers,
+    /schemaBehind: \[\.\.\.processSchemaGate\.snapshot\(\)\.missing\]/,
+  );
 });
 
 test("recognises Drizzle-wrapped 42P01/42703 through cause chains without matching other errors", () => {
-  const pgCause = Object.assign(new Error('column "dead_lettered_at" does not exist'), {
-    code: "42703",
+  const pgCause = Object.assign(
+    new Error('column "dead_lettered_at" does not exist'),
+    {
+      code: "42703",
+    },
+  );
+  const drizzleError = new Error("Failed query: select ...", {
+    cause: pgCause,
   });
-  const drizzleError = new Error("Failed query: select ...", { cause: pgCause });
   assert.equal(isMissingSchemaError(drizzleError), true);
   assert.equal(
     isMissingSchemaError(
-      new Error("outer", { cause: new Error("inner", { cause: { code: "42P01" } }) }),
+      new Error("outer", {
+        cause: new Error("inner", { cause: { code: "42P01" } }),
+      }),
     ),
     true,
   );
@@ -147,7 +166,9 @@ test("recognises Drizzle-wrapped 42P01/42703 through cause chains without matchi
   cyclic.cause = cyclic;
   assert.equal(isMissingSchemaError(cyclic), false);
   assert.equal(
-    isMissingSchemaError(Object.assign(new Error("deadlock"), { code: "40P01" })),
+    isMissingSchemaError(
+      Object.assign(new Error("deadlock"), { code: "40P01" }),
+    ),
     false,
   );
   assert.equal(isMissingSchemaError(new Error("connect ECONNREFUSED")), false);
@@ -157,7 +178,9 @@ test("recognises Drizzle-wrapped 42P01/42703 through cause chains without matchi
 test("dedupes concurrent cold-start probes into one catalog query", async () => {
   let probeCalls = 0;
   let release;
-  const blocked = new Promise((resolve) => { release = resolve; });
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
   const gate = createSchemaGate({
     probe: async () => {
       probeCalls += 1;
@@ -171,7 +194,9 @@ test("dedupes concurrent cold-start probes into one catalog query", async () => 
     gate.shouldRun(),
     gate.shouldRun(),
   ]);
-  await new Promise((resolve) => { setImmediate(resolve); });
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   release();
   const all = await pending;
   assert.deepEqual(all, [true, true, true, true]);
@@ -276,7 +301,8 @@ test("a 42703 mid-run invalidates a ready gate immediately; transient probe fail
 });
 
 test("startBackgroundWorkerLoop holds runs while gated without invoking onError", async () => {
-  const { startBackgroundWorkerLoop } = await import("./background-worker-loop.ts");
+  const { startBackgroundWorkerLoop } =
+    await import("./background-worker-loop.ts");
   let allowed = false;
   let runs = 0;
   let reportedErrors = 0;
@@ -286,7 +312,9 @@ test("startBackgroundWorkerLoop holds runs while gated without invoking onError"
       runs += 1;
       return 0;
     },
-    () => { reportedErrors += 1; },
+    () => {
+      reportedErrors += 1;
+    },
     20,
     false,
     {
@@ -295,11 +323,15 @@ test("startBackgroundWorkerLoop holds runs while gated without invoking onError"
     },
   );
   try {
-    await new Promise((resolve) => { setTimeout(resolve, 60); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 60);
+    });
     assert.equal(runs, 0, "held loop must not execute runOnce");
     assert.equal(reportedErrors, 0, "holding is not a worker error");
     allowed = true;
-    await new Promise((resolve) => { setTimeout(resolve, 60); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 60);
+    });
     assert.ok(runs >= 1, "releasing the gate resumes the loop");
   } finally {
     await loop.stop();
@@ -307,14 +339,17 @@ test("startBackgroundWorkerLoop holds runs while gated without invoking onError"
 });
 
 test("startBackgroundWorkerLoop suppresses duplicate stack logs only for flagged errors", async () => {
-  const { startBackgroundWorkerLoop } = await import("./background-worker-loop.ts");
+  const { startBackgroundWorkerLoop } =
+    await import("./background-worker-loop.ts");
   const boom = Object.assign(new Error("Failed query"), {
     cause: Object.assign(new Error("missing col"), { code: "42703" }),
   });
   const seen = [];
   const loop = startBackgroundWorkerLoop(
     "test-schema-gate-suppress",
-    async () => { throw boom; },
+    async () => {
+      throw boom;
+    },
     (err) => seen.push(err),
     5_000,
     false,
@@ -323,8 +358,14 @@ test("startBackgroundWorkerLoop suppresses duplicate stack logs only for flagged
     },
   );
   try {
-    await new Promise((resolve) => { setTimeout(resolve, 25); });
-    assert.equal(seen.length, 0, "suppressed missing-schema error skips onError");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 25);
+    });
+    assert.equal(
+      seen.length,
+      0,
+      "suppressed missing-schema error skips onError",
+    );
   } finally {
     await loop.stop();
   }
@@ -332,14 +373,18 @@ test("startBackgroundWorkerLoop suppresses duplicate stack logs only for flagged
   const other = new Error("real bug");
   const loop2 = startBackgroundWorkerLoop(
     "test-schema-gate-nosuppress",
-    async () => { throw other; },
+    async () => {
+      throw other;
+    },
     (err) => seen.push(err),
     5_000,
     false,
     { suppressErrorLog: (err) => err === boom },
   );
   try {
-    await new Promise((resolve) => { setTimeout(resolve, 25); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 25);
+    });
     assert.deepEqual(seen, [other], "non-schema errors still log");
   } finally {
     await loop2.stop();

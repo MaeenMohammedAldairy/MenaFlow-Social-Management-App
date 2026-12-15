@@ -37,6 +37,17 @@ const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as cons
 // same key, so the derived key is computed once per secret value.
 const v2KeyCache = new Map<string, Buffer>();
 
+/**
+ * Derived keys kept per secret.
+ *
+ * A rotation needs the previous secret as well as the current one, so the cache
+ * is sized for a couple of rotations rather than exactly one. Without a cap the
+ * map would grow by one entry on every rotation for the life of the process —
+ * small, but unbounded, and a cache that only grows is a slow leak. Insertion
+ * order makes evicting the oldest O(1).
+ */
+const V2_KEY_CACHE_MAX_ENTRIES = 4;
+
 function requireEncryptionSecret(): string {
   const secret = process.env.ENCRYPTION_KEY;
   if (!secret) throw new Error("MISSING_ENCRYPTION_KEY");
@@ -44,11 +55,20 @@ function requireEncryptionSecret(): string {
 }
 
 function v2Key(secret: string): Buffer {
-  let key = v2KeyCache.get(secret);
-  if (!key) {
-    key = scryptSync(secret, V2_SALT, 32, SCRYPT_PARAMS);
-    v2KeyCache.set(secret, key);
+  const cached = v2KeyCache.get(secret);
+  if (cached) {
+    // Refresh insertion order, so the secret in use is never the one evicted
+    // when a rotation adds a new one.
+    v2KeyCache.delete(secret);
+    v2KeyCache.set(secret, cached);
+    return cached;
   }
+  const key = scryptSync(secret, V2_SALT, 32, SCRYPT_PARAMS);
+  if (v2KeyCache.size >= V2_KEY_CACHE_MAX_ENTRIES) {
+    const oldest = v2KeyCache.keys().next().value;
+    if (oldest !== undefined) v2KeyCache.delete(oldest);
+  }
+  v2KeyCache.set(secret, key);
   return key;
 }
 

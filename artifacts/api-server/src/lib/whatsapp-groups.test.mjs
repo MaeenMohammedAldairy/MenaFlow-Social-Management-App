@@ -34,18 +34,25 @@ import {
 
 // Local copy of the grouping rule used by the scenario assertions below — the
 // shared implementation was removed because production code no longer uses it.
-const CONFIRMED_ALBUM_SOURCES = new Set(["protocol_association", "provider_album_container"]);
+const CONFIRMED_ALBUM_SOURCES = new Set([
+  "protocol_association",
+  "provider_album_container",
+]);
 function groupAlbumRows(rows) {
   const groups = new Map();
   for (const item of rows) {
-    const sourceId = item.mediaGroupId && CONFIRMED_ALBUM_SOURCES.has(item.mediaGroupSource)
-      ? item.mediaGroupId
-      : `message:${item.messageId}`;
+    const sourceId =
+      item.mediaGroupId && CONFIRMED_ALBUM_SOURCES.has(item.mediaGroupSource)
+        ? item.mediaGroupId
+        : `message:${item.messageId}`;
     const group = groups.get(sourceId) ?? [];
     group.push(item);
     groups.set(sourceId, group);
   }
-  return [...groups].map(([sourceId, groupedItems]) => ({ sourceId, items: groupedItems }));
+  return [...groups].map(([sourceId, groupedItems]) => ({
+    sourceId,
+    items: groupedItems,
+  }));
 }
 import { findWhatsAppAssociationSuggestions } from "./whatsapp-association-suggestions.ts";
 
@@ -74,15 +81,20 @@ test("returns announcement groups without using participant data", () => {
   const results = normalizeEvolutionGroups(
     [
       group({ id: "120363012345678902@g.us", announce: false }),
-      group({ id: "120363012345678903@g.us", announce: true, isCommunity: true }),
+      group({
+        id: "120363012345678903@g.us",
+        announce: true,
+        isCommunity: true,
+      }),
       announcedGroup,
     ],
     phoneNumber,
   );
 
-  assert.deepEqual(results.map(({ groupJid, kind }) => ({ groupJid, kind })), [
-    { groupJid: announcedGroup.id, kind: "announcement" },
-  ]);
+  assert.deepEqual(
+    results.map(({ groupJid, kind }) => ({ groupJid, kind })),
+    [{ groupJid: announcedGroup.id, kind: "announcement" }],
+  );
   assert.equal("role" in results[0], false);
   assert.equal("canPublish" in results[0], false);
 });
@@ -96,7 +108,9 @@ test("selects only announcement groups returned by the linked instance", () => {
     phoneNumber,
   );
   assert.deepEqual(
-    selectEvolutionGroups(groups, [groups[0].groupJid])?.map(({ groupJid }) => groupJid),
+    selectEvolutionGroups(groups, [groups[0].groupJid])?.map(
+      ({ groupJid }) => groupJid,
+    ),
     [groups[0].groupJid],
   );
   assert.equal(
@@ -104,9 +118,7 @@ test("selects only announcement groups returned by the linked instance", () => {
     undefined,
   );
   assert.equal(
-    selectEvolutionGroups(groups, [
-      "120363999999999999@g.us",
-    ]),
+    selectEvolutionGroups(groups, ["120363999999999999@g.us"]),
     undefined,
   );
 });
@@ -117,11 +129,18 @@ test("keeps the linked-group identity separate from its community", () => {
   const groups = normalizeEvolutionGroups(
     [
       group({ id: communityJid, isCommunity: true }),
-      group({ id: announcementJid, linkedParent: communityJid, announce: true }),
+      group({
+        id: announcementJid,
+        linkedParent: communityJid,
+        announce: true,
+      }),
     ],
     phoneNumber,
   );
-  assert.deepEqual(groups.map(({ groupJid }) => groupJid), [announcementJid]);
+  assert.deepEqual(
+    groups.map(({ groupJid }) => groupJid),
+    [announcementJid],
+  );
   assert.equal(groups[0].communityParentJid, communityJid);
 });
 
@@ -182,37 +201,48 @@ test("expands a selected community to all and only explicitly linked groups", ()
   const identities = candidates.map((candidate) => ({
     id: candidate.groupJid === communityJid ? communityId : announcementId,
     kind: candidate.kind,
-    parentGroupId: candidate.parentJid
-      ? communityId
-      : null,
+    parentGroupId: candidate.parentJid ? communityId : null,
   }));
 
   assert.deepEqual(
     resolveWhatsAppGroupSyncTargets(
       [identities.find(({ id }) => id === communityId)],
       identities,
-    ).map(({ id }) => id).sort(),
+    )
+      .map(({ id }) => id)
+      .sort(),
     [announcementId],
     resolveWhatsAppGroupSyncTargets(
       [identities.find(({ id }) => id === communityId)],
       identities,
     ).map(({ id }) => id),
     [announcementId],
-    () => buildWhatsAppGroupIdentityCandidates([
-      { groupJid: "120363012345678901@g.us", kind: "group", name: "Group" },
-      { groupJid: "120363012345678901@g.us", kind: "community", name: "Community" },
-    ]),
+    () =>
+      buildWhatsAppGroupIdentityCandidates([
+        { groupJid: "120363012345678901@g.us", kind: "group", name: "Group" },
+        {
+          groupJid: "120363012345678901@g.us",
+          kind: "community",
+          name: "Community",
+        },
+      ]),
     /WHATSAPP_GROUP_IDENTITY_KIND_CONFLICT/,
   );
 });
 
 test("accepts supported response envelopes and rejects malformed group payloads", () => {
   assert.equal(
-    normalizeEvolutionGroups({ data: [group({ announce: true })] }, phoneNumber)[0].kind,
+    normalizeEvolutionGroups(
+      { data: [group({ announce: true })] },
+      phoneNumber,
+    )[0].kind,
     "announcement",
   );
   assert.equal(
-    normalizeEvolutionGroups({ data: { groups: [group({ announce: true })] } }, phoneNumber)[0].kind,
+    normalizeEvolutionGroups(
+      { data: { groups: [group({ announce: true })] } },
+      phoneNumber,
+    )[0].kind,
     "announcement",
   );
   assert.deepEqual(normalizeEvolutionGroups([], phoneNumber), []);
@@ -263,11 +293,15 @@ test("filters out records from other WhatsApp groups and direct chats", () => {
 test("requires an exact group remoteJid match before accepting a message", () => {
   const groupJid = "120363430177130458@g.us";
   assert.equal(
-    extractRemoteJidFromEnvelope({ key: { remoteJid: "120363430177130458@g.us" } }),
+    extractRemoteJidFromEnvelope({
+      key: { remoteJid: "120363430177130458@g.us" },
+    }),
     groupJid,
   );
   assert.equal(
-    extractRemoteJidFromEnvelope({ key: { remoteJid: "120363430177130458@broadcast" } }),
+    extractRemoteJidFromEnvelope({
+      key: { remoteJid: "120363430177130458@broadcast" },
+    }),
     "120363430177130458@broadcast",
   );
   assert.equal(
@@ -292,7 +326,11 @@ test("accepts only messages from an explicitly selected WhatsApp group", () => {
     true,
   );
   assert.equal(
-    isSelectedWhatsAppGroupMessage(selectedJids, unselectedGroup, unselectedGroup),
+    isSelectedWhatsAppGroupMessage(
+      selectedJids,
+      unselectedGroup,
+      unselectedGroup,
+    ),
     false,
   );
   assert.equal(
@@ -310,10 +348,22 @@ test("accepts only messages from an explicitly selected WhatsApp group", () => {
 });
 
 test("normalizes Evolution webhook event labels", () => {
-  assert.equal(normalizeWhatsAppWebhookEventName("MESSAGES_UPSERT"), "MESSAGES_UPSERT");
-  assert.equal(normalizeWhatsAppWebhookEventName("messages.upsert"), "MESSAGES_UPSERT");
-  assert.equal(normalizeWhatsAppWebhookEventName("messages.set"), "MESSAGES_SET");
-  assert.equal(normalizeWhatsAppWebhookEventName(" messages-update "), "MESSAGES_UPDATE");
+  assert.equal(
+    normalizeWhatsAppWebhookEventName("MESSAGES_UPSERT"),
+    "MESSAGES_UPSERT",
+  );
+  assert.equal(
+    normalizeWhatsAppWebhookEventName("messages.upsert"),
+    "MESSAGES_UPSERT",
+  );
+  assert.equal(
+    normalizeWhatsAppWebhookEventName("messages.set"),
+    "MESSAGES_SET",
+  );
+  assert.equal(
+    normalizeWhatsAppWebhookEventName(" messages-update "),
+    "MESSAGES_UPDATE",
+  );
   assert.equal(normalizeWhatsAppWebhookEventName(undefined), null);
   assert.equal(isWhatsAppMessageWebhookEvent("MESSAGES_SET"), true);
   assert.equal(isWhatsAppMessageWebhookEvent("MESSAGES_UPSERT"), true);
@@ -335,16 +385,33 @@ test("matches selected groups when a webhook carries the group JID as an alterna
 
 test("recognizes batched message sync events and ignores status-only message updates", () => {
   const messages = [
-    { key: { id: "image-1" }, message: { imageMessage: { mimetype: "image/jpeg" } } },
-    { key: { id: "image-2" }, message: { imageMessage: { mimetype: "image/jpeg" } } },
+    {
+      key: { id: "image-1" },
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    },
+    {
+      key: { id: "image-2" },
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    },
   ];
   assert.deepEqual(extractWhatsAppWebhookBatch({ data: messages }), messages);
-  assert.deepEqual(extractWhatsAppWebhookBatch({ data: { messages } }), messages);
+  assert.deepEqual(
+    extractWhatsAppWebhookBatch({ data: { messages } }),
+    messages,
+  );
   assert.equal(extractWhatsAppWebhookBatch({ data: messages[0] }), null);
-  assert.equal(hasWhatsAppMessageContent({ status: "READ", key: { id: "image-1" } }), false);
-  assert.equal(hasWhatsAppMessageContent({ conversation: "وصف المنشور" }), true);
   assert.equal(
-    hasWhatsAppMessageContent({ message: { imageMessage: { mimetype: "image/jpeg" } } }),
+    hasWhatsAppMessageContent({ status: "READ", key: { id: "image-1" } }),
+    false,
+  );
+  assert.equal(
+    hasWhatsAppMessageContent({ conversation: "وصف المنشور" }),
+    true,
+  );
+  assert.equal(
+    hasWhatsAppMessageContent({
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    }),
     true,
   );
 });
@@ -402,18 +469,22 @@ test("reads expected image and video counts from album association metadata", ()
 
 test("accepts nested JIDs and string booleans from Evolution responses", () => {
   assert.equal(
-    extractRemoteJidFromEnvelope({ data: { key: { remoteJid: "120363430177130458@g.us" } } }),
+    extractRemoteJidFromEnvelope({
+      data: { key: { remoteJid: "120363430177130458@g.us" } },
+    }),
     "120363430177130458@g.us",
   );
 
   const [result] = normalizeEvolutionGroups(
-    [{
-      id: "120363012345678901@g.us",
-      subject: "مجموعة",
-      size: "12",
-      announce: "true",
-      participants: [{ id: "967777187184@s.whatsapp.net", admin: "ADMIN" }],
-    }],
+    [
+      {
+        id: "120363012345678901@g.us",
+        subject: "مجموعة",
+        size: "12",
+        announce: "true",
+        participants: [{ id: "967777187184@s.whatsapp.net", admin: "ADMIN" }],
+      },
+    ],
     phoneNumber,
   );
 
@@ -441,16 +512,18 @@ test("one six-image WhatsApp album with one caption forms one source post with s
   assert.ok(extracted.every((item) => item.caption === album.conversation));
 
   const groupId = `album:${"remote-album-message"}`;
-  const grouped = groupAlbumRows(extracted.map((item, index) => ({
-    ...item,
-    messageId: "remote-album-message",
-    mediaGroupId: groupId,
-    mediaGroupSource: "provider_album_container",
-    mediaType: item.mediaType,
-    caption: item.caption,
-    senderId: "business@s.whatsapp.net",
-    mediaIndex: index,
-  })));
+  const grouped = groupAlbumRows(
+    extracted.map((item, index) => ({
+      ...item,
+      messageId: "remote-album-message",
+      mediaGroupId: groupId,
+      mediaGroupSource: "provider_album_container",
+      mediaType: item.mediaType,
+      caption: item.caption,
+      senderId: "business@s.whatsapp.net",
+      mediaIndex: index,
+    })),
+  );
   assert.equal(grouped.length, 1);
   assert.equal(grouped[0].sourceId, groupId);
   assert.equal(grouped[0].items.length, 6);
@@ -461,7 +534,12 @@ test("Evolution text and six associated image upserts aggregate to one complete 
   const parentMessageId = "product-description-message";
   const ownerId = "owner-1";
   const instanceName = "evolution-instance";
-  const mediaGroupId = whatsappAlbumId({ ownerId, instanceName, groupJid, parentMessageId });
+  const mediaGroupId = whatsappAlbumId({
+    ownerId,
+    instanceName,
+    groupJid,
+    parentMessageId,
+  });
   const textEvent = {
     event: "messages.upsert",
     instance: instanceName,
@@ -482,7 +560,10 @@ test("Evolution text and six associated image upserts aggregate to one complete 
       },
       messageTimestamp: 1_791_797_201 + index,
       message: {
-        imageMessage: { mimetype: "image/jpeg", caption: index === 0 ? "وسادة طبية مريحة لدعم الظهر" : undefined },
+        imageMessage: {
+          mimetype: "image/jpeg",
+          caption: index === 0 ? "وسادة طبية مريحة لدعم الظهر" : undefined,
+        },
         messageContextInfo: {
           messageAssociation: {
             associationType: 1,
@@ -506,19 +587,24 @@ test("Evolution text and six associated image upserts aggregate to one complete 
         remoteMessageId: key.id,
         mediaItemCount: extractMediaItemsFromMessage(event.data.message).length,
         mediaGroupMarker: extractWhatsAppMediaGroupId(event.data.message),
-        advertisedMediaCount: extractWhatsAppMediaGroupExpectedCount(event.data.message),
+        advertisedMediaCount: extractWhatsAppMediaGroupExpectedCount(
+          event.data.message,
+        ),
         isAlbumContainer: isWhatsAppAlbumContainer(event.data.message),
         association,
       });
-      const rowGroupId = resolved.mediaGroupId ?? (
-        key.id === parentMessageId && byRemoteId.has(parentMessageId)
+      const rowGroupId =
+        resolved.mediaGroupId ??
+        (key.id === parentMessageId && byRemoteId.has(parentMessageId)
           ? mediaGroupId
-          : key.id === parentMessageId && events.some((item) =>
-            extractWhatsAppAlbumAssociation(item.data.message)?.parentMessageId === parentMessageId,
-          )
+          : key.id === parentMessageId &&
+              events.some(
+                (item) =>
+                  extractWhatsAppAlbumAssociation(item.data.message)
+                    ?.parentMessageId === parentMessageId,
+              )
             ? mediaGroupId
-            : null
-      );
+            : null);
       const media = extractMediaItemsFromMessage(event.data.message);
       byRemoteId.set(key.id, {
         messageId: key.id,
@@ -538,12 +624,20 @@ test("Evolution text and six associated image upserts aggregate to one complete 
   ]) {
     const rows = normalized(events);
     const groups = groupAlbumRows(rows);
-    const completed = new Map(groups.map((group) => [group.sourceId, group.items]));
+    const completed = new Map(
+      groups.map((group) => [group.sourceId, group.items]),
+    );
     assert.equal(completed.size, 1);
     assert.equal(completed.get(mediaGroupId).length, 7);
-    assert.equal(completed.get(mediaGroupId).filter((item) => item.mediaType === "image").length, 6);
     assert.equal(
-      completed.get(mediaGroupId).find((item) => item.messageId === parentMessageId).caption,
+      completed.get(mediaGroupId).filter((item) => item.mediaType === "image")
+        .length,
+      6,
+    );
+    assert.equal(
+      completed
+        .get(mediaGroupId)
+        .find((item) => item.messageId === parentMessageId).caption,
       "وسادة طبية مريحة لدعم الظهر",
     );
     assert.equal(extractWhatsAppMediaGroupExpectedCount(imageEvents[0]), 6);
@@ -577,7 +671,9 @@ test("nearby messages produce review suggestions without merging independent ide
       mediaAvailable: true,
       mediaGroupId: null,
       mediaGroupSource: null,
-      messageTimestamp: new Date(baseTime.getTime() + index * 500).toISOString(),
+      messageTimestamp: new Date(
+        baseTime.getTime() + index * 500,
+      ).toISOString(),
       createdAt: new Date(baseTime.getTime() + index * 500).toISOString(),
       replyToRemoteId: null,
       mediaCount: 1,
@@ -597,7 +693,10 @@ test("a standalone text near an album remains a review suggestion, not an album 
   const textEvent = {
     event: "messages.upsert",
     data: {
-      key: { id: "water-hose-description", remoteJid: "120363012345678901@g.us" },
+      key: {
+        id: "water-hose-description",
+        remoteJid: "120363012345678901@g.us",
+      },
       message: { conversation: "خرطوم الماء المرن والممتد" },
     },
   };
@@ -606,7 +705,9 @@ test("a standalone text near an album remains a review suggestion, not an album 
     data: {
       key: { id: "water-hose-album", remoteJid: "120363012345678901@g.us" },
       messageType: "albumMessage",
-      message: { albumMessage: { expectedImageCount: 5, expectedVideoCount: 0 } },
+      message: {
+        albumMessage: { expectedImageCount: 5, expectedVideoCount: 0 },
+      },
     },
   };
   assert.equal(isWhatsAppAlbumContainer(albumEvent.data.message), true);
@@ -642,19 +743,49 @@ test("a standalone text near an album remains a review suggestion, not an album 
     },
   ]);
   assert.equal(suggestions.get("text")[0].decision, undefined);
-  assert.equal(suggestions.get("text")[0].candidateMediaGroupId, "confirmed-album-id");
+  assert.equal(
+    suggestions.get("text")[0].candidateMediaGroupId,
+    "confirmed-album-id",
+  );
 });
 
 test("two independent WhatsApp images stay in separate source posts", () => {
   const groups = groupAlbumRows([
-    { messageId: "image-one", mediaGroupId: null, mediaType: "image", caption: "وصف متطابق", senderId: "same-sender" },
-    { messageId: "image-two", mediaGroupId: null, mediaType: "image", caption: "وصف متطابق", senderId: "same-sender" },
+    {
+      messageId: "image-one",
+      mediaGroupId: null,
+      mediaType: "image",
+      caption: "وصف متطابق",
+      senderId: "same-sender",
+    },
+    {
+      messageId: "image-two",
+      mediaGroupId: null,
+      mediaType: "image",
+      caption: "وصف متطابق",
+      senderId: "same-sender",
+    },
   ]);
   assert.equal(groups.length, 2);
-  assert.deepEqual(groups.map((group) => group.items.length), [1, 1]);
+  assert.deepEqual(
+    groups.map((group) => group.items.length),
+    [1, 1],
+  );
   const uncaptionedGroups = groupAlbumRows([
-    { messageId: "standalone-one", mediaGroupId: null, mediaType: "image", caption: null, senderId: "same-sender" },
-    { messageId: "standalone-two", mediaGroupId: null, mediaType: "image", caption: null, senderId: "same-sender" },
+    {
+      messageId: "standalone-one",
+      mediaGroupId: null,
+      mediaType: "image",
+      caption: null,
+      senderId: "same-sender",
+    },
+    {
+      messageId: "standalone-two",
+      mediaGroupId: null,
+      mediaType: "image",
+      caption: null,
+      senderId: "same-sender",
+    },
   ]);
   assert.equal(uncaptionedGroups.length, 2);
 });
@@ -665,9 +796,16 @@ test("Baileys MEDIA_ALBUM parent key groups individual MESSAGES_UPSERT events", 
   const albums = Array.from({ length: 6 }, (_, index) => ({
     event: "MESSAGES_UPSERT",
     data: {
-      key: { id: `media-${index}`, remoteJid: groupJid, participant: "seller@s.whatsapp.net" },
+      key: {
+        id: `media-${index}`,
+        remoteJid: groupJid,
+        participant: "seller@s.whatsapp.net",
+      },
       message: {
-        imageMessage: { mimetype: "image/jpeg", caption: index === 0 ? "وصف واحد للألبوم" : undefined },
+        imageMessage: {
+          mimetype: "image/jpeg",
+          caption: index === 0 ? "وصف واحد للألبوم" : undefined,
+        },
         messageContextInfo: {
           messageAssociation: {
             associationType: 1,
@@ -682,7 +820,9 @@ test("Baileys MEDIA_ALBUM parent key groups individual MESSAGES_UPSERT events", 
     data: {
       key: { id: parentMessageId, remoteJid: groupJid },
       messageType: "albumMessage",
-      message: { albumMessage: { expectedImageCount: 6, expectedVideoCount: 0 } },
+      message: {
+        albumMessage: { expectedImageCount: 6, expectedVideoCount: 0 },
+      },
     },
   };
   assert.equal(extractWhatsAppMediaGroupExpectedCount(container), 6);
@@ -740,33 +880,53 @@ test("Baileys MEDIA_ALBUM parent key groups individual MESSAGES_UPSERT events", 
   assert.equal(sourcePosts.size, 1);
   assert.equal(sourcePosts.get(groups[0].sourceId).size, 6);
   assert.deepEqual(
-    groups[0].items.toSorted((left, right) => left.mediaGroupIndex - right.mediaGroupIndex)
+    groups[0].items
+      .toSorted((left, right) => left.mediaGroupIndex - right.mediaGroupIndex)
       .map((item) => item.messageId),
     ["media-0", "media-1", "media-2", "media-3", "media-4", "media-5"],
   );
-  assert.equal(whatsappAlbumId({
-    ownerId: "owner-1",
-    instanceName: "instance-1",
-    groupJid,
-    parentMessageId,
-  }), mediaGroupId);
-  const upserted = new Map();
-  for (const event of [...albums, ...albums]) upserted.set(event.data.key.id, event);
-  assert.equal(upserted.size, 6);
-  assert.equal(groupAlbumRows([...upserted.values()].map((event) => ({
-    messageId: event.data.key.id,
+  assert.equal(
+    whatsappAlbumId({
+      ownerId: "owner-1",
+      instanceName: "instance-1",
+      groupJid,
+      parentMessageId,
+    }),
     mediaGroupId,
-    mediaGroupSource: "protocol_association",
-    mediaType: "image",
-    caption: null,
-    senderId: event.data.key.participant,
-  })))[0].items.length, 6);
+  );
+  const upserted = new Map();
+  for (const event of [...albums, ...albums])
+    upserted.set(event.data.key.id, event);
+  assert.equal(upserted.size, 6);
+  assert.equal(
+    groupAlbumRows(
+      [...upserted.values()].map((event) => ({
+        messageId: event.data.key.id,
+        mediaGroupId,
+        mediaGroupSource: "protocol_association",
+        mediaType: "image",
+        caption: null,
+        senderId: event.data.key.participant,
+      })),
+    )[0].items.length,
+    6,
+  );
 });
 
 test("legacy mediaGroupId values without a known source remain separate", () => {
   const groups = groupAlbumRows([
-    { messageId: "legacy-one", mediaGroupId: "legacy-id", mediaType: "image", caption: null },
-    { messageId: "legacy-two", mediaGroupId: "legacy-id", mediaType: "image", caption: null },
+    {
+      messageId: "legacy-one",
+      mediaGroupId: "legacy-id",
+      mediaType: "image",
+      caption: null,
+    },
+    {
+      messageId: "legacy-two",
+      mediaGroupId: "legacy-id",
+      mediaType: "image",
+      caption: null,
+    },
   ]);
   assert.equal(groups.length, 2);
 });
@@ -785,7 +945,14 @@ test("provider album IDs and declared media counts survive nested webhook envelo
   };
   assert.equal(extractWhatsAppMediaGroupId(webhook), "provider-album-7");
   assert.equal(extractWhatsAppMediaGroupExpectedCount(webhook), 5);
-  assert.equal(extractWhatsAppMediaGroupExpectedCount({
-    data: { message: { albumMessage: { expectedImageCount: 4, expectedVideoCount: 1 } } },
-  }), 5);
+  assert.equal(
+    extractWhatsAppMediaGroupExpectedCount({
+      data: {
+        message: {
+          albumMessage: { expectedImageCount: 4, expectedVideoCount: 1 },
+        },
+      },
+    }),
+    5,
+  );
 });

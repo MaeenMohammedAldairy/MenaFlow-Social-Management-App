@@ -27,35 +27,45 @@ const summary = (key) => {
 const failed = summary("fail");
 const cancelled = summary("cancelled");
 if (failed !== 0 || cancelled !== 0) {
-  console.error(`::error::Expected 0 failed and 0 cancelled tests, got fail=${failed}, cancelled=${cancelled}.`);
+  console.error(
+    `::error::Expected 0 failed and 0 cancelled tests, got fail=${failed}, cancelled=${cancelled}.`,
+  );
   process.exit(1);
 }
 
 const pgSkips = lines.filter(
-  (line) => /# SKIP\b/i.test(line) && /MENAFLOW_TEST_DATABASE_URL|MENAFLOW_TEST_PG_SOCKET|WHATSAPP_TEST_DATABASE_URL|PostgreSQL integration/i.test(line),
+  (line) =>
+    /# SKIP\b/i.test(line) &&
+    /MENAFLOW_TEST_DATABASE_URL|MENAFLOW_TEST_PG_SOCKET|WHATSAPP_TEST_DATABASE_URL|PostgreSQL integration/i.test(
+      line,
+    ),
 );
 if (pgSkips.length > 0) {
-  console.error("::error::PostgreSQL integration tests were skipped despite MENAFLOW_REQUIRE_PG=true:");
+  console.error(
+    "::error::PostgreSQL integration tests were skipped despite MENAFLOW_REQUIRE_PG=true:",
+  );
   for (const line of pgSkips) console.error(`  ${line}`);
   process.exit(1);
 }
 
-const pgFiles = execFileSync(
-  "git",
-  ["ls-files", "artifacts/**/*.test.mjs"],
-  { encoding: "utf8" },
-)
+const pgFiles = execFileSync("git", ["ls-files", "artifacts/**/*.test.mjs"], {
+  encoding: "utf8",
+})
   .split("\n")
   .filter(Boolean)
   .filter((file) => {
     if (file.endsWith(".postgres.test.mjs")) return true;
-    return /\bpgTestOptions\b|\bresolvePgTestTarget\b/.test(readFileSync(file, "utf8"));
+    return /\bpgTestOptions\b|\bresolvePgTestTarget\b/.test(
+      readFileSync(file, "utf8"),
+    );
   })
   .sort();
 
 const filesLog = process.env.MENAFLOW_TEST_FILES_LOG;
 if (!filesLog) {
-  console.error("::error::Set MENAFLOW_TEST_FILES_LOG to the executed-files log written by scripts/pg-tap-reporter.mjs.");
+  console.error(
+    "::error::Set MENAFLOW_TEST_FILES_LOG to the executed-files log written by scripts/pg-tap-reporter.mjs.",
+  );
   process.exit(2);
 }
 const executedFiles = new Set(
@@ -67,7 +77,9 @@ const executedFiles = new Set(
 
 const missing = pgFiles.filter((file) => !executedFiles.has(file));
 if (missing.length > 0) {
-  console.error("::error::These PostgreSQL-gated test files were not executed:");
+  console.error(
+    "::error::These PostgreSQL-gated test files were not executed:",
+  );
   for (const file of missing) console.error(`  ${file}`);
   process.exit(1);
 }

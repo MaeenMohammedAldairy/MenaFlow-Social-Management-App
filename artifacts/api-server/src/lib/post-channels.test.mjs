@@ -15,7 +15,14 @@ import test from "node:test";
 import { normalizeChannels, publishableChannels } from "./post-channels.ts";
 
 test("a value that is not an array has no channels", () => {
-  for (const value of [null, undefined, "facebook", 7, {}, { facebook: true }]) {
+  for (const value of [
+    null,
+    undefined,
+    "facebook",
+    7,
+    {},
+    { facebook: true },
+  ]) {
     assert.deepEqual(normalizeChannels(value), []);
     assert.deepEqual(publishableChannels(value), []);
   }
@@ -66,7 +73,9 @@ test("an unknown channel is dropped without taking the known ones with it", () =
     normalizeChannels(["tiktok", "facebook", "x", "snapchat", "instagram"]),
     ["facebook", "instagram"],
   );
-  assert.deepEqual(publishableChannels(["tiktok", "facebook", "x"]), ["facebook"]);
+  assert.deepEqual(publishableChannels(["tiktok", "facebook", "x"]), [
+    "facebook",
+  ]);
 });
 
 test("whatsapp is a channel a post carries but never a publish target", () => {

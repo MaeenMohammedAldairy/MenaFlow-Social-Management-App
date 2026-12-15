@@ -166,7 +166,9 @@ export const GetSubscriptionResponse = zod.object({
   "trialEndsAt": zod.string().datetime({"offset":true}).nullable(),
   "paymentAvailable": zod.boolean(),
   "canManagePlan": zod.boolean().describe('True when the current member is the workspace owner and may switch plans.'),
+  "source": zod.enum(['trial', 'plan', 'free']).describe('Where today\'s limits come from. `plan` means an open paid period, so a switch to another paid plan is a tier change rather than a new paid activation.'),
   "periodKey": zod.string(),
+  "periodStart": zod.string().datetime({"offset":true}).nullable(),
   "periodEnd": zod.string().datetime({"offset":true}).nullable(),
   "usage": zod.object({
   "postsCreated": zod.number().int(),
@@ -4496,6 +4498,52 @@ export const RunWorkerTickGetResponse = zod.object({
   "budgetMs": zod.number().int().describe('The limit in force; `0` means the pass ran unrestricted.'),
   "schemaBehind": zod.array(zod.string()).optional().describe('Present when pending database migrations paused the whole pass (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing `table.column` pairs / function markers. Workers resume automatically once the migrations are applied.'),
   "code": zod.enum(['SCHEMA_BEHIND_MIGRATIONS']).optional().describe('Present on the 503 response when the schema gate held the pass.')
+})
+
+
+/**
+ * The counterpart of `GET /readyz`, which answers with no session and so publishes no worker error text: a worker's `lastError` is a Drizzle `Failed query: …` string, i.e. table and column names, and an unauthenticated probe has no business exposing the schema.
+ * Returns every registered worker with its interval, last run, duration, consecutive error count, and the error text itself, plus the names of the stale ones. It reads no workspace's records and returns no tenant data, so it needs no session either.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security. With no secret configured the route answers 503 `TICK_DISABLED` rather than reporting anything.
+ * @summary Read the verbose background-worker snapshot
+ */
+export const GetWorkerDiagnosticsResponse = zod.object({
+  "workers": zod.array(zod.object({
+  "name": zod.string(),
+  "intervalMs": zod.number().int(),
+  "startedAt": zod.string().datetime({"offset":true}).optional(),
+  "running": zod.boolean().describe('True while a pass is in flight.'),
+  "lastRunStartedAt": zod.string().datetime({"offset":true}).optional(),
+  "lastRunFinishedAt": zod.string().datetime({"offset":true}).optional(),
+  "lastRunDurationMs": zod.number().int().optional(),
+  "consecutiveErrors": zod.number().int(),
+  "lastError": zod.string().optional().describe('The raw error text, including any database query it carried.'),
+  "lastErrorAt": zod.string().datetime({"offset":true}).optional(),
+  "stale": zod.boolean()
+})).describe('One snapshot per worker loop in this process. Unlike the public `/readyz`, each entry carries `lastError` and `lastErrorAt`: this route is behind the worker-tick secret precisely because that text is a Drizzle query string naming tables and columns.'),
+  "staleWorkers": zod.array(zod.string()).describe('Names of loops that have missed several cycles.')
+})
+
+
+/**
+ * POST twin of `GET /internal/worker-diagnostics`, with identical authentication and payload, for schedulers and monitors that only send POST.
+ * @summary Read the verbose background-worker snapshot
+ */
+export const GetWorkerDiagnosticsPostResponse = zod.object({
+  "workers": zod.array(zod.object({
+  "name": zod.string(),
+  "intervalMs": zod.number().int(),
+  "startedAt": zod.string().datetime({"offset":true}).optional(),
+  "running": zod.boolean().describe('True while a pass is in flight.'),
+  "lastRunStartedAt": zod.string().datetime({"offset":true}).optional(),
+  "lastRunFinishedAt": zod.string().datetime({"offset":true}).optional(),
+  "lastRunDurationMs": zod.number().int().optional(),
+  "consecutiveErrors": zod.number().int(),
+  "lastError": zod.string().optional().describe('The raw error text, including any database query it carried.'),
+  "lastErrorAt": zod.string().datetime({"offset":true}).optional(),
+  "stale": zod.boolean()
+})).describe('One snapshot per worker loop in this process. Unlike the public `/readyz`, each entry carries `lastError` and `lastErrorAt`: this route is behind the worker-tick secret precisely because that text is a Drizzle query string naming tables and columns.'),
+  "staleWorkers": zod.array(zod.string()).describe('Names of loops that have missed several cycles.')
 })
 
 

@@ -14,10 +14,19 @@ test("an unset domain disables reporting in production but defaults locally", ()
 });
 
 test("a bare host gets https, and production refuses plaintext", () => {
-  assert.equal(resolveCrashReportUrl("api.example.com", false), "https://api.example.com");
+  assert.equal(
+    resolveCrashReportUrl("api.example.com", false),
+    "https://api.example.com",
+  );
   assert.equal(resolveCrashReportUrl("http://api.example.com", false), null);
-  assert.equal(resolveCrashReportUrl("http://localhost:5000", true), "http://localhost:5000");
-  assert.equal(resolveCrashReportUrl("https://api.example.com/some/path?q=1", false), "https://api.example.com");
+  assert.equal(
+    resolveCrashReportUrl("http://localhost:5000", true),
+    "http://localhost:5000",
+  );
+  assert.equal(
+    resolveCrashReportUrl("https://api.example.com/some/path?q=1", false),
+    "https://api.example.com",
+  );
   assert.equal(resolveCrashReportUrl("not a url", false), null);
 });
 

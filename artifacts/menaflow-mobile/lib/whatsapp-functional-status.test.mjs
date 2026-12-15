@@ -46,7 +46,9 @@ test("a real critical inbound fault promises automatic repair only", () => {
     connected: true,
     inbound: {
       deliveryConfirmed: false,
-      issues: [{ severity: "critical", code: "WHATSAPP_WEBHOOK_SECRET_MISSING" }],
+      issues: [
+        { severity: "critical", code: "WHATSAPP_WEBHOOK_SECRET_MISSING" },
+      ],
     },
   });
   assert.deepEqual(status, {

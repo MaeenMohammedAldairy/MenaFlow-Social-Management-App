@@ -4,7 +4,7 @@ import {
   RESEND_COOLDOWN_MS,
   canResendAt,
   resendButtonLabel,
-  resendSecondsRemaining
+  resendSecondsRemaining,
 } from "./resend-cooldown.ts";
 
 test("a resend is allowed before anything was sent or when the deadline passed", () => {
@@ -13,7 +13,7 @@ test("a resend is allowed before anything was sent or when the deadline passed",
   assert.equal(
     canResendAt(sent, sent),
     false,
-    "the click that just sent must not re-arm"
+    "the click that just sent must not re-arm",
   );
   assert.equal(canResendAt(sent, sent + RESEND_COOLDOWN_MS - 1), false);
   assert.equal(canResendAt(sent, sent + RESEND_COOLDOWN_MS), true);

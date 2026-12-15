@@ -38,7 +38,13 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -121,7 +127,11 @@ export function buildBackupArgs(sanitizedUrl, file) {
 function describeDatabase(url) {
   try {
     const parsed = new URL(url);
-    return { host: parsed.hostname, port: parsed.port || "5432", database: parsed.pathname.replace(/^\//, "") };
+    return {
+      host: parsed.hostname,
+      port: parsed.port || "5432",
+      database: parsed.pathname.replace(/^\//, ""),
+    };
   } catch {
     fail(1, "DATABASE_URL ليس رابطاً صالحاً.");
   }
@@ -148,7 +158,11 @@ function retentionCount() {
 function listDumps(directory) {
   return readdirSync(directory)
     .filter((name) => /^menaflow-\d{8}-\d{6}\.dump$/.test(name))
-    .map((name) => ({ name, path: path.join(directory, name), mtime: statSync(path.join(directory, name)).mtimeMs }))
+    .map((name) => ({
+      name,
+      path: path.join(directory, name),
+      mtime: statSync(path.join(directory, name)).mtimeMs,
+    }))
     .sort((a, b) => b.mtime - a.mtime);
 }
 
@@ -160,7 +174,10 @@ function timestamp(date = new Date()) {
 function countTables(file, pgRestore) {
   const listing = run(pgRestore, ["--list", file]);
   if (listing.status !== 0) {
-    fail(4, `تعذّرت قراءة ملف النسخة: ${(listing.stderr ?? "").trim().slice(0, 400)}`);
+    fail(
+      4,
+      `تعذّرت قراءة ملف النسخة: ${(listing.stderr ?? "").trim().slice(0, 400)}`,
+    );
   }
   const entries = (listing.stdout ?? "")
     .split("\n")
@@ -176,11 +193,16 @@ function countTables(file, pgRestore) {
 function verify(file, pgRestore, { minimumTables = 40 } = {}) {
   if (!existsSync(file)) fail(1, `الملف غير موجود: ${file}`);
   const bytes = statSync(file).size;
-  if (bytes < 1024) fail(4, `الملف أصغر من أن يكون نسخة صالحة (${bytes} بايت).`);
+  if (bytes < 1024)
+    fail(4, `الملف أصغر من أن يكون نسخة صالحة (${bytes} بايت).`);
   // Bytes are evidence of content, not of success: a real schema of this size
   // does not compress under a few hundred kilobytes, and a 4 KB file that lists
   // 49 tables is a fake or a mistake, not a backup.
-  if (bytes < 64 * 1024) fail(4, `الملف ${(bytes / 1024).toFixed(1)} KB فقط — أصغر بكثير من مخطط بهذا الحجم. لا تعتمد عليه.`);
+  if (bytes < 64 * 1024)
+    fail(
+      4,
+      `الملف ${(bytes / 1024).toFixed(1)} KB فقط — أصغر بكثير من مخطط بهذا الحجم. لا تعتمد عليه.`,
+    );
   const tables = countTables(file, pgRestore);
   if (tables < minimumTables) {
     fail(
@@ -190,7 +212,9 @@ function verify(file, pgRestore, { minimumTables = 40 } = {}) {
   }
   // The schema in this repository has 49 workspace-scoped tables; 40 is a floor
   // that tolerates intentional drops but not a truncated dump.
-  console.log(`✓ النسخة صالحة: ${(bytes / 1024 / 1024).toFixed(1)} MB، ${tables} جدولاً.`);
+  console.log(
+    `✓ النسخة صالحة: ${(bytes / 1024 / 1024).toFixed(1)} MB، ${tables} جدولاً.`,
+  );
   return { bytes, tables };
 }
 
@@ -204,7 +228,9 @@ function backup() {
   const dbEnv = buildDatabaseChildEnv(process.env, password);
   const file = path.join(directory, `menaflow-${timestamp()}.dump`);
 
-  console.log(`→ نسخ ${source.database}@${source.host}:${source.port} إلى ${file}`);
+  console.log(
+    `→ نسخ ${source.database}@${source.host}:${source.port} إلى ${file}`,
+  );
   const dump = run(pgDump, buildBackupArgs(sanitizedUrl, file), { env: dbEnv });
   if (dump.status !== 0) {
     fail(3, `فشل pg_dump: ${(dump.stderr ?? "").trim().slice(0, 600)}`);
@@ -220,33 +246,60 @@ function backup() {
   console.log(
     `✓ تم. ${dumps.length > keep ? keep : dumps.length} نسخة محفوظة (${verified.tables} جدولاً، ${(verified.bytes / 1024 / 1024).toFixed(1)} MB).`,
   );
-  console.log("  لا تُختبر النسخة إلا باستعادة فعلية: node scripts/db-backup.mjs restore <ملف> --into <قاعدة مؤقتة>");
+  console.log(
+    "  لا تُختبر النسخة إلا باستعادة فعلية: node scripts/db-backup.mjs restore <ملف> --into <قاعدة مؤقتة>",
+  );
 }
 
 function restore(file, intoUrl) {
-  if (!intoUrl) fail(1, "حدّد قاعدة الاستعادة المؤقتة بـ--into. لا نستعيد فوق قاعدة الإنتاج أبداً.");
+  if (!intoUrl)
+    fail(
+      1,
+      "حدّد قاعدة الاستعادة المؤقتة بـ--into. لا نستعيد فوق قاعدة الإنتاج أبداً.",
+    );
   const pgRestore = requireCommand("pg_restore", process.env.PG_RESTORE);
   const psql = requireCommand("psql", process.env.PSQL);
   verify(file, pgRestore);
 
   const target = describeDatabase(intoUrl);
-  const source = process.env.DATABASE_URL?.trim() ? describeDatabase(process.env.DATABASE_URL) : null;
-  if (source && source.host === target.host && source.database === target.database) {
-    fail(1, "قاعدة الهدف هي نفسها قاعدة المصدر. الاستعادة تكون إلى قاعدة مؤقتة، ثم تُقارن وتُنقل يدوياً بقرار.");
+  const source = process.env.DATABASE_URL?.trim()
+    ? describeDatabase(process.env.DATABASE_URL)
+    : null;
+  if (
+    source &&
+    source.host === target.host &&
+    source.database === target.database
+  ) {
+    fail(
+      1,
+      "قاعدة الهدف هي نفسها قاعدة المصدر. الاستعادة تكون إلى قاعدة مؤقتة، ثم تُقارن وتُنقل يدوياً بقرار.",
+    );
   }
 
   const { sanitizedUrl, password } = splitDatabaseConnectionUrl(intoUrl);
   const dbEnv = buildDatabaseChildEnv(process.env, password);
 
-  console.log(`→ استعادة ${path.basename(file)} إلى ${target.database}@${target.host}:${target.port}`);
+  console.log(
+    `→ استعادة ${path.basename(file)} إلى ${target.database}@${target.host}:${target.port}`,
+  );
   // --clean --if-exists makes the scratch database reproducible across attempts.
   const result = run(
     pgRestore,
-    ["--clean", "--if-exists", "--no-owner", "--no-acl", `--dbname=${sanitizedUrl}`, file],
+    [
+      "--clean",
+      "--if-exists",
+      "--no-owner",
+      "--no-acl",
+      `--dbname=${sanitizedUrl}`,
+      file,
+    ],
     { quiet: false, env: dbEnv },
   );
   if (result.status !== 0) {
-    fail(3, "فشل pg_restore. القاعدة المؤقتة قد تكون جزئية؛ أعد إنشاءها قبل المحاولة التالية.");
+    fail(
+      3,
+      "فشل pg_restore. القاعدة المؤقتة قد تكون جزئية؛ أعد إنشاءها قبل المحاولة التالية.",
+    );
   }
 
   // The only proof that matters: the core tables are there and queryable.
@@ -261,12 +314,21 @@ function restore(file, intoUrl) {
     ],
     { env: dbEnv },
   );
-  if (check.status !== 0) fail(3, `تعذّر التحقق من القاعدة المستعادة: ${(check.stderr ?? "").trim().slice(0, 400)}`);
+  if (check.status !== 0)
+    fail(
+      3,
+      `تعذّر التحقق من القاعدة المستعادة: ${(check.stderr ?? "").trim().slice(0, 400)}`,
+    );
   const tables = Number((check.stdout ?? "").trim());
   if (!Number.isInteger(tables) || tables < 40) {
-    fail(4, `القاعدة المستعادة تحتوي ${tables} جدولاً فقط — الاستعادة لم تنجح فعلياً.`);
+    fail(
+      4,
+      `القاعدة المستعادة تحتوي ${tables} جدولاً فقط — الاستعادة لم تنجح فعلياً.`,
+    );
   }
-  console.log(`✓ استُعيدت ${tables} جدولاً. دوّن التاريخ في docs/PRODUCTION_DEPLOYMENT.md → سجل اختبار الاستعادة.`);
+  console.log(
+    `✓ استُعيدت ${tables} جدولاً. دوّن التاريخ في docs/PRODUCTION_DEPLOYMENT.md → سجل اختبار الاستعادة.`,
+  );
 }
 
 export function main(argv = process.argv.slice(2)) {

@@ -61,10 +61,17 @@ test("a reviewed suggestion becomes a replayable benchmark case", () => {
   assert.ok(fixture);
   assert.equal(fixture.source, "merchant_review");
   assert.equal(fixture.classification, "product");
-  assert.deepEqual(fixture.messages.map((message) => message.id), ["1"]);
+  assert.deepEqual(
+    fixture.messages.map((message) => message.id),
+    ["1"],
+  );
   assert.deepEqual(fixture.target.products[0].sourceMessageIds, ["1"]);
   assert.deepEqual(fixture.incorrectFields, ["price"]);
-  assert.deepEqual(fixture.verdicts, { grouping: true, name: true, price: false });
+  assert.deepEqual(fixture.verdicts, {
+    grouping: true,
+    name: true,
+    price: false,
+  });
 
   // The whole point: the case runs through the production normalizer.
   const normalized = normalizeProductExtractionResponse(
@@ -92,12 +99,28 @@ test("the case id is hashed, stable and free of production identifiers", () => {
 });
 
 test("suggestions that teach nothing are skipped", () => {
-  assert.equal(reviewFixtureFromSuggestion(suggestion({ fieldReview: {} })), null);
-  assert.equal(reviewFixtureFromSuggestion(suggestion({ fieldReview: null })), null);
+  assert.equal(
+    reviewFixtureFromSuggestion(suggestion({ fieldReview: {} })),
+    null,
+  );
+  assert.equal(
+    reviewFixtureFromSuggestion(suggestion({ fieldReview: null })),
+    null,
+  );
   assert.equal(reviewFixtureFromSuggestion(suggestion({ sources: [] })), null);
   assert.equal(
     reviewFixtureFromSuggestion(
-      suggestion({ sources: [{ id: "m", groupId: "g", messageTimestamp: null, replyToMessageId: null, text: "   " }] }),
+      suggestion({
+        sources: [
+          {
+            id: "m",
+            groupId: "g",
+            messageTimestamp: null,
+            replyToMessageId: null,
+            text: "   ",
+          },
+        ],
+      }),
     ),
     null,
   );
@@ -114,8 +137,20 @@ test("a not-a-product verdict keeps every source out of the product list", () =>
       classification: "not_product",
       fieldReview: { classification: false },
       sources: [
-        { id: "m1", groupId: "g1", messageTimestamp: null, replyToMessageId: null, text: "تم التحويل" },
-        { id: "m2", groupId: "g1", messageTimestamp: null, replyToMessageId: "m1", text: "شكراً" },
+        {
+          id: "m1",
+          groupId: "g1",
+          messageTimestamp: null,
+          replyToMessageId: null,
+          text: "تم التحويل",
+        },
+        {
+          id: "m2",
+          groupId: "g1",
+          messageTimestamp: null,
+          replyToMessageId: "m1",
+          text: "شكراً",
+        },
       ],
     }),
   );
@@ -128,7 +163,11 @@ test("a not-a-product verdict keeps every source out of the product list", () =>
     fixture.messages,
   );
   assert.equal(normalized.candidates.length, 2);
-  assert.ok(normalized.candidates.every((candidate) => candidate.classification === "not_product"));
+  assert.ok(
+    normalized.candidates.every(
+      (candidate) => candidate.classification === "not_product",
+    ),
+  );
 });
 
 test("fixtures are ordered deterministically for a stable diff", () => {
@@ -145,12 +184,18 @@ test("fixtures are ordered deterministically for a stable diff", () => {
 });
 
 test("serialization is JSONL with a trailing newline and parses back", () => {
-  const fixtures = reviewFixturesFromSuggestions([suggestion(), suggestion({ id: "second" })]);
+  const fixtures = reviewFixturesFromSuggestions([
+    suggestion(),
+    suggestion({ id: "second" }),
+  ]);
   const serialized = serializeReviewFixtures(fixtures);
   assert.equal(serialized.endsWith("\n"), true);
   const lines = serialized.split("\n").filter(Boolean);
   assert.equal(lines.length, 2);
-  assert.deepEqual(lines.map((line) => JSON.parse(line).caseId), fixtures.map((fixture) => fixture.caseId));
+  assert.deepEqual(
+    lines.map((line) => JSON.parse(line).caseId),
+    fixtures.map((fixture) => fixture.caseId),
+  );
   assert.equal(serializeReviewFixtures([]), "");
 });
 

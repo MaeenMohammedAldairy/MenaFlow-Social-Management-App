@@ -72,7 +72,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  StyleSheet,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -90,6 +89,7 @@ import {
   StatusPill,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
+import { styles } from "./sources-screen-styles";
 import { markSetupCompleted } from "@/lib/setup-reminders";
 import { useStudioActions } from "@/context/StudioContext";
 import {
@@ -3638,111 +3638,3 @@ function SourcesContent({
     </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  setupRequirement: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-    borderWidth: 1,
-    padding: 16,
-  },
-  requirementIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  requirementCopy: { flex: 1, alignItems: "flex-start", gap: 7 },
-  requirementTitleRow: {
-    width: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  requirementTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
-  requirementBody: {
-    width: "100%",
-    fontSize: 14,
-    lineHeight: 22,
-    fontWeight: "700",
-    textAlign: "right",
-  },
-  syncEmptyPanel: { gap: 12, alignItems: "stretch" },
-  disconnectedTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  setupHero: { alignItems: "center", gap: 10 },
-  setupHeroTitle: { fontSize: 26, fontWeight: "800", textAlign: "center" },
-  setupHeroSubtitle: {
-    fontSize: 15,
-    lineHeight: 24,
-    textAlign: "center",
-    maxWidth: 400,
-  },
-  setupBack: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderRadius: 999,
-    marginTop: 2,
-  },
-  setupBackText: { fontSize: 14, fontWeight: "800" },
-  setupFooter: { gap: 8 },
-  setupActionsRow: { flexDirection: "row", gap: 8 },
-  setupActionButton: { flex: 1, minWidth: 0, minHeight: 50 },
-  setupHint: {
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  setupHintText: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: "700",
-    textAlign: "right",
-    flexShrink: 1,
-  },
-  setupPrimary: {
-    minHeight: 54,
-    borderRadius: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  setupPrimaryText: { fontSize: 17, fontWeight: "800" },
-  setupSecondary: {
-    minHeight: 52,
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  setupSecondaryText: { fontSize: 15, fontWeight: "800" },
-  onboardingActions: { alignItems: "stretch", gap: 12, paddingTop: 2 },
-  onboardingContinue: {
-    minHeight: 48,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-  },
-  onboardingContinueText: { fontSize: 14, fontWeight: "800" },
-  error: { fontSize: 14, lineHeight: 20, textAlign: "right" },
-});

@@ -45,7 +45,11 @@ function isColumn(value) {
 }
 
 function isTable(value) {
-  return Boolean(value) && typeof value === "object" && typeof value.__table === "string";
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    typeof value.__table === "string"
+  );
 }
 
 function isSql(value) {
@@ -75,15 +79,21 @@ function compare(left, right) {
 
 /** SQL three-valued logic: any comparison with NULL is unknown, so not a match. */
 function unknown(left, right) {
-  return left === null || left === undefined || right === null || right === undefined;
+  return (
+    left === null || left === undefined || right === null || right === undefined
+  );
 }
 
 /** The `drizzle-orm` operators, as predicates over a nested row. */
 export const operators = {
-  and: (...items) => (row) =>
-    items.filter(Boolean).every((predicate) => predicate(row)),
-  or: (...items) => (row) =>
-    items.filter(Boolean).some((predicate) => predicate(row)),
+  and:
+    (...items) =>
+    (row) =>
+      items.filter(Boolean).every((predicate) => predicate(row)),
+  or:
+    (...items) =>
+    (row) =>
+      items.filter(Boolean).some((predicate) => predicate(row)),
   eq: (left, right) => (row) => {
     const value = readValue(left, row);
     const expected = readValue(right, row);
@@ -150,13 +160,18 @@ function evaluateAggregate(expression, rows) {
     for (const row of rows) {
       const value = readValue(column, row);
       if (value === null || value === undefined) continue;
-      if (best === undefined || (text.includes("max(") ? value > best : value < best)) {
+      if (
+        best === undefined ||
+        (text.includes("max(") ? value > best : value < best)
+      ) {
         best = value;
       }
     }
     return best ?? null;
   }
-  throw new Error(`fake-db: unsupported SQL in a projection: ${expression.text}`);
+  throw new Error(
+    `fake-db: unsupported SQL in a projection: ${expression.text}`,
+  );
 }
 
 function project(projection, row, rows) {
@@ -182,9 +197,7 @@ function returned(projection, table, row) {
 }
 
 function settle(run, resolve, reject) {
-  return Promise.resolve()
-    .then(run)
-    .then(resolve, reject);
+  return Promise.resolve().then(run).then(resolve, reject);
 }
 
 class Select {
@@ -332,7 +345,8 @@ class Insert {
 
   run() {
     const tableRows = this.state.tables[this.target.__table];
-    if (!tableRows) throw new Error(`fake-db: unknown table ${this.target.__table}`);
+    if (!tableRows)
+      throw new Error(`fake-db: unknown table ${this.target.__table}`);
     const inserted = this.rows.map((row) => ({ ...row }));
     tableRows.push(...inserted);
     this.state.log.push({
@@ -376,7 +390,8 @@ class Update {
 
   run() {
     const tableRows = this.state.tables[this.target.__table];
-    if (!tableRows) throw new Error(`fake-db: unknown table ${this.target.__table}`);
+    if (!tableRows)
+      throw new Error(`fake-db: unknown table ${this.target.__table}`);
     const matched = tableRows.filter((row) =>
       this.predicate ? this.predicate({ [this.target.__table]: row }) : true,
     );
@@ -417,7 +432,8 @@ class Delete {
 
   run() {
     const tableRows = this.state.tables[this.target.__table];
-    if (!tableRows) throw new Error(`fake-db: unknown table ${this.target.__table}`);
+    if (!tableRows)
+      throw new Error(`fake-db: unknown table ${this.target.__table}`);
     const matched = tableRows.filter((row) =>
       this.predicate ? this.predicate({ [this.target.__table]: row }) : true,
     );

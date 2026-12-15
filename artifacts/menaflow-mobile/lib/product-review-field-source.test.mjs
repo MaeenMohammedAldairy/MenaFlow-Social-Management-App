@@ -14,6 +14,20 @@ test("requires a valid stored span to resolve an ambiguous quote", () => {
   const copy = { ...price, id: "copy" };
   const start = price.text.indexOf("٢٥٠٠");
   assert.equal(productReviewFieldSource([price, copy], "٢٥٠٠"), null);
-  assert.equal(productReviewFieldSource([price, copy], "٢٥٠٠", { source_id: "copy", start, end: start + 4 }), copy);
-  assert.equal(productReviewFieldSource([price, copy], "٢٥٠٠", { sourceId: "copy", start: 0, end: 2 }), null);
+  assert.equal(
+    productReviewFieldSource([price, copy], "٢٥٠٠", {
+      source_id: "copy",
+      start,
+      end: start + 4,
+    }),
+    copy,
+  );
+  assert.equal(
+    productReviewFieldSource([price, copy], "٢٥٠٠", {
+      sourceId: "copy",
+      start: 0,
+      end: 2,
+    }),
+    null,
+  );
 });

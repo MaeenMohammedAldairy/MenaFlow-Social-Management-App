@@ -123,26 +123,38 @@ test("the counters say the share is spent exactly when usage has reached it", ()
   assert.equal(isVisionGroupingShareSpent({ used: 0, shareLimit: 0 }), true);
 });
 
-test('automatic grouping rollout is stable, nested and fails closed on invalid settings', async () => {
-  const {allowsAutomaticGrouping: allow} = await import('./whatsapp-vision-grouping-policy.ts');
-  const groups = Array.from({length:200},(_,i)=>({workspaceId:'ws',instanceName:'inst',groupId:`g-${i}`}));
-  const selected = groups.filter(g=>allow(g,'10'));
+test("automatic grouping rollout is stable, nested and fails closed on invalid settings", async () => {
+  const { allowsAutomaticGrouping: allow } =
+    await import("./whatsapp-vision-grouping-policy.ts");
+  const groups = Array.from({ length: 200 }, (_, i) => ({
+    workspaceId: "ws",
+    instanceName: "inst",
+    groupId: `g-${i}`,
+  }));
+  const selected = groups.filter((g) => allow(g, "10"));
   assert.ok(selected.length > 0 && selected.length < 60);
-  assert.ok(selected.every(g=>allow({...g},'10') && allow(g,'25')));
-  for (const p of ['0','-1','101','abc','0.5']) assert.ok(groups.every(g=>!allow(g,p)));
-  assert.ok(groups.every(g=>allow(g,'') && allow(g,'100')));
+  assert.ok(selected.every((g) => allow({ ...g }, "10") && allow(g, "25")));
+  for (const p of ["0", "-1", "101", "abc", "0.5"])
+    assert.ok(groups.every((g) => !allow(g, p)));
+  assert.ok(groups.every((g) => allow(g, "") && allow(g, "100")));
 });
 
 test("an unattempted provider call retries at the earliest cooldown deadline", async () => {
-  const { AiProvidersCoolingDownError } = await import("./ai-provider-fallback.ts");
+  const { AiProvidersCoolingDownError } =
+    await import("./ai-provider-fallback.ts");
   const retryAt = now.getTime() + 90_000;
   const plan = planVisionGroupingCallFailure({
-    error: new AiProvidersCoolingDownError("OPENAI_HTTP_429", retryAt), now,
+    error: new AiProvidersCoolingDownError("OPENAI_HTTP_429", retryAt),
+    now,
   });
   assert.equal(plan.kind, "retry");
   assert.equal(plan.retryAt.getTime(), retryAt);
   const expired = planVisionGroupingCallFailure({
-    error: new AiProvidersCoolingDownError("OPENAI_HTTP_429", now.getTime() - 1), now,
+    error: new AiProvidersCoolingDownError(
+      "OPENAI_HTTP_429",
+      now.getTime() - 1,
+    ),
+    now,
   });
   assert.equal(expired.retryAt.getTime(), now.getTime() + 1000);
 });

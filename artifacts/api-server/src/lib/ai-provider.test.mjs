@@ -8,11 +8,15 @@ import {
 
 test("keeps Gemini prompts text-only and removes media links and data URIs", () => {
   const body = buildGeminiRequestBody({
-    geminiContents: [{
-      parts: [{
-        text: "شاهد https://cdn.example.test/photo.jpg?token=secret data:image/png;base64,AAAA",
-      }],
-    }],
+    geminiContents: [
+      {
+        parts: [
+          {
+            text: "شاهد https://cdn.example.test/photo.jpg?token=secret data:image/png;base64,AAAA",
+          },
+        ],
+      },
+    ],
     geminiSystemInstruction: "تعليمات نصية",
   });
   const serialized = JSON.stringify(body);
@@ -26,11 +30,14 @@ test("keeps Gemini prompts text-only and removes media links and data URIs", () 
 
 test("rejects non-text Gemini parts at the provider boundary", () => {
   assert.throws(
-    () => buildGeminiRequestBody({
-      geminiContents: [{
-        parts: [{ inlineData: { mimeType: "image/png", data: "AAAA" } }],
-      }],
-    }),
+    () =>
+      buildGeminiRequestBody({
+        geminiContents: [
+          {
+            parts: [{ inlineData: { mimeType: "image/png", data: "AAAA" } }],
+          },
+        ],
+      }),
     { message: "AI_TEXT_ONLY_CONTENT_REQUIRED" },
   );
 });
@@ -51,10 +58,17 @@ test("rejects non-text OpenAI messages before making a provider request", async 
   try {
     await assert.rejects(
       callAiProvider({
-        openAiMessages: [{
-          role: "user",
-          content: [{ type: "image_url", image_url: { url: "https://example.test/a.jpg" } }],
-        }],
+        openAiMessages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image_url",
+                image_url: { url: "https://example.test/a.jpg" },
+              },
+            ],
+          },
+        ],
       }),
       { message: "AI_TEXT_ONLY_CONTENT_REQUIRED" },
     );
@@ -76,7 +90,9 @@ test("attaches inline images only through the images option", () => {
   const parts = body.contents[0].parts;
   assert.equal(parts.length, 2);
   assert.deepEqual(parts[0], { text: "ما المنتج في الصورة؟" });
-  assert.deepEqual(parts[1], { inlineData: { mimeType: "image/jpeg", data: "QUJD" } });
+  assert.deepEqual(parts[1], {
+    inlineData: { mimeType: "image/jpeg", data: "QUJD" },
+  });
 });
 
 test("keeps the Gemini body text-only when no image is passed", () => {
@@ -110,33 +126,43 @@ test("appends images to the last OpenAI turn as data URLs", () => {
 
 test("rejects unsupported, oversized and malformed images", () => {
   assert.throws(
-    () => buildOpenAiRequestBody({
-      openAiMessages: [{ role: "user", content: "x" }],
-      images: [{ mimeType: "image/gif", dataBase64: "QUJD" }],
-    }),
+    () =>
+      buildOpenAiRequestBody({
+        openAiMessages: [{ role: "user", content: "x" }],
+        images: [{ mimeType: "image/gif", dataBase64: "QUJD" }],
+      }),
     { message: "AI_IMAGE_MIME_UNSUPPORTED" },
   );
   assert.throws(
-    () => buildGeminiRequestBody({
-      geminiContents: [{ parts: [{ text: "x" }] }],
-      images: [{ mimeType: "image/jpeg", dataBase64: "not base64!" }],
-    }),
+    () =>
+      buildGeminiRequestBody({
+        geminiContents: [{ parts: [{ text: "x" }] }],
+        images: [{ mimeType: "image/jpeg", dataBase64: "not base64!" }],
+      }),
     { message: "AI_IMAGE_DATA_INVALID" },
   );
   assert.throws(
-    () => buildGeminiRequestBody({
-      geminiContents: [{ parts: [{ text: "x" }] }],
-      images: Array.from({ length: 5 }, () => ({ mimeType: "image/jpeg", dataBase64: "QUJD" })),
-    }),
+    () =>
+      buildGeminiRequestBody({
+        geminiContents: [{ parts: [{ text: "x" }] }],
+        images: Array.from({ length: 5 }, () => ({
+          mimeType: "image/jpeg",
+          dataBase64: "QUJD",
+        })),
+      }),
     { message: "AI_TOO_MANY_IMAGES" },
   );
 });
 
 test("sanitizes media links in the text turn of a vision call", () => {
   const body = buildGeminiRequestBody({
-    geminiContents: [{
-      parts: [{ text: "الصورة على https://cdn.example.test/a.jpg?token=secret" }],
-    }],
+    geminiContents: [
+      {
+        parts: [
+          { text: "الصورة على https://cdn.example.test/a.jpg?token=secret" },
+        ],
+      },
+    ],
     images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
   });
   const serialized = JSON.stringify(body);
@@ -164,10 +190,11 @@ test("per-call model overrides win over the environment defaults", () => {
       "gpt-4o-mini",
     );
     assert.throws(
-      () => buildOpenAiRequestBody({
-        openAiMessages: [{ role: "user", content: "x" }],
-        openAiModel: "gpt-4o;rm -rf",
-      }),
+      () =>
+        buildOpenAiRequestBody({
+          openAiMessages: [{ role: "user", content: "x" }],
+          openAiModel: "gpt-4o;rm -rf",
+        }),
       { message: "AI_MODEL_NAME_INVALID" },
     );
     assert.equal(
@@ -223,15 +250,28 @@ test("Gemini structured output uses responseMimeType and a valid Gemini response
       propertyOrdering: ["name", "tags", "count"],
     },
   });
-  assert.doesNotMatch(JSON.stringify(body), /responseFormat|APPLICATION_JSON|additionalProperties|anyOf/);
+  assert.doesNotMatch(
+    JSON.stringify(body),
+    /responseFormat|APPLICATION_JSON|additionalProperties|anyOf/,
+  );
   assert.throws(
-    () => toGeminiResponseSchema({ anyOf: [{ type: "string" }, { type: "number" }] }),
+    () =>
+      toGeminiResponseSchema({
+        anyOf: [{ type: "string" }, { type: "number" }],
+      }),
     /GEMINI_RESPONSE_SCHEMA_UNSUPPORTED_UNION/,
   );
 });
 
 test("OpenAI reasoning and gpt-5 models omit temperature and use max_completion_tokens", () => {
-  for (const model of ["gpt-5", "gpt-5-mini", "gpt-5.2", "o3-mini", "o4-mini", "o1"]) {
+  for (const model of [
+    "gpt-5",
+    "gpt-5-mini",
+    "gpt-5.2",
+    "o3-mini",
+    "o4-mini",
+    "o1",
+  ]) {
     const body = buildOpenAiRequestBody({
       openAiModel: model,
       openAiMessages: [{ role: "user", content: "مرحبا" }],
@@ -261,7 +301,8 @@ test("OpenAI reasoning and gpt-5 models omit temperature and use max_completion_
 
 test("cooldown refusal exposes its deadline without making another request", async () => {
   const { resetAiProviderCooldowns } = await import("./ai-provider.ts");
-  const { planVisionGroupingCallFailure } = await import("./whatsapp-vision-grouping-policy.ts");
+  const { planVisionGroupingCallFailure } =
+    await import("./whatsapp-vision-grouping-policy.ts");
   const oldOpen = process.env.OPENAI_API_KEY;
   const oldGemini = process.env.GEMINI_API_KEY;
   const oldCooldown = process.env.AI_PROVIDER_COOLDOWN_MS;
@@ -272,24 +313,34 @@ test("cooldown refusal exposes its deadline without making another request", asy
     process.env.OPENAI_API_KEY = "test-key";
     delete process.env.GEMINI_API_KEY;
     process.env.AI_PROVIDER_COOLDOWN_MS = "90000";
-    globalThis.fetch = async () => { calls++; return new Response(null, {status:429}); };
-    const options = {openAiMessages:[{role:"user", content:"test"}]};
-    await assert.rejects(callAiProvider(options), {message:"OPENAI_HTTP_429"});
+    globalThis.fetch = async () => {
+      calls++;
+      return new Response(null, { status: 429 });
+    };
+    const options = { openAiMessages: [{ role: "user", content: "test" }] };
+    await assert.rejects(callAiProvider(options), {
+      message: "OPENAI_HTTP_429",
+    });
     await assert.rejects(callAiProvider(options), (error) => {
       assert.equal(error.name, "AiProvidersCoolingDownError");
       assert.equal(error.message, "OPENAI_HTTP_429");
-      const plan = planVisionGroupingCallFailure({error});
+      const plan = planVisionGroupingCallFailure({ error });
       assert.equal(plan.kind, "retry");
       assert.equal(plan.retryAt.getTime(), error.retryAtMs);
-      assert.ok(error.retryAtMs > Date.now() && error.retryAtMs <= Date.now() + 90_000);
+      assert.ok(
+        error.retryAtMs > Date.now() && error.retryAtMs <= Date.now() + 90_000,
+      );
       return true;
     });
     assert.equal(calls, 1);
   } finally {
     resetAiProviderCooldowns();
     globalThis.fetch = originalFetch;
-    if (oldOpen === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldOpen;
-    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = oldGemini;
-    if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS; else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
+    if (oldOpen === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldOpen;
+    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = oldGemini;
+    if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS;
+    else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
   }
 });

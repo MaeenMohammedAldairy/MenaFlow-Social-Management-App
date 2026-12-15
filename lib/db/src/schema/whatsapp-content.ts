@@ -70,7 +70,7 @@ export const menaWhatsAppContentAssociations = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_content_associations_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_content_associations_pair_order_check",
       sql`${table.leftMessageId} < ${table.rightMessageId}`,
@@ -139,7 +139,7 @@ export const menaWhatsAppSenders = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_senders_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_senders_role_check",
       sql`${table.role} IN ('supplier', 'buyer', 'unknown')`,
@@ -224,7 +224,7 @@ export const menaWhatsAppLinkCandidates = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_link_candidates_group_fk",
-    }).onDelete("restrict"),
+    }).onDelete("restrict").onUpdate("cascade"),
     check(
       "mena_whatsapp_link_candidates_status_check",
       sql`${table.status} IN ('pending', 'accepted', 'dismissed', 'superseded')`,

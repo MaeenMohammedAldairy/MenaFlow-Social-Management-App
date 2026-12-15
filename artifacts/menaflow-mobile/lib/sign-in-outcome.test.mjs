@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   UNEXPECTED_SIGN_IN_STATUS_MESSAGE,
   requiresSecondFactor,
-  signInOutcome
+  signInOutcome,
 } from "./sign-in-outcome.ts";
 
 test("a complete sign-in activates the session", () => {
@@ -15,16 +15,16 @@ test("needs_new_password routes to the new-password step instead of an error", (
   // or externally-reset password, and the screen used to answer "try again"
   // for a password that could never work again.
   assert.deepEqual(signInOutcome("needs_new_password"), {
-    kind: "set-new-password"
+    kind: "set-new-password",
   });
 });
 
 test("both second-factor statuses show the code field", () => {
   assert.deepEqual(signInOutcome("needs_second_factor"), {
-    kind: "second-factor"
+    kind: "second-factor",
   });
   assert.deepEqual(signInOutcome("needs_client_trust"), {
-    kind: "second-factor"
+    kind: "second-factor",
   });
   assert.equal(requiresSecondFactor("needs_second_factor"), true);
   assert.equal(requiresSecondFactor("needs_client_trust"), true);
@@ -52,7 +52,7 @@ test("requiresSecondFactor is false for every non-second-factor status", () => {
     "needs_new_password",
     "needs_first_factor",
     "",
-    null
+    null,
   ]) {
     assert.equal(requiresSecondFactor(status), false, String(status));
   }

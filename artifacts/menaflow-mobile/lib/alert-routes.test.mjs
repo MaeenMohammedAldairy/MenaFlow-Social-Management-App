@@ -13,7 +13,10 @@ test("every allowed route exists in the app's router", () => {
   for (const route of ALLOWED_ALERT_ROUTES) {
     const asFile = join(appDir, `${route}.tsx`);
     const asDir = join(appDir, route, "index.tsx");
-    assert.ok(existsSync(asFile) || existsSync(asDir), `المسار غير موجود: ${route}`);
+    assert.ok(
+      existsSync(asFile) || existsSync(asDir),
+      `المسار غير موجود: ${route}`,
+    );
   }
 });
 
@@ -24,12 +27,18 @@ test("static routes are accepted verbatim", () => {
 });
 
 test("a Meta conversation route is accepted with or without its platform", () => {
-  assert.deepEqual(routeFromAlertData({ route: "/inbox/person-7?platform=instagram" }), {
-    route: "/inbox/person-7?platform=instagram",
-  });
-  assert.deepEqual(routeFromAlertData({ route: "/inbox/person-7?platform=facebook" }), {
-    route: "/inbox/person-7?platform=facebook",
-  });
+  assert.deepEqual(
+    routeFromAlertData({ route: "/inbox/person-7?platform=instagram" }),
+    {
+      route: "/inbox/person-7?platform=instagram",
+    },
+  );
+  assert.deepEqual(
+    routeFromAlertData({ route: "/inbox/person-7?platform=facebook" }),
+    {
+      route: "/inbox/person-7?platform=facebook",
+    },
+  );
   assert.deepEqual(routeFromAlertData({ route: "/inbox/person-7" }), {
     route: "/inbox/person-7",
   });
@@ -58,7 +67,17 @@ test("routes outside the allowlist are refused, not opened", () => {
 });
 
 test("malformed payloads are refused instead of crashing", () => {
-  const malformed = [null, undefined, 42, "string", [], {}, { route: null }, { route: 7 }, { route: "   " }];
+  const malformed = [
+    null,
+    undefined,
+    42,
+    "string",
+    [],
+    {},
+    { route: null },
+    { route: 7 },
+    { route: "   " },
+  ];
   for (const data of malformed) {
     assert.equal(routeFromAlertData(data), null, JSON.stringify(data));
   }

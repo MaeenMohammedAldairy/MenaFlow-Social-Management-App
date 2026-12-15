@@ -14,7 +14,14 @@ test("shows the saved contact name when Evolution supplied one", () => {
 });
 
 test("falls back to the phone number when no name is saved", () => {
-  for (const senderName of [null, undefined, "", "   ", "bad\nname", "x".repeat(121)]) {
+  for (const senderName of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "bad\nname",
+    "x".repeat(121),
+  ]) {
     assert.equal(
       whatsappDirectConversationLabel({
         senderName,

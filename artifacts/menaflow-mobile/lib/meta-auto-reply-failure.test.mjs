@@ -26,7 +26,10 @@ function serverPausedCodes() {
   const block = errorCodesSource.match(
     /export const autoReplyGenerationPausedCodes = \[([\s\S]*?)\] as const;/,
   );
-  assert.ok(block, "autoReplyGenerationPausedCodes not found in error-codes.ts");
+  assert.ok(
+    block,
+    "autoReplyGenerationPausedCodes not found in error-codes.ts",
+  );
   return [...block[1].matchAll(/"([A-Z0-9_]+)"/g)].map((match) => match[1]);
 }
 
@@ -52,7 +55,9 @@ test("a quota and a server misconfiguration are worded differently", () => {
     "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
   );
   assert.match(quota, /حصة الذكاء الاصطناعي/);
-  const configuration = describeMetaAutoReplyPostponed("MISSING_AI_PROVIDER_KEY");
+  const configuration = describeMetaAutoReplyPostponed(
+    "MISSING_AI_PROVIDER_KEY",
+  );
   assert.match(configuration, /إعداد الذكاء الاصطناعي/);
   assert.doesNotMatch(configuration, /حصة/);
   assert.notEqual(quota, configuration);
@@ -101,7 +106,10 @@ test("terminal rows keep their own wording, distinct from the postponement", () 
   const terminal = describeMetaAutoReplyFailure("SUBSCRIPTION_LIMIT_REACHED");
   assert.ok(terminal);
   assert.match(terminal, /يدويًا/);
-  assert.notEqual(terminal, describeMetaAutoReplyPostponed("SUBSCRIPTION_LIMIT_REACHED"));
+  assert.notEqual(
+    terminal,
+    describeMetaAutoReplyPostponed("SUBSCRIPTION_LIMIT_REACHED"),
+  );
   assert.equal(
     describeMetaAutoReplyFailure("META_MESSAGE_WINDOW_EXPIRED") !== null ||
       describeMetaAutoReplyFailure("WINDOW_EXPIRED") !== null,

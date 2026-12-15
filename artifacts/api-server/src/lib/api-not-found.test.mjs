@@ -11,7 +11,9 @@ async function withApi(operation) {
   app.use("/api", router);
   // Mounted after the router and scoped to /api, exactly as in app.ts.
   app.use("/api", apiNotFoundHandler);
-  app.get("/owner/console", (_req, res) => res.type("html").send("<html></html>"));
+  app.get("/owner/console", (_req, res) =>
+    res.type("html").send("<html></html>"),
+  );
 
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -20,7 +22,9 @@ async function withApi(operation) {
   try {
     return await operation(`http://127.0.0.1:${address.port}`);
   } finally {
-    await new Promise((resolve) => { server.close(resolve); });
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   }
 }
 
@@ -28,7 +32,10 @@ test("an unknown API path answers JSON, not Express's HTML 404", async () => {
   await withApi(async (origin) => {
     const response = await fetch(`${origin}/api/social/orderz`);
     assert.equal(response.status, 404);
-    assert.match(response.headers.get("content-type") ?? "", /application\/json/);
+    assert.match(
+      response.headers.get("content-type") ?? "",
+      /application\/json/,
+    );
     const body = await response.json();
     assert.equal(body.code, "ROUTE_NOT_FOUND");
     assert.equal(body.method, "GET");
@@ -42,7 +49,12 @@ test("the 404 carries the same shape as every other API error", async () => {
   // distinguishable from an outage or a permission failure.
   await withApi(async (origin) => {
     const body = await (await fetch(`${origin}/api/nope`)).json();
-    assert.deepEqual(Object.keys(body).sort(), ["code", "error", "method", "path"]);
+    assert.deepEqual(Object.keys(body).sort(), [
+      "code",
+      "error",
+      "method",
+      "path",
+    ]);
   });
 });
 

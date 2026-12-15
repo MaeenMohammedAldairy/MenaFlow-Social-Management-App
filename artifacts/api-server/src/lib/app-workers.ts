@@ -40,6 +40,7 @@ import { processMetaOrderConfirmationsQueue } from "./meta-order-confirmation-qu
 import { markStaleWhatsAppAutoRepliesUnknown } from "./whatsapp-auto-reply-recovery";
 import { purgeExpiredWhatsAppDirectMessages } from "./whatsapp-direct-message-retention";
 import { purgeOldInboundWebhookEvents } from "./inbound-delivery-log";
+import { purgeOldClientErrorReports } from "./client-error-reports.ts";
 import { processScheduledPostsQueue } from "./scheduled-posts";
 import { processApprovedPostsQueue } from "./approved-posts";
 import { recoverStalePublishingPosts } from "./post-publish-recovery";
@@ -73,6 +74,7 @@ type WorkerName =
   | "whatsapp-media-retention"
   | "whatsapp-direct-message-retention"
   | "inbound-webhook-retention"
+  | "client-error-report-retention"
   | "meta-webhook-subscriptions"
   | "post-metrics"
   | "product-extraction"
@@ -233,6 +235,18 @@ const workers: WorkerDefinition[] = [
     run: purgeOldInboundWebhookEvents,
     disabledMessage: "",
     errorMessage: "Inbound webhook event retention cleanup failed",
+  },
+  {
+    // The crash-report intake is unauthenticated, so this table is the one place
+    // a stranger can write to. Deduplication bounds repeats of one signature,
+    // not the number of signatures a caller can invent; retention is what bounds
+    // the table itself. Hourly is far coarser than the 30-day window it enforces.
+    name: "client-error-report-retention",
+    intervalMs: 60 * 60_000,
+    enabled: () => true,
+    run: purgeOldClientErrorReports,
+    disabledMessage: "",
+    errorMessage: "Client crash report retention cleanup failed",
   },
   {
     // Meta replies used to run from an inline loop inside the API process only,

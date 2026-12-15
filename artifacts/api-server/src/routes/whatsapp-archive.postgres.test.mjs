@@ -108,7 +108,8 @@ test(
     const oldStorage = process.env.WHATSAPP_MEDIA_STORAGE_DIR;
     process.env.WHATSAPP_MEDIA_STORAGE_DIR = dir;
     t.after(() => {
-      if (oldStorage === undefined) delete process.env.WHATSAPP_MEDIA_STORAGE_DIR;
+      if (oldStorage === undefined)
+        delete process.env.WHATSAPP_MEDIA_STORAGE_DIR;
       else process.env.WHATSAPP_MEDIA_STORAGE_DIR = oldStorage;
     });
     const { syncGroupHistory, route } = await import(`${dir}/bundle.mjs`);
@@ -164,13 +165,27 @@ test(
     const combined = "filter=offers&additionalFilters=text,unanalyzed&cursor=";
     const matches = await get(combined + "start");
     assert.equal(matches.totalCount, 3);
-    assert.equal((await get(combined + matches.nextCursor)).messages[0].remoteMessageId, "r1");
-    assert.equal((await get("filter=offers&additionalFilters=image,unanalyzed")).totalCount, 0);
-    assert.equal((await get("filter=offers&additionalFilters=text,failed")).totalCount, 0);
+    assert.equal(
+      (await get(combined + matches.nextCursor)).messages[0].remoteMessageId,
+      "r1",
+    );
+    assert.equal(
+      (await get("filter=offers&additionalFilters=image,unanalyzed"))
+        .totalCount,
+      0,
+    );
+    assert.equal(
+      (await get("filter=offers&additionalFilters=text,failed")).totalCount,
+      0,
+    );
     for (const filter of [
       "offers",
       "text_only",
-      "text", "image", "video", "album", "processing",
+      "text",
+      "image",
+      "video",
+      "album",
+      "processing",
       "unanalyzed",
       "unlinked",
       "paused",
@@ -189,11 +204,24 @@ test(
         .totalCount,
       1,
     );
-    await pool.query(`update mena_whatsapp_messages set media_available=true, message_type=case when remote_message_id='r1' then 'imageMessage' else 'videoMessage' end, media_group_id='album-1', media_group_source='protocol_association' where remote_message_id in ('r1','r0')`);
-    for (const [filter, count] of Object.entries({image:1,video:1,album:2,text:1})) {
-      assert.equal((await get(`cursor=start&filter=${filter}`)).totalCount,count,filter);
+    await pool.query(
+      `update mena_whatsapp_messages set media_available=true, message_type=case when remote_message_id='r1' then 'imageMessage' else 'videoMessage' end, media_group_id='album-1', media_group_source='protocol_association' where remote_message_id in ('r1','r0')`,
+    );
+    for (const [filter, count] of Object.entries({
+      image: 1,
+      video: 1,
+      album: 2,
+      text: 1,
+    })) {
+      assert.equal(
+        (await get(`cursor=start&filter=${filter}`)).totalCount,
+        count,
+        filter,
+      );
     }
-    await pool.query(`update mena_whatsapp_messages set sender_id='seller' where remote_message_id='r1'`);
+    await pool.query(
+      `update mena_whatsapp_messages set sender_id='seller' where remote_message_id='r1'`,
+    );
     await pool.query(`insert into mena_whatsapp_product_extraction_jobs (id, workspace_id, message_id, status, updated_at)
       select 'failed-' || id, workspace_id, id, 'failed', now()
       from mena_whatsapp_messages where remote_message_id in ('r1', 'r0')`);
@@ -201,12 +229,19 @@ test(
     const filtered = await get(failedImages);
     assert.equal(filtered.totalCount, 1);
     assert.equal(filtered.messages[0].remoteMessageId, "r1");
-    assert.equal((await get(`${failedImages}&from=${new Date(now - 10000).toISOString()}`)).totalCount, 0);
+    assert.equal(
+      (await get(`${failedImages}&from=${new Date(now - 10000).toISOString()}`))
+        .totalCount,
+      0,
+    );
     await writeFile(`${dir}/sample.mp4`, "0123456789");
-    await pool.query(`insert into mena_whatsapp_message_media
+    await pool.query(
+      `insert into mena_whatsapp_message_media
       (id, workspace_id, instance_name, group_id, message_id, media_type, mime_type, storage_path, download_status)
       select 'clip', workspace_id, instance_name, group_id, id, 'video', 'video/mp4', $1, 'stored'
-      from mena_whatsapp_messages where remote_message_id='r0'`, [`${dir}/sample.mp4`]);
+      from mena_whatsapp_messages where remote_message_id='r0'`,
+      [`${dir}/sample.mp4`],
+    );
     const videoUrl = `http://127.0.0.1:${server.address().port}/social/whatsapp/media/clip`;
     for (const [range, status, expected, content] of [
       ["bytes=0-1", 206, "bytes 0-1/10", "01"],
@@ -218,9 +253,17 @@ test(
       assert.equal(response.headers.get("content-range"), expected);
       assert.equal(await response.text(), content);
     }
-    await pool.query(`UPDATE mena_whatsapp_group_selections SET selected=false`);
-    records.unshift({...records[0], key: {...records[0].key, id:"deselected"}});
-    assert.equal((await run()).imported,0);
-    assert.equal((await pool.query(`SELECT * FROM mena_whatsapp_messages`)).rowCount,3);
+    await pool.query(
+      `UPDATE mena_whatsapp_group_selections SET selected=false`,
+    );
+    records.unshift({
+      ...records[0],
+      key: { ...records[0].key, id: "deselected" },
+    });
+    assert.equal((await run()).imported, 0);
+    assert.equal(
+      (await pool.query(`SELECT * FROM mena_whatsapp_messages`)).rowCount,
+      3,
+    );
   },
 );

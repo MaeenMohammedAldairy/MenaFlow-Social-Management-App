@@ -9,7 +9,9 @@ const keys = [
 ];
 
 function withGraphVersionEnvironment(values, run) {
-  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const previous = Object.fromEntries(
+    keys.map((key) => [key, process.env[key]]),
+  );
   for (const key of keys) {
     if (values[key] === undefined) delete process.env[key];
     else process.env[key] = values[key];
@@ -40,12 +42,13 @@ test("prefers the canonical Meta Graph API version and keeps legacy aliases", ()
     () => assert.equal(getMetaGraphVersion(), "v26.0"),
   );
 
-  withGraphVersionEnvironment(
-    { FACEBOOK_GRAPH_VERSION: " v25.0 " },
-    () => assert.equal(getMetaGraphVersion(), "v25.0"),
+  withGraphVersionEnvironment({ FACEBOOK_GRAPH_VERSION: " v25.0 " }, () =>
+    assert.equal(getMetaGraphVersion(), "v25.0"),
   );
 });
 
 test("uses the stable default when no version is configured", () => {
-  withGraphVersionEnvironment({}, () => assert.equal(getMetaGraphVersion(), "v26.0"));
+  withGraphVersionEnvironment({}, () =>
+    assert.equal(getMetaGraphVersion(), "v26.0"),
+  );
 });

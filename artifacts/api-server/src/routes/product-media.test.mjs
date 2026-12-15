@@ -81,9 +81,8 @@ async function loadProductMediaRouter(
     await import(
       `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}#${Math.random()}`
     );
-    return routes.find(
-      (r) => r.method === "GET" && r.path === routePath,
-    )?.handler;
+    return routes.find((r) => r.method === "GET" && r.path === routePath)
+      ?.handler;
   } finally {
     delete globalThis.__productMediaTest;
   }
@@ -160,8 +159,12 @@ test("authenticated product media URL refresh is workspace scoped and signs the 
     res,
   );
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { url: "https://media.example.test/fresh-thumbnail" });
-  assert.deepEqual(signedCalls, [["valid-img", "thumbnail", "https://app.example.test"]]);
+  assert.deepEqual(res.body, {
+    url: "https://media.example.test/fresh-thumbnail",
+  });
+  assert.deepEqual(signedCalls, [
+    ["valid-img", "thumbnail", "https://app.example.test"],
+  ]);
 
   const outOfWorkspaceHandler = await loadProductMediaRouter(
     {
@@ -181,7 +184,10 @@ test("authenticated product media URL refresh is workspace scoped and signs the 
     outOfWorkspaceRes,
   );
   assert.equal(outOfWorkspaceRes.statusCode, 404);
-  assert.equal(outOfWorkspaceRes.body?.error, "الوسيط غير موجود في مساحة العمل.");
+  assert.equal(
+    outOfWorkspaceRes.body?.error,
+    "الوسيط غير موجود في مساحة العمل.",
+  );
 });
 
 test("public product media streams via pipeline and maps Supabase 404 to 404 JSON", async (t) => {
@@ -236,10 +242,7 @@ test("public product media streams via pipeline and maps Supabase 404 to 404 JSO
     errors: [],
   });
   const okRes = makeMockStreamRes();
-  await redirectHandler(
-    { params: { mediaId: "valid-img" }, query: {} },
-    okRes,
-  );
+  await redirectHandler({ params: { mediaId: "valid-img" }, query: {} }, okRes);
   assert.equal(okRes.statusCode, 302);
   assert.equal(okRes.headers["cross-origin-resource-policy"], "cross-origin");
   assert.equal(okRes.headers["cache-control"], "private, max-age=300");
@@ -275,7 +278,10 @@ test("public product media caches derived instagram-jpeg objects and redirects c
     });
     const hitRes = makeMockStreamRes();
     await hitHandler(
-      { params: { mediaId: "valid-img" }, query: { variant: "instagram-jpeg" } },
+      {
+        params: { mediaId: "valid-img" },
+        query: { variant: "instagram-jpeg" },
+      },
       hitRes,
     );
     assert.equal(hitRes.statusCode, 302);
@@ -303,7 +309,10 @@ test("public product media caches derived instagram-jpeg objects and redirects c
     });
     const missRes = makeMockStreamRes();
     await missHandler(
-      { params: { mediaId: "valid-img" }, query: { variant: "instagram-jpeg" } },
+      {
+        params: { mediaId: "valid-img" },
+        query: { variant: "instagram-jpeg" },
+      },
       missRes,
     );
     await new Promise((resolve) => {
@@ -313,7 +322,11 @@ test("public product media caches derived instagram-jpeg objects and redirects c
     assert.equal(missRes.headers["content-type"], "image/jpeg");
     assert.deepEqual(missRes.body, Buffer.from("converted"));
     assert.deepEqual(stored, [
-      { p: "product-media/ws/valid.ig.jpg", body: "converted", ct: "image/jpeg" },
+      {
+        p: "product-media/ws/valid.ig.jpg",
+        body: "converted",
+        ct: "image/jpeg",
+      },
     ]);
   } finally {
     if (prevUrl === undefined) delete process.env.SUPABASE_URL;

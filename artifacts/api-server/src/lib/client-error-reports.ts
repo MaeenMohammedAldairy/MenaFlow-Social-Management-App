@@ -1,7 +1,69 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { lt, sql } from "drizzle-orm";
 import { clientErrorReports, db } from "@workspace/db";
+import { logger } from "./logger";
 import { clientErrorReportDay, type ClientErrorReport } from "./client-error-sanitize.ts";
+
+/** A day in milliseconds, the unit the retention window is expressed in. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long a crash signature is kept. Long enough to cover a crash that only
+ * appears in the next app release, short enough that an unauthenticated intake
+ * cannot grow the table without bound: deduplication caps repeats of one code,
+ * not the number of codes a caller can invent.
+ */
+export const DEFAULT_CLIENT_ERROR_REPORT_RETENTION_DAYS = 30;
+/** A window shorter than a release cycle cannot explain a regression. */
+export const MIN_CLIENT_ERROR_REPORT_RETENTION_DAYS = 1;
+
+/**
+ * The retention window in days. Unparseable or non-positive falls back to the
+ * default rather than to "keep everything" or "delete now": a typo in a
+ * dashboard must not turn into unbounded storage or a wiped diagnostic table.
+ */
+export function resolveClientErrorReportRetentionDays(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.CLIENT_ERROR_REPORT_RETENTION_DAYS?.trim();
+  if (!raw) return DEFAULT_CLIENT_ERROR_REPORT_RETENTION_DAYS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_CLIENT_ERROR_REPORT_RETENTION_DAYS;
+  }
+  return Math.max(MIN_CLIENT_ERROR_REPORT_RETENTION_DAYS, Math.trunc(parsed));
+}
+
+/**
+ * Deletes signatures whose most recent occurrence is outside the window.
+ *
+ * `last_seen_at` (not `first_seen_at`) is the clock that matters: a signature
+ * still crashing today is current evidence, however old its first row is. The
+ * column is indexed for exactly this read.
+ *
+ * Returns the number of rows removed, or -1 when the delete failed. A failure is
+ * logged and swallowed by the worker loop, like every other retention purge: a
+ * table that cannot be cleaned must not take the API down.
+ */
+export async function purgeOldClientErrorReports(
+  now: Date = new Date(),
+): Promise<number> {
+  const cutoff = new Date(
+    now.getTime() - resolveClientErrorReportRetentionDays() * DAY_MS,
+  );
+  try {
+    const deleted = await db
+      .delete(clientErrorReports)
+      .where(lt(clientErrorReports.lastSeenAt, cutoff));
+    return deleted.rowCount ?? 0;
+  } catch (error) {
+    logger.warn(
+      { err: error, cutoff: cutoff.toISOString() },
+      "CLIENT_ERROR_REPORT_PURGE_FAILED",
+    );
+    return -1;
+  }
+}
 
 /**
  * Persists a crash report as one row per (code, UTC day).

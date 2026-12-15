@@ -102,7 +102,11 @@ const row = (id) => db.state.tables.posts.find((post) => post.id === id);
 test("only approved posts of the workspace are published", async () => {
   seed(
     approvedPost({ id: "mine" }),
-    approvedPost({ id: "theirs", ownerId: "owner-2", workspaceId: "workspace-2" }),
+    approvedPost({
+      id: "theirs",
+      ownerId: "owner-2",
+      workspaceId: "workspace-2",
+    }),
     approvedPost({ id: "draft", status: "draft" }),
     approvedPost({ id: "review", status: "review" }),
     approvedPost({ id: "scheduled", status: "scheduled" }),
@@ -157,12 +161,19 @@ test("a post approved for Instagram only is not published to Facebook", async ()
 
   assert.deepEqual(summary, { processed: 1, published: 1, failed: 0 });
   assert.deepEqual(row("mine").channels, ["instagram"]);
-  assert.deepEqual(engineCalls.map((call) => call.channels), [["instagram"]]);
+  assert.deepEqual(
+    engineCalls.map((call) => call.channels),
+    [["instagram"]],
+  );
 });
 
 test("a post that is not ready goes back to review and is counted as failed", async () => {
   seed(
-    approvedPost({ id: "no-media", channels: ["facebook", "instagram"], mediaUrls: [] }),
+    approvedPost({
+      id: "no-media",
+      channels: ["facebook", "instagram"],
+      mediaUrls: [],
+    }),
     approvedPost({ id: "no-text", body: " ", title: " " }),
     approvedPost({ id: "foreign-media", mediaUrls: [foreignProductMediaId()] }),
   );
@@ -247,7 +258,10 @@ test("a channel that fails without throwing fails the post and alerts the worksp
   plan = async ({ channels, onResult }) => {
     const results = {
       facebook: { status: "published", postId: "fb-1" },
-      instagram: { status: "unknown", reason: "META_GRAPH_NETWORK_FAILED:media_publish" },
+      instagram: {
+        status: "unknown",
+        reason: "META_GRAPH_NETWORK_FAILED:media_publish",
+      },
     };
     for (const channel of channels) await onResult(channel, results[channel]);
     return results;
@@ -261,7 +275,10 @@ test("a channel that fails without throwing fails the post and alerts the worksp
   assert.deepEqual(summary, { processed: 1, published: 0, failed: 1 });
   const post = row("mine");
   assert.equal(post.status, "failed");
-  assert.equal(post.error, "instagram: META_GRAPH_NETWORK_FAILED:media_publish");
+  assert.equal(
+    post.error,
+    "instagram: META_GRAPH_NETWORK_FAILED:media_publish",
+  );
   assert.equal(post.publishResults.facebook.status, "published");
   assert.deepEqual(alerts, [
     {
@@ -290,9 +307,10 @@ test("an engine that throws fails the post with the thrown message", async () =>
   assert.deepEqual(post.publishResults, {
     facebook: { status: "published", postId: "fb-1" },
   });
-  assert.deepEqual(alerts.map((alert) => alert.message), [
-    "META_ACCESS_TOKEN_EXPIRED",
-  ]);
+  assert.deepEqual(
+    alerts.map((alert) => alert.message),
+    ["META_ACCESS_TOKEN_EXPIRED"],
+  );
 });
 
 test("the whole queue is drained, not just the first page", async () => {
@@ -317,7 +335,10 @@ test("the whole queue is drained, not just the first page", async () => {
   // Oldest first, and each post exactly once.
   assert.deepEqual(
     engineCalls.map((call) => call.postId),
-    Array.from({ length: 30 }, (_, index) => `post-${String(index).padStart(2, "0")}`),
+    Array.from(
+      { length: 30 },
+      (_, index) => `post-${String(index).padStart(2, "0")}`,
+    ),
   );
 });
 
@@ -357,7 +378,8 @@ test("one post failing does not stop the rest of the queue", async () => {
     approvedPost({ id: "c", createdAt: new Date("2026-12-01T10:02:00.000Z") }),
   );
   plan = ({ post, channels, onResult }) => {
-    if (post.id === "b") throw new Error("META_GRAPH_NETWORK_FAILED:media_creation");
+    if (post.id === "b")
+      throw new Error("META_GRAPH_NETWORK_FAILED:media_creation");
     return publishEverything({ channels, onResult });
   };
 
@@ -407,7 +429,9 @@ test("an empty queue announces nothing", async () => {
 
 test("a Facebook-only text post without media auto-publishes on Facebook", async () => {
   seed(approvedPost({ id: "fb-text", channels: ["facebook"], mediaUrls: [] }));
-  const summary = await publishApprovedPosts("owner-1", "workspace-1", ["facebook"]);
+  const summary = await publishApprovedPosts("owner-1", "workspace-1", [
+    "facebook",
+  ]);
   assert.deepEqual(summary, { processed: 1, published: 1, failed: 0 });
   assert.equal(row("fb-text").status, "published");
 });

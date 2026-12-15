@@ -139,9 +139,8 @@ test("extractProductLookupStems folds Arabic variants, preserves 2-char nouns, a
 });
 
 test("tracked out-of-stock products show out_of_stock even when stored as in_stock", async () => {
-  const { effectiveProductAvailability, toCatalogSummaryItems } = await import(
-    "./auto-reply-catalog.ts"
-  );
+  const { effectiveProductAvailability, toCatalogSummaryItems } =
+    await import("./auto-reply-catalog.ts");
   const trackedEmpty = {
     availability: "in_stock",
     inventoryTracked: true,

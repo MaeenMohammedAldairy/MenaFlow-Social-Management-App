@@ -63,9 +63,18 @@ test("_layout.tsx, SideNavigationMenu.tsx, and compose.tsx split Clerk hooks int
     "utf8",
   );
   assert.match(sideMenu, /function AuthenticatedSideNavigationBody\(/);
-  assert.match(sideMenu, /if \(isLocalAuthDisabled\)\s*\{\s*return <SideNavigationBodyContent/);
+  assert.match(
+    sideMenu,
+    /if \(isLocalAuthDisabled\)\s*\{\s*return <SideNavigationBodyContent/,
+  );
 
-  const compose = readFileSync(path.join(mobileRoot, "app/compose.tsx"), "utf8");
+  const compose = readFileSync(
+    path.join(mobileRoot, "app/compose.tsx"),
+    "utf8",
+  );
   assert.match(compose, /function AuthenticatedComposeScreen\(/);
-  assert.match(compose, /if \(isLocalAuthDisabled\)\s*\{\s*return <ComposeContent userId=\{null\} \/>/);
+  assert.match(
+    compose,
+    /if \(isLocalAuthDisabled\)\s*\{\s*return <ComposeContent userId=\{null\} \/>/,
+  );
 });

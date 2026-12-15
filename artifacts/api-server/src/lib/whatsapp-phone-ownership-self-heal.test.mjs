@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  planOrphanInstanceCleanup,
-} from "./whatsapp-orphan-instance-policy.ts";
+import { planOrphanInstanceCleanup } from "./whatsapp-orphan-instance-policy.ts";
 import { describeWhatsAppInboundOutcome } from "./inbound-webhook-diagnostics.ts";
 import { decideWhatsAppPhoneOwnership } from "./whatsapp-phone-ownership.ts";
 
@@ -24,10 +22,7 @@ test("a duplicate phone never turns a claimed instance into a delete target", ()
       },
     ],
     keepInstanceName: null,
-    claimedInstanceNames: [
-      "menaflow-aaaaaaaaaaaa",
-      "menaflow-bbbbbbbbbbbb",
-    ],
+    claimedInstanceNames: ["menaflow-aaaaaaaaaaaa", "menaflow-bbbbbbbbbbbb"],
     // Scheduled sweeps deliberately omit the phone number.
     phoneNumber: null,
   });
@@ -65,10 +60,7 @@ test("an event from an inactive session is observable but reveals no internals",
   const outcome = describeWhatsAppInboundOutcome("INACTIVE_CONNECTION");
   assert.equal(outcome.level, "warn");
   assert.equal(outcome.deliveryConfirmed, true);
-  assert.equal(
-    outcome.event,
-    "WHATSAPP_WEBHOOK_INACTIVE_CONNECTION",
-  );
+  assert.equal(outcome.event, "WHATSAPP_WEBHOOK_INACTIVE_CONNECTION");
   for (const secret of [
     "workspace_id",
     "instanceName",

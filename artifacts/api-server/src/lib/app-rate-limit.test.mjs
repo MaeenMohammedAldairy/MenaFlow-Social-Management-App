@@ -97,11 +97,14 @@ async function loadAppWithFakeRateLimitPool() {
               }
               return undefined;
             });
-            builder.onLoad({ filter: /.*/, namespace: "app-rl-stub" }, (args) => ({
-              contents: stubs[args.path],
-              loader: "js",
-              resolveDir: path.resolve(HERE, ".."),
-            }));
+            builder.onLoad(
+              { filter: /.*/, namespace: "app-rl-stub" },
+              (args) => ({
+                contents: stubs[args.path],
+                loader: "js",
+                resolveDir: path.resolve(HERE, ".."),
+              }),
+            );
           },
         },
       ],
@@ -163,7 +166,8 @@ test("app skips apiRateLimit for /owner, adds headers/code on /ai/content 429, a
     const limited = await fetch(`${base}/api/ai/content`, { method: "POST" });
     assert.equal(limited.status, 429);
     assert.ok(
-      limited.headers.get("ratelimit") || limited.headers.get("ratelimit-limit"),
+      limited.headers.get("ratelimit") ||
+        limited.headers.get("ratelimit-limit"),
       "aiContentRateLimit should emit standard RateLimit headers",
     );
     assert.equal((await limited.json()).code, "AI_RATE_LIMITED");

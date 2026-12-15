@@ -36,7 +36,9 @@ test("worker snapshots expose a heartbeat a readiness check can read", async () 
     60_000,
     false,
   );
-  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   const [snapshot] = backgroundWorkerSnapshots();
   assert.equal(snapshot.name, "heartbeat-test");
   assert.equal(snapshot.intervalMs, 60_000);
@@ -48,9 +50,15 @@ test("worker snapshots expose a heartbeat a readiness check can read", async () 
 });
 
 test("a whatsapp reply is dropped once the customer message is too old", () => {
-  assert.equal(whatsAppAutoReplyMaxAgeMs(undefined), whatsAppAutoReplyDefaultMaxAgeMs);
+  assert.equal(
+    whatsAppAutoReplyMaxAgeMs(undefined),
+    whatsAppAutoReplyDefaultMaxAgeMs,
+  );
   assert.equal(whatsAppAutoReplyMaxAgeMs("30"), 30 * 60 * 1000);
   assert.equal(whatsAppAutoReplyMaxAgeMs("999999"), 7 * 24 * 60 * 60 * 1000);
-  assert.equal(whatsAppAutoReplyMaxAgeMs("0"), whatsAppAutoReplyDefaultMaxAgeMs);
+  assert.equal(
+    whatsAppAutoReplyMaxAgeMs("0"),
+    whatsAppAutoReplyDefaultMaxAgeMs,
+  );
   assert.equal(whatsAppAutoReplyWindowExpiredCode, "AUTO_REPLY_WINDOW_EXPIRED");
 });

@@ -214,7 +214,9 @@ test("the detector catches the bug that motivated it", () => {
     'import { eq } from "drizzle-orm";',
     "const rows = await db.select().from(t).where(and(eq(t.a, 1), eq(t.b, 2)));",
   ].join("\n");
-  assert.deepEqual(findMissingDrizzleImports(broken), [{ name: "and", line: 2 }]);
+  assert.deepEqual(findMissingDrizzleImports(broken), [
+    { name: "and", line: 2 },
+  ]);
 });
 
 test("the detector accepts the same file once the helper is imported", () => {

@@ -54,17 +54,23 @@ const SCHEMA_DIR = path.join(REPO_ROOT, "lib/db/src/schema");
 
 // Line-anchored on purpose: `lib/db/src/schema/index.ts` carries a commented-out
 // example table, and a scanner that reads comments invents tables.
-const TABLE_DECLARATION = /^export const ([A-Za-z_$][\w$]*) = pgTable\(\s*"([^"]+)"/gm;
+const TABLE_DECLARATION =
+  /^export const ([A-Za-z_$][\w$]*) = pgTable\(\s*"([^"]+)"/gm;
 
 function loadWorkspaceScopedTables() {
   const scoped = new Set();
   const all = new Set();
-  for (const file of readdirSync(SCHEMA_DIR).filter((name) => name.endsWith(".ts"))) {
+  for (const file of readdirSync(SCHEMA_DIR).filter((name) =>
+    name.endsWith(".ts"),
+  )) {
     const source = readFileSync(path.join(SCHEMA_DIR, file), "utf8");
     const declarations = [...source.matchAll(TABLE_DECLARATION)];
     declarations.forEach((declaration, index) => {
       const start = declaration.index + declaration[0].length;
-      const end = index + 1 < declarations.length ? declarations[index + 1].index : source.length;
+      const end =
+        index + 1 < declarations.length
+          ? declarations[index + 1].index
+          : source.length;
       const columns = source.slice(start, end);
       all.add(declaration[1]);
       if (/\bworkspaceId\b/.test(columns)) scoped.add(declaration[1]);
@@ -73,13 +79,15 @@ function loadWorkspaceScopedTables() {
   return { scoped, all };
 }
 
-const { scoped: WORKSPACE_TABLES, all: ALL_TABLES } = loadWorkspaceScopedTables();
+const { scoped: WORKSPACE_TABLES, all: ALL_TABLES } =
+  loadWorkspaceScopedTables();
 
 /* ------------------------------------------------------------------ *
  * 2. Route-registration scanner
  * ------------------------------------------------------------------ */
 
-const ROUTE_CALL = /\b([A-Za-z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(/gi;
+const ROUTE_CALL =
+  /\b([A-Za-z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(/gi;
 // Drizzle touches a table only through these call shapes, so matching them (and
 // not bare identifiers) keeps `res.json({ posts })` from counting as a read.
 const TABLE_ACCESS =
@@ -164,7 +172,9 @@ function scanSource(fileName, source) {
 
   return calls.map((call, index) => {
     const regionEnd =
-      index + 1 < calls.length ? calls[index + 1].registrationStart : source.length;
+      index + 1 < calls.length
+        ? calls[index + 1].registrationStart
+        : source.length;
     const region = source.slice(call.bodyStart, regionEnd);
     const handlerAt = region.search(HANDLER_START);
     const chain = handlerAt === -1 ? "" : region.slice(0, handlerAt);
@@ -176,7 +186,8 @@ function scanSource(fileName, source) {
       const name = access[1];
       if (!ALL_TABLES.has(name)) continue;
       tables.add(name);
-      if (/\b(?:insert|update|delete|into)\s*\(/i.test(access[0])) writes.add(name);
+      if (/\b(?:insert|update|delete|into)\s*\(/i.test(access[0]))
+        writes.add(name);
     }
 
     return {
@@ -234,17 +245,44 @@ const EXEMPT = new Map([
   // reviewer, or any shopper must be able to open. They read no tenant record —
   // the text is a build-time constant — so there is nothing to scope. They are
   // deliberately outside the JSON API contract for the same reason.
-  ["routes/legal-pages.ts GET /legal", "public legal page: constant text, no tenant data"],
-  ["routes/legal-pages.ts GET /legal/privacy", "public legal page: constant text, no tenant data"],
-  ["routes/legal-pages.ts GET /legal/terms", "public legal page: constant text, no tenant data"],
-  ["routes/legal-pages.ts GET /legal/deletion", "public legal page: constant text, no tenant data"],
-  ["routes/legal-pages.ts GET /privacy", "public legal page alias: constant text, no tenant data"],
-  ["routes/legal-pages.ts GET /terms", "public legal page alias: constant text, no tenant data"],
-  ["routes/legal-pages.ts GET /data-deletion", "public legal page alias: constant text, no tenant data"],
+  [
+    "routes/legal-pages.ts GET /legal",
+    "public legal page: constant text, no tenant data",
+  ],
+  [
+    "routes/legal-pages.ts GET /legal/privacy",
+    "public legal page: constant text, no tenant data",
+  ],
+  [
+    "routes/legal-pages.ts GET /legal/terms",
+    "public legal page: constant text, no tenant data",
+  ],
+  [
+    "routes/legal-pages.ts GET /legal/deletion",
+    "public legal page: constant text, no tenant data",
+  ],
+  [
+    "routes/legal-pages.ts GET /privacy",
+    "public legal page alias: constant text, no tenant data",
+  ],
+  [
+    "routes/legal-pages.ts GET /terms",
+    "public legal page alias: constant text, no tenant data",
+  ],
+  [
+    "routes/legal-pages.ts GET /data-deletion",
+    "public legal page alias: constant text, no tenant data",
+  ],
 
   // Liveness/readiness probes must answer with no session at all.
-  ["routes/health.ts GET /healthz", "public probe: no data, used by the platform's health check"],
-  ["routes/health.ts GET /readyz", "public probe: reports dependency readiness without tenant data"],
+  [
+    "routes/health.ts GET /healthz",
+    "public probe: no data, used by the platform's health check",
+  ],
+  [
+    "routes/health.ts GET /readyz",
+    "public probe: reports dependency readiness without tenant data",
+  ],
 
   // Webhooks are machine callers: authenticated by signature/secret, and there
   // is no signed-in user whose workspace could be resolved.
@@ -271,6 +309,18 @@ const EXEMPT = new Map([
   [
     "routes/worker-tick.ts GET /internal/worker-tick",
     "bearer secret MENA_WORKER_TICK_SECRET (or CRON_SECRET), fail-closed when unset: lib/worker-tick-policy.ts (GET for Vercel Cron)",
+  ],
+  // Verbose worker diagnostics, including each worker's error text. The same
+  // bearer secret as the tick, for the same reason: `lastError` is a Drizzle
+  // query string, so it must not sit on an unauthenticated probe. The public
+  // `/readyz` publishes the projection without it.
+  [
+    "routes/worker-tick.ts GET /internal/worker-diagnostics",
+    "bearer secret MENA_WORKER_TICK_SECRET (or CRON_SECRET), fail-closed when unset: lib/worker-tick-policy.ts",
+  ],
+  [
+    "routes/worker-tick.ts POST /internal/worker-diagnostics",
+    "bearer secret MENA_WORKER_TICK_SECRET (or CRON_SECRET), fail-closed when unset: lib/worker-tick-policy.ts",
   ],
 
   // OAuth redirect: authenticated by the stored state, not by a session.
@@ -328,7 +378,10 @@ const EXEMPT = new Map([
     "routes/push-notifications.ts POST /notifications/push-token",
     "authenticated by requestOwnerId; 401 without it",
   ],
-  ["routes/push-notifications.ts GET /notifications/push-tokens", "authenticated by requestOwnerId"],
+  [
+    "routes/push-notifications.ts GET /notifications/push-tokens",
+    "authenticated by requestOwnerId",
+  ],
   [
     "routes/push-notifications.ts DELETE /notifications/push-token",
     "authenticated by requestOwnerId",
@@ -394,7 +447,10 @@ test("the scanner catches a violation on a router it has never seen", () => {
   ].join("\n");
 
   const [route] = scanSource("routes/canary.ts", source);
-  assert.ok(route, "الماسح لم يتعرّف على مسار معرَّف على متغيّر باسم غير router/app");
+  assert.ok(
+    route,
+    "الماسح لم يتعرّف على مسار معرَّف على متغيّر باسم غير router/app",
+  );
   assert.equal(route.routePath, "/canary");
   assert.equal(route.guarded, false);
   assert.deepEqual([...route.tables], ["menaOrders"]);
@@ -416,14 +472,24 @@ test("the scanner accepts a guard wherever the codebase writes one", () => {
   ].join("\n");
 
   const routes = scanSource("routes/guarded.ts", source);
-  assert.equal(routes.length, 3, "المسارات ذات الاقتباس المفرد أو القالب النصّي لم تُكتشف");
-  assert.ok(routes.every((route) => route.guarded), "مسار محميّ اعتُبر غير محميّ");
+  assert.equal(
+    routes.length,
+    3,
+    "المسارات ذات الاقتباس المفرد أو القالب النصّي لم تُكتشف",
+  );
+  assert.ok(
+    routes.every((route) => route.guarded),
+    "مسار محميّ اعتُبر غير محميّ",
+  );
   assert.equal(routes[0].routePath, "/guarded");
   assert.equal(routes[1].routePath, "/single-quoted");
   assert.equal(routes[2].routePath, "/template/:param/status");
   assert.deepEqual([...routes[0].writes], ["menaOrders"]);
   assert.deepEqual([...routes[2].writes], ["posts"]);
-  assert.ok(routes.every((route) => !route.unparsed), "مسار لم يُعرف مكان معالجه");
+  assert.ok(
+    routes.every((route) => !route.unparsed),
+    "مسار لم يُعرف مكان معالجه",
+  );
 });
 
 test("the scanner ignores things that are not routes", () => {
@@ -471,7 +537,10 @@ test("the scan still sees the whole HTTP surface", () => {
     `expected at least 95 route registrations, scanned ${registrations.length}`,
   );
   const files = new Set(registrations.map((entry) => entry.file));
-  assert.ok(files.size >= 30, `expected at least 30 route files, saw ${files.size}`);
+  assert.ok(
+    files.size >= 30,
+    `expected at least 30 route files, saw ${files.size}`,
+  );
   assert.ok(
     WORKSPACE_TABLES.size >= 35,
     `expected at least 35 workspace-scoped tables, derived ${WORKSPACE_TABLES.size}`,
@@ -494,7 +563,9 @@ test("the scanner located the handler of every route it found", () => {
 });
 
 test("every route is workspace-scoped or explicitly exempt", () => {
-  const unguarded = registrations.filter((entry) => !entry.guarded && !EXEMPT.has(entry.key));
+  const unguarded = registrations.filter(
+    (entry) => !entry.guarded && !EXEMPT.has(entry.key),
+  );
   assert.deepEqual(
     unguarded.map((entry) => `${entry.key} (${entry.file}:${entry.line})`),
     [],
@@ -505,7 +576,10 @@ test("every route is workspace-scoped or explicitly exempt", () => {
 
 test("no exempt route writes tenant data unless it is a sanctioned machine caller", () => {
   const risky = registrations.filter(
-    (entry) => !entry.guarded && entry.writes.size > 0 && !SANCTIONED_WRITERS.has(entry.key),
+    (entry) =>
+      !entry.guarded &&
+      entry.writes.size > 0 &&
+      !SANCTIONED_WRITERS.has(entry.key),
   );
   assert.deepEqual(
     risky.map((entry) => `${entry.key} writes ${[...entry.writes].join(", ")}`),
@@ -522,8 +596,14 @@ test("the exemption list has no stale entries", () => {
     [],
     "هذه الاستثناءات لم تعد تطابق أي مسار موجود — احذفها حتى لا تتراكم ثغرات معتمدة",
   );
-  const sanctionedStale = [...SANCTIONED_WRITERS].filter((key) => !EXEMPT.has(key));
-  assert.deepEqual(sanctionedStale, [], "SANCTIONED_WRITERS holds a key that is not exempt");
+  const sanctionedStale = [...SANCTIONED_WRITERS].filter(
+    (key) => !EXEMPT.has(key),
+  );
+  assert.deepEqual(
+    sanctionedStale,
+    [],
+    "SANCTIONED_WRITERS holds a key that is not exempt",
+  );
 });
 
 test("every exemption states the protection that replaces workspace scoping", () => {
@@ -543,8 +623,9 @@ test("tenant-data routes are the norm, and the exceptions are a short list", () 
   );
   assert.deepEqual(
     unguardedTenants.map((entry) => entry.key),
-    unguardedTenants.filter((entry) => EXEMPT.has(entry.key)).map((entry) => entry.key),
+    unguardedTenants
+      .filter((entry) => EXEMPT.has(entry.key))
+      .map((entry) => entry.key),
     "مسار يلمس جداول المستأجر بلا حماية وبلا استثناء موثّق",
   );
 });
-

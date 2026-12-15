@@ -56,7 +56,10 @@ test("a message with neither text nor media is never queued", () => {
     false,
   );
   assert.equal(
-    isMessageQueueEligible({ hasText: false, mediaAvailable: false }, visionOff),
+    isMessageQueueEligible(
+      { hasText: false, mediaAvailable: false },
+      visionOff,
+    ),
     false,
   );
 });

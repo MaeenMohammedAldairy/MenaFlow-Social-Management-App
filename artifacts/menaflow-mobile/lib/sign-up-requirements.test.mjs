@@ -144,7 +144,11 @@ test("an enabled-but-optional username is not sent, so the display name stays no
     requirements,
   });
   assert.equal(asciiName.validationError, undefined);
-  assert.equal(asciiName.params?.username, undefined, "valid ASCII names must not become handles");
+  assert.equal(
+    asciiName.params?.username,
+    undefined,
+    "valid ASCII names must not become handles",
+  );
 
   const arabicName = buildPasswordSignUpParams({
     emailAddress: "merchant@example.com",
@@ -152,8 +156,14 @@ test("an enabled-but-optional username is not sent, so the display name stays no
     usernameOrName: "محمد الشامي",
     requirements,
   });
-  assert.equal(arabicName.validationError, undefined, "Arabic names must not be rejected");
-  assert.deepEqual(arabicName.params?.unsafeMetadata, { displayName: "محمد الشامي" });
+  assert.equal(
+    arabicName.validationError,
+    undefined,
+    "Arabic names must not be rejected",
+  );
+  assert.deepEqual(arabicName.params?.unsafeMetadata, {
+    displayName: "محمد الشامي",
+  });
 });
 
 test("username validation accepts exactly what both validators claim to accept", () => {
@@ -162,7 +172,12 @@ test("username validation accepts exactly what both validators claim to accept",
   // dot — this one rejected `merchant.ye` while the other accepted it — so the
   // same username was fine on one screen and invalid on the next, and Clerk
   // (which allows dots by default) got a request it could have accepted.
-  for (const value of ["merchant.ye", "merchant_ye", "merchant-ye", "merchant1"]) {
+  for (const value of [
+    "merchant.ye",
+    "merchant_ye",
+    "merchant-ye",
+    "merchant1",
+  ]) {
     assert.equal(
       validateClerkUsername(value, { minLength: 4, maxLength: 64 }),
       null,

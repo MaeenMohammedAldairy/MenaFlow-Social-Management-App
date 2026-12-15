@@ -201,7 +201,10 @@ test("Evolution's own messages are trusted as codes", () => {
 });
 
 test("a non-error thrown value still yields a storable code", () => {
-  assert.equal(whatsAppAutoReplyErrorCode("EVOLUTION_INSTANCE_NOT_FOUND"), "EVOLUTION_INSTANCE_NOT_FOUND");
+  assert.equal(
+    whatsAppAutoReplyErrorCode("EVOLUTION_INSTANCE_NOT_FOUND"),
+    "EVOLUTION_INSTANCE_NOT_FOUND",
+  );
   assert.equal(whatsAppAutoReplyErrorCode(null), "AUTO_REPLY_FAILED");
   assert.equal(whatsAppAutoReplyErrorCode(undefined), "AUTO_REPLY_FAILED");
   assert.equal(whatsAppAutoReplyErrorCode({}), "AUTO_REPLY_FAILED");

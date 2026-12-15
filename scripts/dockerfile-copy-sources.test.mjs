@@ -38,7 +38,10 @@ function localCopySources(source) {
 
 test("every local COPY source in the Dockerfile exists in the build context", () => {
   const sources = localCopySources(dockerfile);
-  assert.ok(sources.length > 0, "expected the Dockerfile to contain COPY instructions");
+  assert.ok(
+    sources.length > 0,
+    "expected the Dockerfile to contain COPY instructions",
+  );
   const missing = sources.filter(
     (source) => !existsSync(path.join(repoRoot, source)),
   );

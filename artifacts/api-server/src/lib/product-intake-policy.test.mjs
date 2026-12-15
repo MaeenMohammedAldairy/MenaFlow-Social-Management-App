@@ -28,8 +28,16 @@ const evidence = {
 };
 
 test("confidence is computed from evidence and source trust, not model self-report", () => {
-  const merchant = computeExtractionConfidence({ data, evidence, senderRole: "merchant" });
-  const customer = computeExtractionConfidence({ data, evidence, senderRole: "customer" });
+  const merchant = computeExtractionConfidence({
+    data,
+    evidence,
+    senderRole: "merchant",
+  });
+  const customer = computeExtractionConfidence({
+    data,
+    evidence,
+    senderRole: "customer",
+  });
   const ungrounded = computeExtractionConfidence({
     data,
     evidence: {},
@@ -41,7 +49,11 @@ test("confidence is computed from evidence and source trust, not model self-repo
 });
 
 test("confidence drops when several prices or a country-derived currency conflict", () => {
-  const base = computeExtractionConfidence({ data, evidence, senderRole: "merchant" });
+  const base = computeExtractionConfidence({
+    data,
+    evidence,
+    senderRole: "merchant",
+  });
   const conflicted = computeExtractionConfidence({
     data,
     evidence,
@@ -54,7 +66,10 @@ test("confidence drops when several prices or a country-derived currency conflic
 
 test("sender role comes from fromMe or a known merchant sender", () => {
   assert.equal(classifySenderRole({ fromMe: true }), "merchant");
-  assert.equal(classifySenderRole({ senderId: "s1", merchantSenderIds: ["s1"] }), "merchant");
+  assert.equal(
+    classifySenderRole({ senderId: "s1", merchantSenderIds: ["s1"] }),
+    "merchant",
+  );
   assert.equal(classifySenderRole({ senderId: "customer-1" }), "customer");
   assert.equal(classifySenderRole({}), "unknown");
 });
@@ -63,9 +78,7 @@ test("an exact SKU blocks product creation unless an override reason is given", 
   const match = matchProductCandidate({
     name: "زيت أفغاني 250ml",
     sku: "MF-123",
-    products: [
-      { id: "p1", name: "زيت آخر", sku: "MF-123", aliases: [] },
-    ],
+    products: [{ id: "p1", name: "زيت آخر", sku: "MF-123", aliases: [] }],
   });
   assert.equal(match.strategy, "exact_sku");
   assert.equal(match.productId, "p1");
@@ -81,7 +94,11 @@ test("name and alias matches are detected, fuzzy matches stay reviewable", () =>
     "exact_name",
   );
   assert.equal(
-    matchProductCandidate({ name: "منتج آخر", aliases: ["زيت طبيعي"], products }).strategy,
+    matchProductCandidate({
+      name: "منتج آخر",
+      aliases: ["زيت طبيعي"],
+      products,
+    }).strategy,
     "alias_match",
   );
   const fuzzy = matchProductCandidate({ name: "زيت أفغاني 250", products });
@@ -125,7 +142,10 @@ test("webhook event keys ignore volatile fields but keep message identity", () =
   retry.data.upsert.message.messageTimestamp = 999;
   assert.equal(evolutionWebhookEventKey(body), evolutionWebhookEventKey(retry));
   retry.data.upsert.message.key.id = "OTHER";
-  assert.notEqual(evolutionWebhookEventKey(body), evolutionWebhookEventKey(retry));
+  assert.notEqual(
+    evolutionWebhookEventKey(body),
+    evolutionWebhookEventKey(retry),
+  );
   assert.equal(evolutionWebhookEventKey({}), null);
 });
 
@@ -141,7 +161,10 @@ test("change diff only contains changed fields and carries evidence", () => {
 });
 
 test("spelling variants of a refrigerator base are review candidates, not exact matches", () => {
-  const result = matchProductCandidate({ name: "قاعدة ثلاجة متحركة", products: [{id:"base", name:"قاعده ثلاجه عمودين"}] });
-  assert.equal(result.strategy,"fuzzy_candidate");
-  assert.equal(result.productId,"base");
+  const result = matchProductCandidate({
+    name: "قاعدة ثلاجة متحركة",
+    products: [{ id: "base", name: "قاعده ثلاجه عمودين" }],
+  });
+  assert.equal(result.strategy, "fuzzy_candidate");
+  assert.equal(result.productId, "base");
 });

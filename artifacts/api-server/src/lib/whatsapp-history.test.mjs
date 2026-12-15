@@ -52,10 +52,7 @@ test("keeps cursor-boundary messages so unseen messages with tied timestamps are
     records[2],
   ]);
   assert.equal(getWhatsAppHistoryMessageId(records[1]), "boundary");
-  assert.equal(
-    isWhatsAppHistoryPageBeforeCursor([records[0]], cursor),
-    true,
-  );
+  assert.equal(isWhatsAppHistoryPageBeforeCursor([records[0]], cursor), true);
   assert.equal(
     isWhatsAppHistoryPageBeforeCursor([records[0], records[1]], cursor),
     false,
@@ -67,24 +64,17 @@ test("keeps cursor-boundary messages so unseen messages with tied timestamps are
 });
 
 test("queries group history using Evolution's supported remoteJid filter", () => {
-  assert.deepEqual(
-    buildWhatsAppHistoryQuery("120363012345678901@g.us", 100),
-    {
-      where: {
-        key: {
-          remoteJid: "120363012345678901@g.us",
-        },
+  assert.deepEqual(buildWhatsAppHistoryQuery("120363012345678901@g.us", 100), {
+    where: {
+      key: {
+        remoteJid: "120363012345678901@g.us",
       },
-      offset: 100,
-      page: 1,
     },
-  );
+    offset: 100,
+    page: 1,
+  });
   assert.deepEqual(
-    buildWhatsAppHistoryQuery(
-      "120363012345678901@g.us",
-      100,
-      "remoteJidAlt",
-    ),
+    buildWhatsAppHistoryQuery("120363012345678901@g.us", 100, "remoteJidAlt"),
     {
       where: {
         key: {
@@ -96,12 +86,7 @@ test("queries group history using Evolution's supported remoteJid filter", () =>
     },
   );
   assert.deepEqual(
-    buildWhatsAppHistoryQuery(
-      "120363012345678901@g.us",
-      100,
-      "remoteJid",
-      2,
-    ),
+    buildWhatsAppHistoryQuery("120363012345678901@g.us", 100, "remoteJid", 2),
     {
       where: {
         key: {
@@ -124,7 +109,10 @@ test("counts only messages that are not fully persisted toward a history limit",
     isWhatsAppHistoryCandidate({ key: { id: "new" } }, savedIds),
     true,
   );
-  assert.equal(isWhatsAppHistoryCandidate({ text: "missing id" }, savedIds), true);
+  assert.equal(
+    isWhatsAppHistoryCandidate({ text: "missing id" }, savedIds),
+    true,
+  );
 });
 
 test("extracts history records from Evolution response envelopes", () => {
@@ -135,7 +123,9 @@ test("extracts history records from Evolution response envelopes", () => {
     messages,
   );
   assert.deepEqual(
-    extractWhatsAppHistoryRecords({ data: { messages: { records: messages } } }),
+    extractWhatsAppHistoryRecords({
+      data: { messages: { records: messages } },
+    }),
     messages,
   );
   assert.deepEqual(
@@ -164,10 +154,7 @@ test("parses WhatsApp timestamps in seconds, milliseconds, and ISO format", () =
   const seconds = 1_800_000_000;
   const milliseconds = 1_800_000_000_000;
   const date = new Date(milliseconds);
-  assert.equal(
-    parseWhatsAppHistoryTimestamp(seconds)?.getTime(),
-    milliseconds,
-  );
+  assert.equal(parseWhatsAppHistoryTimestamp(seconds)?.getTime(), milliseconds);
   assert.equal(parseWhatsAppHistoryTimestamp(date)?.getTime(), milliseconds);
   assert.equal(
     parseWhatsAppHistoryTimestamp(String(milliseconds))?.getTime(),

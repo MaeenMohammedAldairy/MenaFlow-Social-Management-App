@@ -134,7 +134,8 @@ test("processPushReceiptQueue settles batches in O(1) queries, falls back to rec
       queryImpl: async (sql, params) => {
         queries.push({ sql, params });
         if (queries.length === 1) return { rows: claimedRows };
-        if (sql.includes("disable_candidates")) return { rows: [{ id: "tok-1" }] };
+        if (sql.includes("disable_candidates"))
+          return { rows: [{ id: "tok-1" }] };
         return { rows: [{ status: "pending" }] };
       },
     });
@@ -148,7 +149,10 @@ test("processPushReceiptQueue settles batches in O(1) queries, falls back to rec
     assert.equal(settleQuery.params[0].length, 22);
     assert.equal(settleQuery.params[3][20], "DeviceNotRegistered");
     assert.equal(settleQuery.params[4][20], true);
-    assert.equal(settleQuery.params[3][21], "Provider quota temporarily exceeded");
+    assert.equal(
+      settleQuery.params[3][21],
+      "Provider quota temporarily exceeded",
+    );
     assert.equal(settleQuery.params[4][21], false);
 
     const pendingQuery = queries[2];

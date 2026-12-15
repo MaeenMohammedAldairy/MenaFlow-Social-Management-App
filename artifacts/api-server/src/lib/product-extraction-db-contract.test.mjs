@@ -13,9 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import {
-  PRODUCT_EXTRACTION_LIST_STATUSES,
-} from "./product-extraction-list-policy.ts";
+import { PRODUCT_EXTRACTION_LIST_STATUSES } from "./product-extraction-list-policy.ts";
 import { EXTRACTION_REASON_CODES } from "./product-extraction-reasons.ts";
 import { productExtractionMediaStateMessage } from "./product-extraction-media-policy.ts";
 import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
@@ -49,9 +47,13 @@ function effectiveReasonCodes() {
 
 test("the migration allows every suggestion status the app can write", () => {
   const writable = [...PRODUCT_EXTRACTION_LIST_STATUSES].sort();
-  const allowed = [...quotedValues(
-    checkBlock(/mena_product_extraction_status_check\s*\n?\s*CHECK \(status IN \(([\s\S]*?)\)\);/),
-  )].sort();
+  const allowed = [
+    ...quotedValues(
+      checkBlock(
+        /mena_product_extraction_status_check\s*\n?\s*CHECK \(status IN \(([\s\S]*?)\)\);/,
+      ),
+    ),
+  ].sort();
   assert.deepEqual(
     writable.filter((status) => !allowed.includes(status)),
     [],

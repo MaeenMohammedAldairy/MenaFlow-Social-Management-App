@@ -16,16 +16,16 @@ await installDrizzleMock();
 const db = installFakeDb({
   workspaceOnboarding: [],
   menaMetaConnections: [],
-  menaWhatsAppConnections: []
+  menaWhatsAppConnections: [],
 });
 mock.module("./logger.ts", {
-  namedExports: { logger: { info() {}, warn() {}, error() {} } }
+  namedExports: { logger: { info() {}, warn() {}, error() {} } },
 });
 
 const {
   applyOnboardingAction,
   MISSING_ONBOARDING_STATUS,
-  getWorkspaceOnboardingStatus
+  getWorkspaceOnboardingStatus,
 } = await import("./onboarding-status.ts");
 
 const WORKSPACE = "workspace-1";
@@ -42,7 +42,7 @@ function row(step, completed) {
     userId: USER,
     currentStep: step,
     completed,
-    updatedAt: new Date("2026-12-01T00:00:00Z")
+    updatedAt: new Date("2026-12-01T00:00:00Z"),
   };
 }
 
@@ -51,14 +51,14 @@ test("a missing progress row reads as not started, never as completed", async ()
   assert.deepEqual(MISSING_ONBOARDING_STATUS, {
     started: false,
     currentStep: 0,
-    completed: false
+    completed: false,
   });
 
   const status = await getWorkspaceOnboardingStatus(WORKSPACE, USER);
   assert.equal(
     status.completed,
     false,
-    "a workspace with no row must go through setup"
+    "a workspace with no row must go through setup",
   );
   assert.equal(status.currentStep, 0);
   assert.equal(status.started, false);
@@ -77,14 +77,14 @@ test("a workspace with no row is healed by the first write instead of trapping t
   const progress = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
-    action: "skip"
+    action: "skip",
   });
 
   assert.deepEqual(progress, { step: 3, completed: true, changed: true });
   assert.equal(
     db.state.tables.workspaceOnboarding.length,
     1,
-    "the row the funnel needs must be created, not skipped"
+    "the row the funnel needs must be created, not skipped",
   );
   const healed = db.state.tables.workspaceOnboarding[0];
   assert.equal(healed.workspaceId, WORKSPACE);
@@ -107,7 +107,7 @@ test("the first advance on a workspace with no row starts at step 0", async () =
     workspaceId: WORKSPACE,
     userId: USER,
     action: "advance",
-    expectedStep: 0
+    expectedStep: 0,
   });
 
   assert.deepEqual(progress, { step: 1, completed: false, changed: true });
@@ -116,21 +116,25 @@ test("the first advance on a workspace with no row starts at step 0", async () =
 
 test("healing does not overwrite another user's row in the same workspace", async () => {
   db.state.tables.workspaceOnboarding = [
-    { ...row(3, true), id: "other", userId: "someone-else" }
+    { ...row(3, true), id: "other", userId: "someone-else" },
   ];
 
   const progress = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
-    action: "skip"
+    action: "skip",
   });
 
   assert.deepEqual(progress, { step: 3, completed: true, changed: true });
   assert.equal(db.state.tables.workspaceOnboarding.length, 2);
   const untouched = db.state.tables.workspaceOnboarding.find(
-    (item) => item.userId === "someone-else"
+    (item) => item.userId === "someone-else",
   );
-  assert.deepEqual(untouched, { ...row(3, true), id: "other", userId: "someone-else" });
+  assert.deepEqual(untouched, {
+    ...row(3, true),
+    id: "other",
+    userId: "someone-else",
+  });
 });
 
 test("advancing writes the next step and reports the change", async () => {
@@ -139,7 +143,7 @@ test("advancing writes the next step and reports the change", async () => {
     workspaceId: WORKSPACE,
     userId: USER,
     action: "advance",
-    expectedStep: 0
+    expectedStep: 0,
   });
   assert.deepEqual(progress, { step: 1, completed: false, changed: true });
   assert.equal(db.state.tables.workspaceOnboarding[0].currentStep, 1);
@@ -153,13 +157,13 @@ test("a double tap with a stale expectedStep changes nothing", async () => {
     workspaceId: WORKSPACE,
     userId: USER,
     action: "advance",
-    expectedStep: 0
+    expectedStep: 0,
   });
   const second = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
     action: "advance",
-    expectedStep: 0
+    expectedStep: 0,
   });
 
   assert.equal(first.step, 1);
@@ -175,7 +179,7 @@ test("skip completes the funnel at the last step", async () => {
   const progress = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
-    action: "skip"
+    action: "skip",
   });
   assert.deepEqual(progress, { step: 3, completed: true, changed: true });
 });
@@ -185,7 +189,7 @@ test("an already-completed funnel ignores further actions", async () => {
   const progress = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
-    action: "back"
+    action: "back",
   });
   assert.deepEqual(progress, { step: 3, completed: true, changed: false });
   assert.equal(db.state.tables.workspaceOnboarding[0].currentStep, 3);
@@ -195,25 +199,25 @@ test("another user's row in the same workspace is not touched", async () => {
   // The row that exists belongs to a colleague, so the caller's own read is
   // empty — it must act on that (a fresh row of its own), never on theirs.
   db.state.tables.workspaceOnboarding = [
-    { ...row(0, false), id: "other", userId: "someone-else" }
+    { ...row(0, false), id: "other", userId: "someone-else" },
   ];
   const progress = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
-    action: "advance"
+    action: "advance",
   });
   assert.equal(
     progress.step,
     1,
-    "the caller's own progress starts at 0 and advances to 1"
+    "the caller's own progress starts at 0 and advances to 1",
   );
   const colleague = db.state.tables.workspaceOnboarding.find(
-    (item) => item.userId === "someone-else"
+    (item) => item.userId === "someone-else",
   );
   assert.equal(
     colleague.currentStep,
     0,
-    "the read and the write must be scoped to the requesting user"
+    "the read and the write must be scoped to the requesting user",
   );
   assert.equal(colleague.completed, false);
 });

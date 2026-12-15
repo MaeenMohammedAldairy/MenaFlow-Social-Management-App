@@ -44,7 +44,11 @@ function plan(instances, overrides = {}) {
 test("parses the flat array shape", () => {
   assert.deepEqual(
     parseEvolutionInstanceList([
-      { name: "menaflow-a898bc54ab23", number: "+967 777 187 184", connectionStatus: "open" },
+      {
+        name: "menaflow-a898bc54ab23",
+        number: "+967 777 187 184",
+        connectionStatus: "open",
+      },
     ]),
     [instance()],
   );
@@ -54,7 +58,13 @@ test("parses an item wrapped in its own instance object", () => {
   assert.deepEqual(
     parseEvolutionInstanceList({
       instance: [
-        { instance: { instanceName: "menaflow-a898bc54ab23", number: PHONE, state: "OPEN" } },
+        {
+          instance: {
+            instanceName: "menaflow-a898bc54ab23",
+            number: PHONE,
+            state: "OPEN",
+          },
+        },
       ],
     }),
     [instance()],
@@ -65,12 +75,16 @@ test("parses data and instances wrappers", () => {
   // Neither wrapper carries a status here, so it normalizes to null.
   const expected = [instance({ connectionStatus: null })];
   assert.deepEqual(
-    parseEvolutionInstanceList({ data: [{ name: instance().instanceName, number: PHONE }] }),
+    parseEvolutionInstanceList({
+      data: [{ name: instance().instanceName, number: PHONE }],
+    }),
     expected,
   );
   assert.deepEqual(
     parseEvolutionInstanceList({
-      instances: [{ instanceName: instance().instanceName, phoneNumber: PHONE }],
+      instances: [
+        { instanceName: instance().instanceName, phoneNumber: PHONE },
+      ],
     }),
     expected,
   );
@@ -91,7 +105,11 @@ test("drops items it cannot name instead of guessing", () => {
 
 test("returns nothing for a payload that is not a list", () => {
   for (const payload of [null, undefined, {}, { instance: {} }, "[]", 42]) {
-    assert.deepEqual(parseEvolutionInstanceList(payload), [], JSON.stringify(payload));
+    assert.deepEqual(
+      parseEvolutionInstanceList(payload),
+      [],
+      JSON.stringify(payload),
+    );
   }
 });
 
@@ -113,7 +131,10 @@ test("compares phone numbers by digits only", () => {
 });
 
 test("recognises only names this app creates", () => {
-  assert.equal(isMenaFlowInstanceName(`${MENAFLOW_INSTANCE_PREFIX}a898bc54ab23`), true);
+  assert.equal(
+    isMenaFlowInstanceName(`${MENAFLOW_INSTANCE_PREFIX}a898bc54ab23`),
+    true,
+  );
   assert.equal(isMenaFlowInstanceName("menaflowa898bc54ab23"), false);
   assert.equal(isMenaFlowInstanceName("MenaFlow-a898bc54ab23"), false);
 });
@@ -174,9 +195,10 @@ test("deletes an unclaimed instance whose number Evolution did not report", () =
   // case the sweep exists for. Requiring a number here would skip exactly the
   // orphan observed in production.
   const result = plan([instance({ phoneNumber: null })]);
-  assert.deepEqual(result.toDelete.map((entry) => entry.instanceName), [
-    "menaflow-a898bc54ab23",
-  ]);
+  assert.deepEqual(
+    result.toDelete.map((entry) => entry.instanceName),
+    ["menaflow-a898bc54ab23"],
+  );
   assert.deepEqual(result.skipped, []);
 });
 
@@ -197,7 +219,10 @@ test("a requested limit cannot exceed the built-in cap", () => {
   const orphans = Array.from({ length: 9 }, (_, index) =>
     instance({ instanceName: `menaflow-orphan${index}` }),
   );
-  assert.equal(plan(orphans, { limit: 500 }).toDelete.length, ORPHAN_INSTANCE_CLEANUP_LIMIT);
+  assert.equal(
+    plan(orphans, { limit: 500 }).toDelete.length,
+    ORPHAN_INSTANCE_CLEANUP_LIMIT,
+  );
   for (const limit of [0, -1, 1.5, Number.NaN]) {
     assert.equal(
       plan(orphans, { limit }).toDelete.length,
@@ -221,17 +246,27 @@ test("sweeps the orphan that held the merchant's live session", () => {
   // `WHATSAPP_WEBHOOK_UNKNOWN_INSTANCE`.
   const result = plan(
     [
-      instance({ instanceName: "menaflow-3c247db8a54d", connectionStatus: "open" }),
-      instance({ instanceName: "menaflow-31d5ea2ce122", connectionStatus: "close" }),
-      instance({ instanceName: "menaflow-a898bc54ab23", connectionStatus: "open" }),
+      instance({
+        instanceName: "menaflow-3c247db8a54d",
+        connectionStatus: "open",
+      }),
+      instance({
+        instanceName: "menaflow-31d5ea2ce122",
+        connectionStatus: "close",
+      }),
+      instance({
+        instanceName: "menaflow-a898bc54ab23",
+        connectionStatus: "open",
+      }),
       instance({ instanceName: "unrelated-tenant", connectionStatus: "open" }),
     ],
     { claimedInstanceNames: ["menaflow-31d5ea2ce122"] },
   );
 
-  assert.deepEqual(result.toDelete.map((entry) => entry.instanceName), [
-    "menaflow-a898bc54ab23",
-  ]);
+  assert.deepEqual(
+    result.toDelete.map((entry) => entry.instanceName),
+    ["menaflow-a898bc54ab23"],
+  );
   assert.deepEqual(
     result.skipped.map((entry) => [entry.instance.instanceName, entry.reason]),
     [

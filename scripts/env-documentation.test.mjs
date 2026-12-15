@@ -26,19 +26,43 @@ const TEMPLATES = [".env.example", ".env.production.example"];
  * An entry that the code no longer reads fails the test, so this list cannot rot.
  */
 const NOT_OPERATOR_SETTINGS = new Map([
-  ["MENAFLOW_TEST_DATABASE_URL", "test harness: Postgres target for the integration suites"],
-  ["WHATSAPP_TEST_DATABASE_URL", "test harness: alternative name for the same target"],
-  ["MENAFLOW_TEST_PG_SOCKET", "test harness: Unix socket directory for local Postgres"],
+  [
+    "MENAFLOW_TEST_DATABASE_URL",
+    "test harness: Postgres target for the integration suites",
+  ],
+  [
+    "WHATSAPP_TEST_DATABASE_URL",
+    "test harness: alternative name for the same target",
+  ],
+  [
+    "MENAFLOW_TEST_PG_SOCKET",
+    "test harness: Unix socket directory for local Postgres",
+  ],
   ["MENAFLOW_TEST_FILES_LOG", "CI: records which PG test files ran"],
   ["EXPO_PORT", "mobile dev server port (scripts/dev.js)"],
-  ["BASE_PATH", "mobile static export base path (scripts/build.js, server/serve.js)"],
-  ["EAS_BUILD_PROFILE", "EAS build profile name read by an Expo config plugin at build time"],
-  ["CLERK_PROXY_URL", "build-script input that is turned into EXPO_PUBLIC_CLERK_PROXY_URL"],
-  ["MENA_SKIP_OWNER_CONSOLE_BUILD", "build flag for the API bundle (artifacts/api-server/build.mjs)"],
+  [
+    "BASE_PATH",
+    "mobile static export base path (scripts/build.js, server/serve.js)",
+  ],
+  [
+    "EAS_BUILD_PROFILE",
+    "EAS build profile name read by an Expo config plugin at build time",
+  ],
+  [
+    "CLERK_PROXY_URL",
+    "build-script input that is turned into EXPO_PUBLIC_CLERK_PROXY_URL",
+  ],
+  [
+    "MENA_SKIP_OWNER_CONSOLE_BUILD",
+    "build flag for the API bundle (artifacts/api-server/build.mjs)",
+  ],
   ["PG_DUMP", "backup tool path for scripts/db-backup.mjs"],
   ["PG_RESTORE", "restore tool path for scripts/db-backup.mjs"],
   ["PSQL", "client path for the backup verification in scripts/db-backup.mjs"],
-  ["WHATSAPP_GROUP_IDENTITY_ALLOW_APPLY", "one-off migration script guard; refused in production"],
+  [
+    "WHATSAPP_GROUP_IDENTITY_ALLOW_APPLY",
+    "one-off migration script guard; refused in production",
+  ],
 ]);
 
 const CODE_ROOTS = [
@@ -71,7 +95,10 @@ function filesUnder(relative) {
 }
 
 function isSourceFile(file) {
-  return /\.(ts|tsx|mjs|js|cjs)$/.test(file) && !/\.test\.(ts|tsx|mjs|js|cjs)$/.test(file);
+  return (
+    /\.(ts|tsx|mjs|js|cjs)$/.test(file) &&
+    !/\.test\.(ts|tsx|mjs|js|cjs)$/.test(file)
+  );
 }
 
 function readCodeEnvNames() {
@@ -114,7 +141,9 @@ test("every environment variable the code reads is documented in a template", ()
   const codeNames = readCodeEnvNames();
   const templateNames = readTemplateNames();
   const undocumented = [...codeNames]
-    .filter((name) => !templateNames.has(name) && !NOT_OPERATOR_SETTINGS.has(name))
+    .filter(
+      (name) => !templateNames.has(name) && !NOT_OPERATOR_SETTINGS.has(name),
+    )
     .sort();
   assert.deepEqual(
     undocumented,

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
 
-async function loadPersistFixture({ existingRows = [], ownerId = "owner-1" } = {}) {
+async function loadPersistFixture({
+  existingRows = [],
+  ownerId = "owner-1",
+} = {}) {
   const ops = { inserts: [], updates: [] };
   globalThis.__linkCandTest = { existingRows, ownerId, ops };
 
@@ -61,28 +64,34 @@ async function loadPersistFixture({ existingRows = [], ownerId = "owner-1" } = {
   };
 
   const result = await build({
-    entryPoints: [new URL("./whatsapp-link-candidates.ts", import.meta.url).pathname],
-      bundle: true,
-      platform: "node",
-      format: "esm",
-      write: false,
-      plugins: [
-        {
-          name: "link-cand-stub",
-          setup(builder) {
-            builder.onResolve({ filter: /.*/ }, (args) => {
-              const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
-              return hit ? { path: hit, namespace: "lc-stub" } : undefined;
-            });
-            builder.onLoad({ filter: /.*/, namespace: "lc-stub" }, (args) => ({
-              contents: stubs[args.path],
-              loader: "js",
-            }));
-          },
+    entryPoints: [
+      new URL("./whatsapp-link-candidates.ts", import.meta.url).pathname,
+    ],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    write: false,
+    plugins: [
+      {
+        name: "link-cand-stub",
+        setup(builder) {
+          builder.onResolve({ filter: /.*/ }, (args) => {
+            const tail = args.path.split("/").at(-1);
+            const hit = stubs[args.path]
+              ? args.path
+              : stubs[tail]
+                ? tail
+                : null;
+            return hit ? { path: hit, namespace: "lc-stub" } : undefined;
+          });
+          builder.onLoad({ filter: /.*/, namespace: "lc-stub" }, (args) => ({
+            contents: stubs[args.path],
+            loader: "js",
+          }));
         },
-      ],
-    });
+      },
+    ],
+  });
   const mod = await import(
     `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}#${Math.random()}`
   );
@@ -109,10 +118,26 @@ function makeMsg(id, overrides = {}) {
 
 test("persistWhatsAppLinkCandidates skips unchanged/decided rows and batches new/changed inserts", async () => {
   const t1 = makeMsg("t1", { textBody: "ساعة ذكية 25000 ريال" });
-  const pUnchanged = makeMsg("p-same", { mediaAvailable: true, mediaCount: 1, storedMediaCount: 1 });
-  const pDecided = makeMsg("p-dec", { mediaAvailable: true, mediaCount: 1, storedMediaCount: 1 });
-  const pChanged = makeMsg("p-chg", { mediaAvailable: true, mediaCount: 1, storedMediaCount: 1 });
-  const pNew = makeMsg("p-new", { mediaAvailable: true, mediaCount: 1, storedMediaCount: 1 });
+  const pUnchanged = makeMsg("p-same", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+  });
+  const pDecided = makeMsg("p-dec", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+  });
+  const pChanged = makeMsg("p-chg", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+  });
+  const pNew = makeMsg("p-new", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+  });
   const messagesById = new Map([
     ["t1", t1],
     ["p-same", pUnchanged],
@@ -185,19 +210,26 @@ test("persistWhatsAppLinkCandidates skips unchanged/decided rows and batches new
     instanceName: "inst-1",
     groupId: "g-1",
     suggestionsByMessage: new Map([
-      ["t1", [
-        makeSuggestion("p-same", 0.7),
-        makeSuggestion("p-dec", 0.8),
-        makeSuggestion("p-chg", 0.75),
-        makeSuggestion("p-new", 0.65),
-      ]],
+      [
+        "t1",
+        [
+          makeSuggestion("p-same", 0.7),
+          makeSuggestion("p-dec", 0.8),
+          makeSuggestion("p-chg", 0.75),
+          makeSuggestion("p-new", 0.65),
+        ],
+      ],
     ]),
     messagesById,
     decisions: new Map(),
   });
 
   assert.equal(result.upserted, 2);
-  assert.equal(ops.inserts.length, 1, "changed and new rows must be written in one batched insert");
+  assert.equal(
+    ops.inserts.length,
+    1,
+    "changed and new rows must be written in one batched insert",
+  );
   assert.deepEqual(
     ops.inserts[0].batch.map((row) => row.candidateMessageId).sort(),
     ["p-chg", "p-new"],

@@ -37,7 +37,12 @@ test(
     });
     await applyMigrationsToSchema(admin, schemaName);
 
-    const context = { userId: "u1", workspaceId: "w1", workspaceName: "W", role: "owner" };
+    const context = {
+      userId: "u1",
+      workspaceId: "w1",
+      workspaceName: "W",
+      role: "owner",
+    };
     globalThis.planChangeTest = { context, db: drizzle(pool) };
     const overrides = {
       "@workspace/db": `export * from '@workspace/db/schema'; export const {db} = globalThis.planChangeTest;`,
@@ -182,7 +187,15 @@ test(
     assert.equal(audit.actor, "workspace:u1");
     assert.equal(audit.before.planId, "growth");
     assert.equal(audit.after.planId, "starter");
-    assert.equal((await pool.query("SELECT reason_code FROM mena_whatsapp_product_extraction_jobs WHERE id='quota-job'")).rows[0].reason_code, "PAUSED_AI_QUOTA", "over-limit downgrade keeps pause");
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT reason_code FROM mena_whatsapp_product_extraction_jobs WHERE id='quota-job'",
+        )
+      ).rows[0].reason_code,
+      "PAUSED_AI_QUOTA",
+      "over-limit downgrade keeps pause",
+    );
 
     // Trial to free: row becomes plainly free and reads land in the calendar
     // bucket, so the billing usage above stops counting.
@@ -213,8 +226,16 @@ test(
       current_period_end: null,
       payment_provider: null,
     });
-    const recovered = (await pool.query("SELECT reason_code, last_error, next_run_at <= now() AS due FROM mena_whatsapp_product_extraction_jobs WHERE id='quota-job'")).rows[0];
-    assert.deepEqual(recovered, { reason_code: null, last_error: null, due: true });
+    const recovered = (
+      await pool.query(
+        "SELECT reason_code, last_error, next_run_at <= now() AS due FROM mena_whatsapp_product_extraction_jobs WHERE id='quota-job'",
+      )
+    ).rows[0];
+    assert.deepEqual(recovered, {
+      reason_code: null,
+      last_error: null,
+      due: true,
+    });
     const freeView = await (await fetch(`${base}/subscription`)).json();
     assert.equal(freeView.planId, "free");
     assert.equal(freeView.canManagePlan, true);
@@ -223,9 +244,35 @@ test(
     const freeAgain = await post({ planId: "free" });
     assert.equal(freeAgain.status, 409);
     assert.equal((await freeAgain.json()).code, "PLAN_ALREADY_ACTIVE");
+
+    // A free workspace cannot grant itself a paid plan: there is no payment
+    // provider in this deployment, so the refusal is the default.
+    const unpaid = await post({ planId: "starter" });
+    assert.equal(unpaid.status, 402);
+    assert.equal((await unpaid.json()).code, "PLAN_PAID_REQUIRES_PAYMENT");
     assert.equal(
       (await pool.query("SELECT * FROM mena_operator_audit_events")).rowCount,
       2,
+      "a refused switch leaves no trace",
+    );
+
+    // The operator's explicit opt-in restores the self-service month.
+    process.env.MENA_ENABLE_SELF_SERVICE_PAID_PLANS = "1";
+    t.after(() => delete process.env.MENA_ENABLE_SELF_SERVICE_PAID_PLANS);
+    const paid = await post({ planId: "starter" });
+    const paidBody = await paid.json();
+    assert.equal(paid.status, 200, JSON.stringify(paidBody));
+    assert.equal(paidBody.planId, "starter");
+    const paidRow = await pool.query(
+      "SELECT plan_id, payment_provider, current_period_start FROM mena_workspace_subscriptions WHERE workspace_id = 'w1'",
+    );
+    assert.equal(paidRow.rows[0].plan_id, "starter");
+    assert.equal(paidRow.rows[0].payment_provider, "self_service");
+    assert.notEqual(paidRow.rows[0].current_period_start, null);
+
+    assert.equal(
+      (await pool.query("SELECT * FROM mena_operator_audit_events")).rowCount,
+      3,
       "exactly one audit row per applied switch",
     );
   },

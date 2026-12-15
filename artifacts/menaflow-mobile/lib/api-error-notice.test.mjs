@@ -34,7 +34,9 @@ test("buildApiErrorNotice preserves Arabic server messages on 5xx and falls back
     504,
     "استغرق تحميل بيانات واتساب وقتًا أطول من المتوقع. حاول مرة أخرى بعد لحظات.",
   );
-  const arabicNotice = buildApiErrorNotice(arabicErr, { queryKeyHash: '["q"]' });
+  const arabicNotice = buildApiErrorNotice(arabicErr, {
+    queryKeyHash: '["q"]',
+  });
   assert.equal(arabicNotice?.kind, "server");
   assert.equal(
     arabicNotice?.message,
@@ -46,7 +48,10 @@ test("buildApiErrorNotice preserves Arabic server messages on 5xx and falls back
   const fallbackNotice = buildApiErrorNotice(gatewayErr);
   assert.equal(fallbackNotice?.kind, "server");
   assert.equal(fallbackNotice?.message, DEFAULT_SERVER_ERROR_MESSAGE);
-  assert.equal(apiErrorNoticeMessage(fallbackNotice), DEFAULT_SERVER_ERROR_MESSAGE);
+  assert.equal(
+    apiErrorNoticeMessage(fallbackNotice),
+    DEFAULT_SERVER_ERROR_MESSAGE,
+  );
 });
 
 test("buildApiErrorNotice suppresses global 5xx notice when handled locally, but never suppresses 401/403", () => {

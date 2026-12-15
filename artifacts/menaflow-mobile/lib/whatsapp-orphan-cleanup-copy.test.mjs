@@ -13,7 +13,14 @@ const formatters = {
 };
 
 function summary(overrides = {}) {
-  return { attempted: true, deleted: 0, failed: 0, skipped: 0, instances: [], ...overrides };
+  return {
+    attempted: true,
+    deleted: 0,
+    failed: 0,
+    skipped: 0,
+    instances: [],
+    ...overrides,
+  };
 }
 
 function claimed(count = 1) {
@@ -28,7 +35,10 @@ test("says nothing when the sweep did not run", () => {
   assert.equal(orphanCleanupSentence(null, formatters), null);
   assert.equal(orphanCleanupSentence(undefined, formatters), null);
   assert.equal(
-    orphanCleanupSentence(summary({ attempted: false, deleted: 3 }), formatters),
+    orphanCleanupSentence(
+      summary({ attempted: false, deleted: 3 }),
+      formatters,
+    ),
     null,
     "counts from a sweep that never ran must not be reported",
   );
@@ -38,7 +48,10 @@ test("says nothing when the server was already clean", () => {
   assert.equal(orphanCleanupSentence(summary(), formatters), null);
   assert.equal(
     orphanCleanupSentence(
-      summary({ skipped: 2, instances: [{ action: "skipped", reason: "PHONE_NUMBER_MISMATCH" }] }),
+      summary({
+        skipped: 2,
+        instances: [{ action: "skipped", reason: "PHONE_NUMBER_MISMATCH" }],
+      }),
       formatters,
     ),
     null,
@@ -59,13 +72,26 @@ test("two removed sessions take the dual everywhere", () => {
   assert.match(sentence, /جلستي واتساب قديمتين مرتبطتين/);
   assert.match(sentence, /ولا تخصان أي مساحة عمل، فأزالهما/);
   assert.match(sentence, /تصل إليهما/);
-  assert.doesNotMatch(sentence, /فأزالها\./, "the dual must not borrow the singular pronoun");
+  assert.doesNotMatch(
+    sentence,
+    /فأزالها\./,
+    "the dual must not borrow the singular pronoun",
+  );
 });
 
 test("three to ten take the plural and eleven above the singular", () => {
-  assert.match(orphanCleanupSentence(summary({ deleted: 3 }), formatters), /٣ جلسات واتساب قديمة/);
-  assert.match(orphanCleanupSentence(summary({ deleted: 10 }), formatters), /١٠ جلسات واتساب قديمة/);
-  assert.match(orphanCleanupSentence(summary({ deleted: 11 }), formatters), /١١ جلسة واتساب قديمة/);
+  assert.match(
+    orphanCleanupSentence(summary({ deleted: 3 }), formatters),
+    /٣ جلسات واتساب قديمة/,
+  );
+  assert.match(
+    orphanCleanupSentence(summary({ deleted: 10 }), formatters),
+    /١٠ جلسات واتساب قديمة/,
+  );
+  assert.match(
+    orphanCleanupSentence(summary({ deleted: 11 }), formatters),
+    /١١ جلسة واتساب قديمة/,
+  );
 });
 
 test("never writes a bare number before a noun for one or two", () => {
@@ -78,10 +104,17 @@ test("never writes a bare number before a noun for one or two", () => {
 });
 
 test("a partial failure is reported without a count", () => {
-  const sentence = orphanCleanupSentence(summary({ deleted: 1, failed: 2 }), formatters);
+  const sentence = orphanCleanupSentence(
+    summary({ deleted: 1, failed: 2 }),
+    formatters,
+  );
   assert.match(sentence, /^وجد الخادم جلسة واتساب قديمة/);
   assert.match(sentence, /وتعذّر إزالة جلسات أخرى؛ أعد المحاولة بعد قليل\.$/);
-  assert.doesNotMatch(sentence, /وتعذّر إزالة ٢/, "the count would read as «٢ منها»");
+  assert.doesNotMatch(
+    sentence,
+    /وتعذّر إزالة ٢/,
+    "the count would read as «٢ منها»",
+  );
 });
 
 test("a failure with nothing removed still tells the merchant to retry", () => {
@@ -101,7 +134,11 @@ test("a session another workspace claims gets its own fix", () => {
     sentence,
     "توجد جلسة واتساب أخرى مرتبطة بالرقم نفسه ومسجَّلة في مساحة عمل أخرى؛ افصلها من تلك المساحة لتصل الرسائل إلى هذه المساحة.",
   );
-  assert.doesNotMatch(sentence, /أزال/, "nothing was removed, so nothing may claim it was");
+  assert.doesNotMatch(
+    sentence,
+    /أزال/,
+    "nothing was removed, so nothing may claim it was",
+  );
 });
 
 test("removal and a claimed session are reported together", () => {
@@ -110,7 +147,10 @@ test("removal and a claimed session are reported together", () => {
     formatters,
   );
   assert.match(sentence, /فأزالها\./);
-  assert.match(sentence, /افصلها من تلك المساحة لتصل الرسائل إلى هذه المساحة\.$/);
+  assert.match(
+    sentence,
+    /افصلها من تلك المساحة لتصل الرسائل إلى هذه المساحة\.$/,
+  );
 });
 
 test("malformed counts and instances degrade instead of breaking", () => {
@@ -118,14 +158,23 @@ test("malformed counts and instances degrade instead of breaking", () => {
     orphanCleanupSentence(summary({ deleted: 1.9 }), formatters),
     /جلسة واتساب قديمة مرتبطة/,
   );
-  assert.equal(orphanCleanupSentence(summary({ deleted: -3 }), formatters), null);
-  assert.equal(orphanCleanupSentence(summary({ deleted: null }), formatters), null);
+  assert.equal(
+    orphanCleanupSentence(summary({ deleted: -3 }), formatters),
+    null,
+  );
+  assert.equal(
+    orphanCleanupSentence(summary({ deleted: null }), formatters),
+    null,
+  );
   assert.equal(
     orphanCleanupSentence(summary({ instances: null }), formatters),
     null,
   );
   assert.equal(
-    orphanCleanupSentence(summary({ instances: [null, {}, { action: "skipped" }] }), formatters),
+    orphanCleanupSentence(
+      summary({ instances: [null, {}, { action: "skipped" }] }),
+      formatters,
+    ),
     null,
   );
 });

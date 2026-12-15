@@ -27,7 +27,10 @@ test("channelResults keeps only meta channels with a string status and https url
 test("mediaThumbnail only returns real video thumbnails and never raw video files", () => {
   assert.match(helpers, /postMediaType\(post, mediaUrl\) === "image"/);
   assert.match(helpers, /previewUrls\[\`\$\{mediaId\}:thumbnail\`\]/);
-  assert.match(helpers, /return thumbnail \? mediaUrlForApp\(thumbnail\) : null/);
+  assert.match(
+    helpers,
+    /return thumbnail \? mediaUrlForApp\(thumbnail\) : null/,
+  );
 });
 
 test("buildViewableMedia skips failed thumbnails and labels items", () => {
@@ -51,7 +54,10 @@ test("publishing workflow keeps Facebook verification feedback in a session cach
     new URL("../hooks/use-content-publishing-workflow.ts", import.meta.url),
     "utf8",
   );
-  assert.match(workflow, /const verificationFeedbackCache = new Map<string, string>\(\)/);
+  assert.match(
+    workflow,
+    /const verificationFeedbackCache = new Map<string, string>\(\)/,
+  );
   assert.match(workflow, /verificationFeedbackCache\.set\(postId, message\)/);
   assert.match(workflow, /verificationFeedbackCache\.delete\(postId\)/);
 });

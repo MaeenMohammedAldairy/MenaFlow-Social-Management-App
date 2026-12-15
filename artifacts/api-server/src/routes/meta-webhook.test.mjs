@@ -3,11 +3,24 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import { build } from "esbuild";
 
-async function loadMetaWebhookRouter({ sigValid, connections, parsedEvents, scheduleResult }) {
+async function loadMetaWebhookRouter({
+  sigValid,
+  connections,
+  parsedEvents,
+  scheduleResult,
+}) {
   const routes = [];
-  const ops = { inserted: [], notifications: [], updatedItems: 0, deliveryLogs: [] };
+  const ops = {
+    inserted: [],
+    notifications: [],
+    updatedItems: 0,
+    deliveryLogs: [],
+  };
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (t, k) => t[k] ?? `${name}.${String(k)}` });
+    new Proxy(
+      { __table: name },
+      { get: (t, k) => t[k] ?? `${name}.${String(k)}` },
+    );
   const tables = Object.fromEntries(
     [
       "menaMetaAutoReplyJobs",
@@ -21,24 +34,30 @@ async function loadMetaWebhookRouter({ sigValid, connections, parsedEvents, sche
     select: () => {
       let tbl = "";
       const chain = {
-        from: (t) => { tbl = t.__table; return chain; },
+        from: (t) => {
+          tbl = t.__table;
+          return chain;
+        },
         where: () => chain,
         limit: () => chain,
         then: (resolve) => {
           if (tbl === "menaMetaConnections") return resolve(connections ?? []);
           if (tbl === "menaMetaInboxItems") {
-            return resolve((parsedEvents ?? []).map((e, i) => ({
-              id: `item-${i}`,
-              workspaceId: "ws-1",
-              platform: "facebook",
-              kind: e.kind ?? "message",
-              conversationId: e.conversationId ?? "conv-1",
-              actorId: "cust-1",
-              actorName: "Buyer",
-              text: e.text ?? "hi",
-            })));
+            return resolve(
+              (parsedEvents ?? []).map((e, i) => ({
+                id: `item-${i}`,
+                workspaceId: "ws-1",
+                platform: "facebook",
+                kind: e.kind ?? "message",
+                conversationId: e.conversationId ?? "conv-1",
+                actorId: "cust-1",
+                actorName: "Buyer",
+                text: e.text ?? "hi",
+              })),
+            );
           }
-          if (tbl === "menaMetaAutoReplySettings") return resolve([{ workspaceId: "ws-1", enabled: true }]);
+          if (tbl === "menaMetaAutoReplySettings")
+            return resolve([{ workspaceId: "ws-1", enabled: true }]);
           return resolve([]);
         },
       };
@@ -69,12 +88,25 @@ async function loadMetaWebhookRouter({ sigValid, connections, parsedEvents, sche
     }),
     update: () => ({
       set: () => ({
-        where: async () => { ops.updatedItems += 1; },
+        where: async () => {
+          ops.updatedItems += 1;
+        },
       }),
     }),
   };
-
-  globalThis.__metaWebhookTest = { routes, db, tables, ops, sigValid, parsedEvents, scheduleResult };
+  // One array shared by the stubs and the caller, so a test can assert the
+  // order in which the answer and the follow-up work happened.
+  const order = [];
+  globalThis.__metaWebhookTest = {
+    routes,
+    db,
+    tables,
+    ops,
+    sigValid,
+    parsedEvents,
+    scheduleResult,
+    order,
+  };
   const stubs = {
     express: `const __mw = globalThis.__metaWebhookTest; export const Router = () => ({
       get: (p, ...fns) => __mw.routes.push({ method: "GET", path: p, handler: fns.at(-1) }),
@@ -89,14 +121,20 @@ async function loadMetaWebhookRouter({ sigValid, connections, parsedEvents, sche
     "auto-reply-policy": `export const autoReplyNextRunAt = () => new Date();`,
     "meta-inbound-ingestion": `
       const __mw = globalThis.__metaWebhookTest;
-      export const metaInboundNotifications = (items) => items.map((item) => ({ item }));
+      export const metaInboundNotifications = (inserted, queuedItemIds) =>
+        inserted.map((item) => ({ item, awaitingReply: !queuedItemIds.includes(item.id) }));
       export const scheduleMetaAutoReplies = async (opts) => {
-        if (__mw.scheduleResult) return __mw.scheduleResult;
+        __mw.order.push("schedule");
+        if (__mw.scheduleResult) {
+          return typeof __mw.scheduleResult === "function"
+            ? __mw.scheduleResult(opts)
+            : __mw.scheduleResult;
+        }
         await opts.getSettings();
         return { queuedItemIds: opts.items.map((i) => i.id), reason: "queued" };
       };
     `,
-    "push-notifications": `const __mw = globalThis.__metaWebhookTest; export const notifyCustomerMessage = async (p) => { __mw.ops.notifications.push(p); };`,
+    "push-notifications": `const __mw = globalThis.__metaWebhookTest; export const notifyCustomerMessage = async (p) => { __mw.order.push("notify"); __mw.ops.notifications.push(p); };`,
     "meta-webhook": `
       const __mw = globalThis.__metaWebhookTest;
       export const parseMetaWebhookEvents = () => __mw.parsedEvents ?? [];
@@ -126,7 +164,11 @@ async function loadMetaWebhookRouter({ sigValid, connections, parsedEvents, sche
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, (args) => {
               const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              const hit = stubs[args.path]
+                ? args.path
+                : stubs[tail]
+                  ? tail
+                  : null;
               return hit ? { path: hit, namespace: "mwh-stub" } : undefined;
             });
             builder.onLoad({ filter: /.*/, namespace: "mwh-stub" }, (args) => ({
@@ -140,21 +182,39 @@ async function loadMetaWebhookRouter({ sigValid, connections, parsedEvents, sche
     await import(
       `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}#${Math.random()}`
     );
-    return { routes, ops };
+    return { routes, ops, order };
   } finally {
     delete globalThis.__metaWebhookTest;
   }
 }
 
-function makeRes() {
+/**
+ * A response double. `ordered`, when given, records the moment the answer went
+ * out, so a test can prove the order: respond first, then the automation
+ * follow-up.
+ */
+function makeRes(ordered = []) {
   return {
     statusCode: 200,
     contentType: "",
     body: undefined,
-    status(c) { this.statusCode = c; return this; },
-    type(t) { this.contentType = t; return this; },
-    send(b) { this.body = b; return this; },
-    json(b) { this.body = b; return this; },
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    type(t) {
+      this.contentType = t;
+      return this;
+    },
+    send(b) {
+      this.body = b;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      ordered.push("respond");
+      return this;
+    },
   };
 }
 
@@ -162,7 +222,8 @@ test("meta-webhook verifies subscriptions and guards POST signature, JSON, and i
   const prevVerify = process.env.MENA_META_WEBHOOK_VERIFY_TOKEN;
   const prevSecret = process.env.FACEBOOK_APP_SECRET;
   t.after(() => {
-    if (prevVerify === undefined) delete process.env.MENA_META_WEBHOOK_VERIFY_TOKEN;
+    if (prevVerify === undefined)
+      delete process.env.MENA_META_WEBHOOK_VERIFY_TOKEN;
     else process.env.MENA_META_WEBHOOK_VERIFY_TOKEN = prevVerify;
     if (prevSecret === undefined) delete process.env.FACEBOOK_APP_SECRET;
     else process.env.FACEBOOK_APP_SECRET = prevSecret;
@@ -171,9 +232,21 @@ test("meta-webhook verifies subscriptions and guards POST signature, JSON, and i
   const { routes, ops } = await loadMetaWebhookRouter({
     sigValid: (raw, header, secret) =>
       Boolean(secret) &&
-      header === `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`,
+      header ===
+        `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`,
     connections: [{ ownerId: "u1", workspaceId: "ws-1" }],
-    parsedEvents: [{ externalId: "ext-1", kind: "message", platform: "facebook", conversationId: "c1", actorId: "a1", actorName: "Ali", text: "Hi", media: [] }],
+    parsedEvents: [
+      {
+        externalId: "ext-1",
+        kind: "message",
+        platform: "facebook",
+        conversationId: "c1",
+        actorId: "a1",
+        actorName: "Ali",
+        text: "Hi",
+        media: [],
+      },
+    ],
   });
   const getHandler = routes.find((r) => r.method === "GET").handler;
   const postHandler = routes.find((r) => r.method === "POST").handler;
@@ -186,18 +259,39 @@ test("meta-webhook verifies subscriptions and guards POST signature, JSON, and i
 
   process.env.MENA_META_WEBHOOK_VERIFY_TOKEN = "verify-secret";
   const res403 = makeRes();
-  getHandler({ query: { "hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "123" } }, res403);
+  getHandler(
+    {
+      query: {
+        "hub.mode": "subscribe",
+        "hub.verify_token": "wrong",
+        "hub.challenge": "123",
+      },
+    },
+    res403,
+  );
   assert.equal(res403.statusCode, 403);
 
   const res200Get = makeRes();
-  getHandler({ query: { "hub.mode": "subscribe", "hub.verify_token": "verify-secret", "hub.challenge": "chal-9" } }, res200Get);
+  getHandler(
+    {
+      query: {
+        "hub.mode": "subscribe",
+        "hub.verify_token": "verify-secret",
+        "hub.challenge": "chal-9",
+      },
+    },
+    res200Get,
+  );
   assert.equal(res200Get.statusCode, 200);
   assert.equal(res200Get.body, "chal-9");
 
   // POST 401 on bad signature, 400 on malformed JSON, 200 on valid signed payload
   process.env.FACEBOOK_APP_SECRET = "fb-secret";
   const res401 = makeRes();
-  await postHandler({ body: Buffer.from("{}"), get: () => "sha256=bad" }, res401);
+  await postHandler(
+    { body: Buffer.from("{}"), get: () => "sha256=bad" },
+    res401,
+  );
   assert.equal(res401.statusCode, 401);
 
   const badJson = Buffer.from("{bad");
@@ -206,7 +300,9 @@ test("meta-webhook verifies subscriptions and guards POST signature, JSON, and i
   await postHandler({ body: badJson, get: () => badJsonSig }, res400);
   assert.equal(res400.statusCode, 400);
 
-  const validBody = Buffer.from(JSON.stringify({ object: "page", entry: [{ id: "page-1" }] }));
+  const validBody = Buffer.from(
+    JSON.stringify({ object: "page", entry: [{ id: "page-1" }] }),
+  );
   const validSig = `sha256=${createHmac("sha256", "fb-secret").update(validBody).digest("hex")}`;
   const res200Post = makeRes();
   await postHandler({ body: validBody, get: () => validSig }, res200Post);
@@ -215,4 +311,108 @@ test("meta-webhook verifies subscriptions and guards POST signature, JSON, and i
   assert.equal(ops.inserted.length, 1);
   assert.equal(ops.notifications.length, 1);
   assert.equal(ops.updatedItems, 1);
+});
+
+test("meta-webhook answers before it schedules or notifies, so a burst cannot time Meta out", async (t) => {
+  const prevSecret = process.env.FACEBOOK_APP_SECRET;
+  t.after(() => {
+    if (prevSecret === undefined) delete process.env.FACEBOOK_APP_SECRET;
+    else process.env.FACEBOOK_APP_SECRET = prevSecret;
+  });
+  process.env.FACEBOOK_APP_SECRET = "fb-secret";
+
+  const { routes, ops, order } = await loadMetaWebhookRouter({
+    sigValid: (raw, header, secret) =>
+      Boolean(secret) &&
+      header ===
+        `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`,
+    connections: [{ ownerId: "u1", workspaceId: "ws-1" }],
+    parsedEvents: [
+      {
+        externalId: "ext-1",
+        kind: "message",
+        platform: "facebook",
+        conversationId: "c1",
+        actorId: "a1",
+        actorName: "Ali",
+        text: "Hi",
+        media: [],
+      },
+      {
+        externalId: "ext-2",
+        kind: "message",
+        platform: "facebook",
+        conversationId: "c1",
+        actorId: "a1",
+        actorName: "Ali",
+        text: "Again",
+        media: [],
+      },
+    ],
+  });
+  const postHandler = routes.find((r) => r.method === "POST").handler;
+
+  const body = Buffer.from(
+    JSON.stringify({ object: "page", entry: [{ id: "page-1" }] }),
+  );
+  const sig = `sha256=${createHmac("sha256", "fb-secret").update(body).digest("hex")}`;
+  const res = makeRes(order);
+  await postHandler({ body, get: () => sig }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { received: true });
+  // The answer left first; the automation follow-up ran after it, not before.
+  assert.deepEqual(order, ["respond", "schedule", "notify", "notify"]);
+  assert.equal(ops.inserted.length, 2);
+  assert.equal(ops.notifications.length, 2);
+  assert.equal(ops.updatedItems, 1);
+});
+
+test("meta-webhook still answers 200 when the automation follow-up throws", async (t) => {
+  const prevSecret = process.env.FACEBOOK_APP_SECRET;
+  t.after(() => {
+    if (prevSecret === undefined) delete process.env.FACEBOOK_APP_SECRET;
+    else process.env.FACEBOOK_APP_SECRET = prevSecret;
+  });
+  process.env.FACEBOOK_APP_SECRET = "fb-secret";
+
+  const { routes, ops } = await loadMetaWebhookRouter({
+    sigValid: (raw, header, secret) =>
+      Boolean(secret) &&
+      header ===
+        `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`,
+    connections: [{ ownerId: "u1", workspaceId: "ws-1" }],
+    parsedEvents: [
+      {
+        externalId: "ext-1",
+        kind: "message",
+        platform: "facebook",
+        conversationId: "c1",
+        actorId: "a1",
+        actorName: "Ali",
+        text: "Hi",
+        media: [],
+      },
+    ],
+    scheduleResult: () => {
+      throw new Error("META_AUTO_REPLY_QUEUE_FAILED");
+    },
+  });
+  // `loadMetaWebhookRouter` clears the fixture in its `finally`; the captured
+  // `ops` stays valid for the assertions below.
+  const postHandler = routes.find((r) => r.method === "POST").handler;
+
+  const body = Buffer.from(
+    JSON.stringify({ object: "page", entry: [{ id: "page-1" }] }),
+  );
+  const sig = `sha256=${createHmac("sha256", "fb-secret").update(body).digest("hex")}`;
+  const res = makeRes();
+  await postHandler({ body, get: () => sig }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { received: true });
+  // The customer message is stored even though the reply queue failed; the
+  // `autoReplySchedulingPending` flag is what the worker recovers from.
+  assert.equal(ops.inserted.length, 1);
+  assert.equal(ops.notifications.length, 0);
 });

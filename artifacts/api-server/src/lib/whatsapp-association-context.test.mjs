@@ -20,21 +20,32 @@ mock.module("@workspace/db", {
   },
 });
 mock.module("@workspace/db/schema", {
-  namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: table("menaWhatsAppSenders") },
+  namedExports: {
+    menaWhatsAppMessages: {},
+    menaWhatsAppSenders: table("menaWhatsAppSenders"),
+  },
 });
 mock.module("drizzle-orm", {
   namedExports: {
-    and: () => null, eq: () => null, inArray: () => null, isNull: () => null,
+    and: () => null,
+    eq: () => null,
+    inArray: () => null,
+    isNull: () => null,
     isNotNull: () => null,
-    or: () => null, gte: () => null, lte: () => null, asc: () => null,
-    desc: () => null, sql: () => null, ne: () => null, notInArray: () => null,
+    or: () => null,
+    gte: () => null,
+    lte: () => null,
+    asc: () => null,
+    desc: () => null,
+    sql: () => null,
+    ne: () => null,
+    notInArray: () => null,
     exists: () => null,
   },
 });
 
-const { toWhatsAppSuggestionMessage } = await import(
-  "./whatsapp-association-context.ts"
-);
+const { toWhatsAppSuggestionMessage } =
+  await import("./whatsapp-association-context.ts");
 
 const AT = new Date("2026-12-09T10:00:00.000Z");
 
@@ -126,8 +137,12 @@ test("a sender with no alias is still made canonical, never dropped", () => {
   assert.equal(message.senderId, "phone:967777000001");
 
   // Both spellings of one human therefore arrive identical downstream.
-  const jid = toWhatsAppSuggestionMessage(row({ senderId: "967777000001@s.whatsapp.net" }));
-  const plain = toWhatsAppSuggestionMessage(row({ senderId: "+967 777 000 001" }));
+  const jid = toWhatsAppSuggestionMessage(
+    row({ senderId: "967777000001@s.whatsapp.net" }),
+  );
+  const plain = toWhatsAppSuggestionMessage(
+    row({ senderId: "+967 777 000 001" }),
+  );
   assert.equal(jid.senderId, plain.senderId);
 
   const missing = toWhatsAppSuggestionMessage(row({ senderId: null }));
@@ -154,7 +169,9 @@ test("scope fields are carried, because a DM must never become a product source"
   assert.equal(group.workspaceId, "ws");
   assert.equal(group.instanceName, "instance-a");
 
-  const direct = toWhatsAppSuggestionMessage(row({ groupId: null, groupJid: null }));
+  const direct = toWhatsAppSuggestionMessage(
+    row({ groupId: null, groupJid: null }),
+  );
   assert.equal(direct.groupId, null);
   assert.equal(direct.groupJid, null);
 });

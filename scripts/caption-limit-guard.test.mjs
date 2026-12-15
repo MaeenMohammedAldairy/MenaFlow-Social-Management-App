@@ -54,7 +54,9 @@ export function captionLimitIn(source) {
 
 test("both copies of the caption limit declare a usable number", () => {
   for (const relative of COPIES) {
-    const value = captionLimitIn(readFileSync(path.join(ROOT, relative), "utf8"));
+    const value = captionLimitIn(
+      readFileSync(path.join(ROOT, relative), "utf8"),
+    );
     assert.notEqual(
       value,
       null,
@@ -81,9 +83,18 @@ test("the server and the app agree on the caption limit", () => {
 // A guard is only worth its silence if it is checked against the shapes it
 // claims to read, and against its own rot.
 test("the scanner reads the declaration, aliases and all", () => {
-  assert.equal(captionLimitIn("export const INSTAGRAM_CAPTION_LIMIT = 2200;"), 2200);
-  assert.equal(captionLimitIn("export const INSTAGRAM_CAPTION_LIMIT=1_000;"), 1000);
-  assert.equal(captionLimitIn("// export const INSTAGRAM_CAPTION_LIMIT = 5;"), null);
+  assert.equal(
+    captionLimitIn("export const INSTAGRAM_CAPTION_LIMIT = 2200;"),
+    2200,
+  );
+  assert.equal(
+    captionLimitIn("export const INSTAGRAM_CAPTION_LIMIT=1_000;"),
+    1000,
+  );
+  assert.equal(
+    captionLimitIn("// export const INSTAGRAM_CAPTION_LIMIT = 5;"),
+    null,
+  );
   assert.equal(
     captionLimitIn("export const INSTAGRAM_CAPTION_LIMIT = MAX;"),
     null,

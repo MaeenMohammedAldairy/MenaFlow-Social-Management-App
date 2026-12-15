@@ -33,13 +33,18 @@ test("the app and the server agree on the expiry window", () => {
   const literal = "= 21 * 24 * 60 * 60 * 1000;";
   assert.ok(serverPolicy.includes(literal), "server window literal");
   assert.ok(
-    readFileSync(path.join(here, "whatsapp-media-failure-copy.ts"), "utf8").includes(literal),
+    readFileSync(
+      path.join(here, "whatsapp-media-failure-copy.ts"),
+      "utf8",
+    ).includes(literal),
     "mobile window literal",
   );
 });
 
 test("the expiry reason the server records is not retryable", () => {
-  const retryable = /function isRetryableMediaError[\s\S]*?\n}/.exec(serverDownload);
+  const retryable = /function isRetryableMediaError[\s\S]*?\n}/.exec(
+    serverDownload,
+  );
   assert.ok(retryable, "the retryable list exists");
   assert.ok(serverPolicy.includes('"WHATSAPP_MEDIA_EXPIRED_UPSTREAM"'));
   assert.ok(
@@ -89,7 +94,11 @@ test("an old message's failure says the media expired upstream", () => {
 
 test("an unknown send date never blames WhatsApp", () => {
   assert.equal(
-    describeMediaDownloadFailure({ downloadStatus: "failed", messageTimestamp: null, now }),
+    describeMediaDownloadFailure({
+      downloadStatus: "failed",
+      messageTimestamp: null,
+      now,
+    }),
     MEDIA_DOWNLOAD_FAILED_COPY,
   );
   assert.equal(

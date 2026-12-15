@@ -9,70 +9,101 @@ import {
 } from "./public-media-url.ts";
 
 test("uses the configured public media origin before the app domain", () => {
-  assert.equal(resolvePublicMediaBaseUrl({
-    configuredBase: "https://media.example.com/api",
-    expoPublicDomain: "app.example.com",
-  }), "https://media.example.com");
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://media.example.com/api",
+      expoPublicDomain: "app.example.com",
+    }),
+    "https://media.example.com",
+  );
 });
 
 test("uses a loopback request origin for local media previews even with a stale public URL", () => {
-  assert.equal(resolvePublicMediaBaseUrl({
-    configuredBase: "https://expired-tunnel.example.com",
-    requestOrigin: "http://localhost:5000",
-  }), "http://localhost:5000");
-  assert.equal(resolvePublicMediaBaseUrl({
-    configuredBase: "https://expired-tunnel.example.com",
-    requestOrigin: "http://127.0.0.1:8081",
-  }), "http://127.0.0.1:8081");
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://expired-tunnel.example.com",
+      requestOrigin: "http://localhost:5000",
+    }),
+    "http://localhost:5000",
+  );
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://expired-tunnel.example.com",
+      requestOrigin: "http://127.0.0.1:8081",
+    }),
+    "http://127.0.0.1:8081",
+  );
 });
 
 test("ignores non-loopback or malformed request origins", () => {
-  assert.equal(resolvePublicMediaBaseUrl({
-    configuredBase: "https://media.example.com",
-    requestOrigin: "https://attacker.example",
-  }), "https://media.example.com");
-  assert.equal(resolvePublicMediaBaseUrl({
-    configuredBase: "https://media.example.com",
-    requestOrigin: "not a URL",
-  }), "https://media.example.com");
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://media.example.com",
+      requestOrigin: "https://attacker.example",
+    }),
+    "https://media.example.com",
+  );
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://media.example.com",
+      requestOrigin: "not a URL",
+    }),
+    "https://media.example.com",
+  );
 });
 
 test("uses the public Expo application domain as a fallback", () => {
-  assert.equal(resolvePublicMediaBaseUrl({
-    expoPublicDomain: "app.example.com",
-  }), "https://app.example.com");
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      expoPublicDomain: "app.example.com",
+    }),
+    "https://app.example.com",
+  );
 });
 
 test("returns no origin when no publicly reachable host is configured", () => {
   assert.equal(resolvePublicMediaBaseUrl({}), null);
   assert.equal(resolvePublicMediaBaseUrl({ configuredBase: "  " }), null);
-  assert.equal(resolvePublicMediaBaseUrl({ expoPublicDomain: "localhost:5000" }), null);
+  assert.equal(
+    resolvePublicMediaBaseUrl({ expoPublicDomain: "localhost:5000" }),
+    null,
+  );
 });
 
 test("does not use app-domain fallbacks when production disallows them", () => {
-  assert.equal(resolvePublicMediaBaseUrl({
-    expoPublicDomain: "app.example.com",
-    allowDeploymentFallbacks: false,
-  }), null);
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      expoPublicDomain: "app.example.com",
+      allowDeploymentFallbacks: false,
+    }),
+    null,
+  );
 });
 
 test("rejects malformed configured public media origins", () => {
   assert.throws(
     () => resolvePublicMediaBaseUrl({ configuredBase: "not a valid origin" }),
-    (error) => error instanceof PublicMediaUrlError &&
+    (error) =>
+      error instanceof PublicMediaUrlError &&
       error.reason === "PUBLIC_MEDIA_BASE_URL_INVALID",
   );
 });
 
 test("rejects insecure public origins and credentials embedded in the URL", () => {
   assert.throws(
-    () => resolvePublicMediaBaseUrl({ configuredBase: "ftp://media.example.com" }),
-    (error) => error instanceof PublicMediaUrlError &&
+    () =>
+      resolvePublicMediaBaseUrl({ configuredBase: "ftp://media.example.com" }),
+    (error) =>
+      error instanceof PublicMediaUrlError &&
       error.reason === "PUBLIC_MEDIA_BASE_URL_INVALID",
   );
   assert.throws(
-    () => resolvePublicMediaBaseUrl({ configuredBase: "https://user:pass@media.example.com" }),
-    (error) => error instanceof PublicMediaUrlError &&
+    () =>
+      resolvePublicMediaBaseUrl({
+        configuredBase: "https://user:pass@media.example.com",
+      }),
+    (error) =>
+      error instanceof PublicMediaUrlError &&
       error.reason === "PUBLIC_MEDIA_BASE_URL_INVALID",
   );
 });
@@ -99,7 +130,10 @@ test("a signed media URL verifies only for its own id, variant and unexpired win
     assert.equal(verifySignedMediaRequest("media-1", expires, signature), true);
 
     // Another id under the same signature is refused.
-    assert.equal(verifySignedMediaRequest("media-2", expires, signature), false);
+    assert.equal(
+      verifySignedMediaRequest("media-2", expires, signature),
+      false,
+    );
     // A thumbnail requested with an original's signature is refused.
     assert.equal(
       verifySignedMediaRequest("media-1", expires, signature, "thumbnail"),
@@ -114,7 +148,10 @@ test("a signed media URL verifies only for its own id, variant and unexpired win
       ),
       false,
     );
-    assert.equal(verifySignedMediaRequest("media-1", "not-a-number", signature), false);
+    assert.equal(
+      verifySignedMediaRequest("media-1", "not-a-number", signature),
+      false,
+    );
 
     // Each variant is signed for itself.
     const thumbnail = new URL(
@@ -147,7 +184,8 @@ test("a signed media URL verifies only for its own id, variant and unexpired win
   } finally {
     if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = original.key;
-    if (original.base === undefined) delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    if (original.base === undefined)
+      delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
     else process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
     if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
   }
@@ -166,7 +204,9 @@ test("signed media verification accepts signatures from ENCRYPTION_KEY_PREVIOUS 
     process.env.ENCRYPTION_KEY = "old-encryption-key-during-rotation";
     delete process.env.ENCRYPTION_KEY_PREVIOUS;
 
-    const url = new URL(signedWhatsAppMediaUrl("media-rotate", false, "thumbnail"));
+    const url = new URL(
+      signedWhatsAppMediaUrl("media-rotate", false, "thumbnail"),
+    );
     const expires = url.searchParams.get("expires");
     const signature = url.searchParams.get("signature");
     assert.ok(expires && signature);
@@ -188,9 +228,11 @@ test("signed media verification accepts signatures from ENCRYPTION_KEY_PREVIOUS 
   } finally {
     if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = original.key;
-    if (original.previous === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (original.previous === undefined)
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
     else process.env.ENCRYPTION_KEY_PREVIOUS = original.previous;
-    if (original.base === undefined) delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    if (original.base === undefined)
+      delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
     else process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
     if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
   }
@@ -230,7 +272,8 @@ test("signed media URLs stay identical inside a 30-minute bucket and keep at lea
     Date.now = original.now;
     if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
     else process.env.ENCRYPTION_KEY = original.key;
-    if (original.base === undefined) delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    if (original.base === undefined)
+      delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
     else process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
     if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
   }

@@ -22,7 +22,9 @@ function createMockRes() {
       this.headers = headers;
     },
     end(payload = "") {
-      this.body = Buffer.isBuffer(payload) ? payload.toString("utf8") : String(payload);
+      this.body = Buffer.isBuffer(payload)
+        ? payload.toString("utf8")
+        : String(payload);
     },
   };
 }
@@ -63,8 +65,14 @@ test("parseRequestUrl guards malformed Host headers and bad percent encoding", (
 test("resolveStaticFilePath blocks traversal and sibling-prefix escapes", () => {
   const root = "/tmp/static-build";
   assert.equal(resolveStaticFilePath("/", root), null);
-  assert.equal(resolveStaticFilePath("/../etc/passwd", root), path.join(root, "etc/passwd"));
-  assert.equal(resolveStaticFilePath("../secret.txt", root), path.join(root, "secret.txt"));
+  assert.equal(
+    resolveStaticFilePath("/../etc/passwd", root),
+    path.join(root, "etc/passwd"),
+  );
+  assert.equal(
+    resolveStaticFilePath("../secret.txt", root),
+    path.join(root, "secret.txt"),
+  );
   assert.equal(
     resolveStaticFilePath("/assets/bundle.js", root),
     path.join(root, "assets/bundle.js"),
@@ -76,35 +84,48 @@ test("handleRequest escapes HTML, rejects bad encoding with 400, and serves stat
   t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
 
   mkdirSync(path.join(tempRoot, "ios"), { recursive: true });
-  writeFileSync(path.join(tempRoot, "ios", "manifest.json"), '{"id":"ios-manifest"}');
+  writeFileSync(
+    path.join(tempRoot, "ios", "manifest.json"),
+    '{"id":"ios-manifest"}',
+  );
   writeFileSync(path.join(tempRoot, "app.js"), "console.log('ok');");
 
   const template =
-    "<title>APP_NAME_PLACEHOLDER</title><a href=\"EXPS_URL_ATTRIBUTE_PLACEHOLDER\">open</a><script>const d=EXPS_URL_JSON_PLACEHOLDER;</script>";
+    '<title>APP_NAME_PLACEHOLDER</title><a href="EXPS_URL_ATTRIBUTE_PLACEHOLDER">open</a><script>const d=EXPS_URL_JSON_PLACEHOLDER;</script>';
 
   const badUrlRes = createMockRes();
-  handleRequest(
-    { url: "/%E0%A4%A", headers: {} },
-    badUrlRes,
-    { landingPageTemplate: template, appName: "MenaFlow", staticRoot: tempRoot, activeBasePath: "" },
-  );
+  handleRequest({ url: "/%E0%A4%A", headers: {} }, badUrlRes, {
+    landingPageTemplate: template,
+    appName: "MenaFlow",
+    staticRoot: tempRoot,
+    activeBasePath: "",
+  });
   assert.equal(badUrlRes.statusCode, 400);
 
   const landingRes = createMockRes();
-  handleRequest(
-    { url: "/", headers: { host: "example.com" } },
-    landingRes,
-    { landingPageTemplate: template, appName: "<MenaFlow & Co>", staticRoot: tempRoot, activeBasePath: "" },
-  );
+  handleRequest({ url: "/", headers: { host: "example.com" } }, landingRes, {
+    landingPageTemplate: template,
+    appName: "<MenaFlow & Co>",
+    staticRoot: tempRoot,
+    activeBasePath: "",
+  });
   assert.equal(landingRes.statusCode, 200);
   assert.match(landingRes.body, /&lt;MenaFlow &amp; Co&gt;/);
   assert.match(landingRes.body, /exps:\/\/example\.com/);
 
   const manifestRes = createMockRes();
   handleRequest(
-    { url: "/manifest", headers: { "expo-platform": "ios", host: "example.com" } },
+    {
+      url: "/manifest",
+      headers: { "expo-platform": "ios", host: "example.com" },
+    },
     manifestRes,
-    { landingPageTemplate: template, appName: "MenaFlow", staticRoot: tempRoot, activeBasePath: "" },
+    {
+      landingPageTemplate: template,
+      appName: "MenaFlow",
+      staticRoot: tempRoot,
+      activeBasePath: "",
+    },
   );
   assert.equal(manifestRes.statusCode, 200);
   assert.equal(manifestRes.body, '{"id":"ios-manifest"}');
@@ -113,8 +134,16 @@ test("handleRequest escapes HTML, rejects bad encoding with 400, and serves stat
   handleRequest(
     { url: "/app.js", headers: { host: "example.com" } },
     staticRes,
-    { landingPageTemplate: template, appName: "MenaFlow", staticRoot: tempRoot, activeBasePath: "" },
+    {
+      landingPageTemplate: template,
+      appName: "MenaFlow",
+      staticRoot: tempRoot,
+      activeBasePath: "",
+    },
   );
   assert.equal(staticRes.statusCode, 200);
-  assert.equal(staticRes.headers["content-type"], "application/javascript; charset=utf-8");
+  assert.equal(
+    staticRes.headers["content-type"],
+    "application/javascript; charset=utf-8",
+  );
 });

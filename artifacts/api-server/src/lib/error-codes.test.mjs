@@ -23,8 +23,14 @@ test("every registered code declares one of the four classes", () => {
   for (const code of codes) {
     const definition = errorDefinition(code);
     assert.ok(definition, code);
-    assert.ok(classes.includes(definition.class), `${code}: ${definition.class}`);
-    assert.ok(definition.httpStatus >= 200 && definition.httpStatus < 600, code);
+    assert.ok(
+      classes.includes(definition.class),
+      `${code}: ${definition.class}`,
+    );
+    assert.ok(
+      definition.httpStatus >= 200 && definition.httpStatus < 600,
+      code,
+    );
     assert.match(definition.messageKey, /^[a-z]+\.[a-z_]+$/, code);
   }
 });
@@ -75,13 +81,22 @@ test("retryable and unknown-outcome codes never collide", () => {
 });
 
 test("a registry-shaped code is recognized, with or without its suffix", () => {
-  assert.equal(stableErrorCode("SUBSCRIPTION_LIMIT_REACHED"), "SUBSCRIPTION_LIMIT_REACHED");
+  assert.equal(
+    stableErrorCode("SUBSCRIPTION_LIMIT_REACHED"),
+    "SUBSCRIPTION_LIMIT_REACHED",
+  );
   assert.equal(
     stableErrorCode("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"),
     "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
   );
-  assert.equal(stableErrorCode("  MISSING_AI_PROVIDER_KEY  "), "MISSING_AI_PROVIDER_KEY");
-  assert.equal(stableErrorCode("EVOLUTION_API_UNREACHABLE"), "EVOLUTION_API_UNREACHABLE");
+  assert.equal(
+    stableErrorCode("  MISSING_AI_PROVIDER_KEY  "),
+    "MISSING_AI_PROVIDER_KEY",
+  );
+  assert.equal(
+    stableErrorCode("EVOLUTION_API_UNREACHABLE"),
+    "EVOLUTION_API_UNREACHABLE",
+  );
 });
 
 test("prose, class names and empty values are not codes", () => {
@@ -113,7 +128,9 @@ test("limits that lift by themselves are the paused codes", () => {
   // A quota exhaustion arrives with the resource named; the bare prefix must
   // still be recognized.
   assert.equal(
-    classifyAutoReplyGenerationFailure("SUBSCRIPTION_LIMIT_REACHED:aiGenerations"),
+    classifyAutoReplyGenerationFailure(
+      "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
+    ),
     "skipped",
   );
 });
