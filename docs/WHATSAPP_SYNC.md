@@ -140,3 +140,27 @@ If messages appear stuck, verify the worker is running and check for
 `WhatsApp inbox delivery failed; retry scheduled`. The inbox is server-only;
 never expose its ciphertext or dump webhook bodies into diagnostics. Group
 history recovery is separate from this live inbox.
+
+### Association queue migration: baseline and acceptance criteria
+
+`whatsapp-product-extraction.ts` invokes the association pass before queuing
+extraction. The workspace rotation is not a per-message progress cursor.
+`whatsapp-association-auto-accept.ts` uses the 60-row constant twice: to select
+recent received rows and to trigger sender lookback. Archive filtering happens
+later. Reply peers and album siblings can extend the input beyond 60.
+
+For the planned queue, scope claims to workspace, connection and selected group
+(including selected parents). Exclude archive and deleted rows before claiming.
+Claim oldest first by effective timestamp, creation time and ID; restore newest
+first for sender cutoff calculation. Load context on both sides even for a
+short final batch. Only acknowledge claimed rows, not context. Distinguish a
+successful pass with zero links from a failed pass. Test 715 eligible rows
+(11 full batches + 55), an album spanning rows 60–61, and a late historical
+insert. Verify existing manual decisions survive retries and historical context
+alone does not trigger paid vision requests.
+
+With `WHATSAPP_ASSOCIATION_QUEUE=true`, set `WHATSAPP_ASSOCIATION_LIVE_AFTER`
+to a fixed UTC rollout timestamp ending in Z. Do not advance it on restart.
+Missing/unparseable cutoff means review only. Any historical message including
+context makes the entire pass suggestion-only and skips vision. Completion
+means evaluated, not accepted. This does not disable separate extraction jobs.
