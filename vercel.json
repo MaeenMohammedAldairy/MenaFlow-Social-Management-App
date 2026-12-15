@@ -30,7 +30,7 @@
       "destination": "/"
     },
     {
-      "source": "/((?!_expo/|assets/|api(?:/|$)|owner(?:/|$)|favicon\\.ico$|metadata\\.json$).*)",
+      "source": "/((?!_vercel/insights/|_expo/|assets/|api(?:/|$)|owner(?:/|$)|favicon\\.ico$|metadata\\.json$).*)",
       "destination": "/"
     }
   ],
