@@ -1309,8 +1309,22 @@ export const ActivateMetaWebhookSubscriptionsResponse = zod.object({
 
 
 /**
- * @summary Get all posts for the current owner
+ * @summary Get posts for the current workspace (bounded pagination)
  */
+export const getPostsQueryLimitDefault = 200;
+export const getPostsQueryLimitMin = 1;
+export const getPostsQueryLimitMax = 500;
+
+export const getPostsQueryOffsetDefault = 0;
+export const getPostsQueryOffsetMin = 0;
+
+
+
+export const GetPostsQueryParams = zod.object({
+  "limit": zod.coerce.number().int().min(getPostsQueryLimitMin).max(getPostsQueryLimitMax).default(getPostsQueryLimitDefault).describe('Maximum number of posts to return (default 200, max 500)'),
+  "offset": zod.coerce.number().int().min(getPostsQueryOffsetMin).default(getPostsQueryOffsetDefault).describe('Number of posts to skip before returning results (default 0)')
+})
+
 export const GetPostsResponseItem = zod.object({
   "id": zod.string(),
   "title": zod.string(),

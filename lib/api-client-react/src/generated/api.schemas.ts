@@ -4668,6 +4668,20 @@ export const GetWhatsAppProductExtractionsSenderRole = {
   unknown: 'unknown',
 } as const;
 
+export type GetPostsParams = {
+  /**
+   * Maximum number of posts to return (default 200, max 500)
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * Number of posts to skip before returning results (default 0)
+   * @minimum 0
+   */
+  offset?: number;
+};
+
 export type GetPostsPageParams = {
   /**
    * @minimum 1
