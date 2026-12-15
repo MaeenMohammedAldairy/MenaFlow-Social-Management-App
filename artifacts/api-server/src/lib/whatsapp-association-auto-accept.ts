@@ -67,10 +67,13 @@ const GROUP_CURSOR_WORKSPACE_LIMIT = 10_000;
 // The SQL page cursor rotates groups, but a page of <=20 always used to
 // spend the AI budget on its first few groups. Resume at the first denied
 // group next time this page is visited (even for multi-page workspaces).
-const visionResume = new Map<string,string>();
+const visionResume = new Map<string, string>();
 // In fast mode four scans share the old minute's allowance. This is only a
 // local pacing guard; billing and UTC day limits remain transactional.
-const fastWindows = new Map<string,{expires:number;budget:{remainingCalls:number}}>();
+const fastWindows = new Map<
+  string,
+  { expires: number; budget: { remainingCalls: number } }
+>();
 /** A group that fails on every pass is reported, not re-reported per pass. */
 const groupFailureThrottle = createLogThrottle(5 * 60_000);
 
@@ -97,8 +100,12 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
   workspaceId: string,
   options?: { skipVisionModelCalls?: boolean },
 ): Promise<WhatsAppAssociationAutoAcceptResult> {
-  const rolloutGroups = new Set((process.env.WHATSAPP_ASSOCIATION_QUEUE_GROUPS ?? "")
-    .split(",").map(id => id.trim()).filter(Boolean));
+  const rolloutGroups = new Set(
+    (process.env.WHATSAPP_ASSOCIATION_QUEUE_GROUPS ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
   const cursor = groupCursors.get(workspaceId);
   // Page actual groups, not selections: a selected community may include an
   // announcement child. DISTINCT prevents a child selected both directly and
@@ -182,21 +189,38 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
   let visionBudgetInitialized = Boolean(options?.skipVisionModelCalls);
   const pageKey = `${workspaceId}\0${selections[0]?.id}`;
   const resume = visionResume.get(pageKey);
-  const index = selections.findIndex(row => row.id === resume);
-  if (index > 0) selections.push(...selections.splice(0,index));
-  if (visionMode !== "off" && !options?.skipVisionModelCalls && selections.length > 1) {
+  const index = selections.findIndex((row) => row.id === resume);
+  if (index > 0) selections.push(...selections.splice(0, index));
+  if (
+    visionMode !== "off" &&
+    !options?.skipVisionModelCalls &&
+    selections.length > 1
+  ) {
     // Prioritize fresh uploads after the reserved rotation slot, never
     // changing selection or author scope, or scanning historical messages.
-    const fresh = await db.select({groupId:menaWhatsAppMessages.groupId})
-      .from(menaWhatsAppMessages).where(and(
-        eq(menaWhatsAppMessages.workspaceId,workspaceId),
-        inArray(menaWhatsAppMessages.groupId,selections.map(row=>row.id)),
-        eq(menaWhatsAppMessages.messageStatus,"received"),
-        eq(menaWhatsAppMessages.mediaAvailable,true),
-        gt(menaWhatsAppMessages.createdAt,new Date(Date.now()-600_000)),
-      )).orderBy(desc(menaWhatsAppMessages.createdAt)).limit(120);
-    const priority = new Set(fresh.map(row=>row.groupId));
-    selections.sort((a,b) => Number(b.id===resume)-Number(a.id===resume) || Number(priority.has(b.id))-Number(priority.has(a.id)));
+    const fresh = await db
+      .select({ groupId: menaWhatsAppMessages.groupId })
+      .from(menaWhatsAppMessages)
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, workspaceId),
+          inArray(
+            menaWhatsAppMessages.groupId,
+            selections.map((row) => row.id),
+          ),
+          eq(menaWhatsAppMessages.messageStatus, "received"),
+          eq(menaWhatsAppMessages.mediaAvailable, true),
+          gt(menaWhatsAppMessages.createdAt, new Date(Date.now() - 600_000)),
+        ),
+      )
+      .orderBy(desc(menaWhatsAppMessages.createdAt))
+      .limit(120);
+    const priority = new Set(fresh.map((row) => row.groupId));
+    selections.sort(
+      (a, b) =>
+        Number(b.id === resume) - Number(a.id === resume) ||
+        Number(priority.has(b.id)) - Number(priority.has(a.id)),
+    );
     visionResume.delete(pageKey);
   }
   for (const selection of selections) {
@@ -206,32 +230,47 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
     const linkAutomation: "auto" | "suggest" | "manual" =
       selection.linkAutomation === "manual"
         ? "manual"
-        : selection.linkAutomation === "suggest" || !allowsAutomaticGrouping({
-            workspaceId, instanceName: selection.instanceName, groupId,
-          })
+        : selection.linkAutomation === "suggest" ||
+            !allowsAutomaticGrouping({
+              workspaceId,
+              instanceName: selection.instanceName,
+              groupId,
+            })
           ? "suggest"
           : "auto";
     if (linkAutomation === "manual") continue;
-    const token = process.env.WHATSAPP_ASSOCIATION_QUEUE === "true" &&
-      (!rolloutGroups.size || rolloutGroups.has(groupId)) && visionMode !== "shadow"
-      ? crypto.randomUUID() : null;
+    const token =
+      process.env.WHATSAPP_ASSOCIATION_QUEUE === "true" &&
+      (!rolloutGroups.size || rolloutGroups.has(groupId)) &&
+      visionMode !== "shadow"
+        ? crypto.randomUUID()
+        : null;
     try {
-      const claimed = token ? (await db.execute<{ id: string }>(sql`
+      const claimed = token
+        ? (
+            await db.execute<{ id: string }>(sql`
         SELECT id FROM public.claim_whatsapp_associations(
           ${workspaceId}, ${selection.instanceName}, ${groupId}, ${token}::uuid)
-      `)).rows.map(row => row.id) : null;
+      `)
+          ).rows.map((row) => row.id)
+        : null;
       if (claimed && !claimed.length) continue;
       let pendingIds = new Set<string>();
       const complete = async () => {
         if (!token || !claimed) return;
-        const ready = claimed.filter(id => !pendingIds.has(id));
-        if (ready.length) await db.execute(sql`
+        const ready = claimed.filter((id) => !pendingIds.has(id));
+        if (ready.length)
+          await db.execute(sql`
           UPDATE public.mena_whatsapp_association_queue
           SET status='completed', completed_at=now(), updated_at=now(),
               claim_token=NULL, lease_until=NULL, last_error=NULL
           WHERE claim_token=${token}::uuid AND lease_until>now()
-            AND message_id IN (${sql.join(ready.map(id => sql`${id}`), sql`, `)})`);
-        if (pendingIds.size) await db.execute(sql`
+            AND message_id IN (${sql.join(
+              ready.map((id) => sql`${id}`),
+              sql`, `,
+            )})`);
+        if (pendingIds.size)
+          await db.execute(sql`
           SELECT public.defer_whatsapp_associations(${token}::uuid, true)`);
       };
       const recent = await db
@@ -240,7 +279,9 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         .where(
           and(
             claimed ? inArray(menaWhatsAppMessages.id, claimed) : undefined,
-            claimed ? sql`${menaWhatsAppMessages.source} <> 'archive'` : undefined,
+            claimed
+              ? sql`${menaWhatsAppMessages.source} <> 'archive'`
+              : undefined,
             eq(menaWhatsAppMessages.workspaceId, workspaceId),
             eq(menaWhatsAppMessages.instanceName, selection.instanceName),
             eq(menaWhatsAppMessages.groupId, groupId),
@@ -255,7 +296,8 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
           desc(menaWhatsAppMessages.id),
         )
         .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW);
-      if (claimed && recent.length !== claimed.length) throw new Error("Association scope changed");
+      if (claimed && recent.length !== claimed.length)
+        throw new Error("Association scope changed");
       // The recency window picks the working set; an explicit reply to (or from)
       // an older message is still a fact about the conversation, so the reply
       // peers inside the group are read regardless of age — exactly what the
@@ -278,9 +320,10 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         const neighbors = await db.execute<{ id: string }>(sql`
           SELECT DISTINCT n.id FROM public.mena_whatsapp_messages a
           CROSS JOIN LATERAL (
-            ${sql.join([true, false].map(before => {
-              const direction = before ? sql`DESC` : sql`ASC`;
-              return sql`(SELECT m.id FROM public.mena_whatsapp_messages m
+            ${sql.join(
+              [true, false].map((before) => {
+                const direction = before ? sql`DESC` : sql`ASC`;
+                return sql`(SELECT m.id FROM public.mena_whatsapp_messages m
                 WHERE m.workspace_id=a.workspace_id AND m.instance_name=a.instance_name
                   AND m.group_id=a.group_id AND m.sender_id=a.sender_id
                   AND m.message_status='received' AND m.source <> 'archive'
@@ -292,18 +335,32 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
                     (coalesce(a.message_timestamp,a.created_at),a.created_at,a.id)
                 ORDER BY coalesce(m.message_timestamp,m.created_at) ${direction},
                   m.created_at ${direction},m.id ${direction} LIMIT 8)`;
-            }), sql` UNION ALL `)}
+              }),
+              sql` UNION ALL `,
+            )}
           ) n WHERE a.workspace_id=${workspaceId} AND a.instance_name=${selection.instanceName}
-            AND a.group_id=${groupId} AND a.id IN (${sql.join(claimed.map(id => sql`${id}`), sql`, `)})`);
-        const extra = neighbors.rows.map(row => row.id).filter(id => !recentIds.has(id));
-        if (extra.length) rows.push(...await db.select(SUGGESTION_CONTEXT_PROJECTION)
-          .from(menaWhatsAppMessages).where(and(
-            eq(menaWhatsAppMessages.workspaceId, workspaceId),
-            eq(menaWhatsAppMessages.instanceName, selection.instanceName),
-            eq(menaWhatsAppMessages.groupId, groupId),
-            eq(menaWhatsAppMessages.messageStatus, "received"),
-            inArray(menaWhatsAppMessages.id, extra),
-          )));
+            AND a.group_id=${groupId} AND a.id IN (${sql.join(
+              claimed.map((id) => sql`${id}`),
+              sql`, `,
+            )})`);
+        const extra = neighbors.rows
+          .map((row) => row.id)
+          .filter((id) => !recentIds.has(id));
+        if (extra.length)
+          rows.push(
+            ...(await db
+              .select(SUGGESTION_CONTEXT_PROJECTION)
+              .from(menaWhatsAppMessages)
+              .where(
+                and(
+                  eq(menaWhatsAppMessages.workspaceId, workspaceId),
+                  eq(menaWhatsAppMessages.instanceName, selection.instanceName),
+                  eq(menaWhatsAppMessages.groupId, groupId),
+                  eq(menaWhatsAppMessages.messageStatus, "received"),
+                  inArray(menaWhatsAppMessages.id, extra),
+                ),
+              )),
+          );
       }
       const senderCutoffs = new Map<string, number>();
       for (const row of recent) {
@@ -314,7 +371,8 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         if (sender) senderCutoffs.set(sender, timeOf(row) - 2 * 60 * 60_000);
       }
       if (
-        !claimed && recent.length === WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW &&
+        !claimed &&
+        recent.length === WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW &&
         senderCutoffs.size
       ) {
         const ids = [
@@ -403,20 +461,27 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         ),
         getWhatsAppSenderPolicies(workspaceId, selection.instanceName, groupId),
       ]);
-      const windowMessages = rows.filter(row => row.source !== "archive").map((message) =>
-        toWhatsAppSuggestionMessage(
-          {
-            ...message,
-            groupJid: message.groupJid ?? null,
-          },
-          windowMediaSummaries.get(message.id) ??
-            EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
-          senderAliases,
-        ),
-      );
+      const windowMessages = rows
+        .filter((row) => row.source !== "archive")
+        .map((message) =>
+          toWhatsAppSuggestionMessage(
+            {
+              ...message,
+              groupJid: message.groupJid ?? null,
+            },
+            windowMediaSummaries.get(message.id) ??
+              EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+            senderAliases,
+          ),
+        );
       if (token) {
-        pendingIds = new Set(windowMessages.filter(m => recentIds.has(m.id) &&
-          (m.pendingMediaCount ?? 0) > 0).map(m => m.id));
+        pendingIds = new Set(
+          windowMessages
+            .filter(
+              (m) => recentIds.has(m.id) && (m.pendingMediaCount ?? 0) > 0,
+            )
+            .map((m) => m.id),
+        );
       }
       const peerMessages = (
         await loadExplicitReplyPeerRows(
@@ -443,9 +508,12 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         | undefined;
       // Review only: no new automatic edges, extraction side effects or vision
       // calls for backfill, including older replies outside the claimed page.
-      const historical = !!claimed && reviewHistoricalBatch(
-        messages, process.env.WHATSAPP_ASSOCIATION_LIVE_AFTER,
-      );
+      const historical =
+        !!claimed &&
+        reviewHistoricalBatch(
+          messages,
+          process.env.WHATSAPP_ASSOCIATION_LIVE_AFTER,
+        );
       if (claimed) {
         for (const peer of peerMessages) contextOnlyIds.add(peer.id);
       }
@@ -467,40 +535,54 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
                 visionBudget = window.budget;
               } else {
                 if (fastWindows.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
-                  for (const [id,slot] of fastWindows) if (slot.expires <= now) fastWindows.delete(id);
+                  for (const [id, slot] of fastWindows)
+                    if (slot.expires <= now) fastWindows.delete(id);
                 }
                 if (fastWindows.size < GROUP_CURSOR_WORKSPACE_LIMIT) {
-                  visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
-                  fastWindows.set(workspaceId,{expires:now+60_000,budget:visionBudget});
+                  visionBudget.remainingCalls =
+                    WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+                  fastWindows.set(workspaceId, {
+                    expires: now + 60_000,
+                    budget: visionBudget,
+                  });
                 }
               }
             } else {
-              visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+              visionBudget.remainingCalls =
+                WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
             }
             visionBudgetInitialized = true;
           }
-          if (!options?.skipVisionModelCalls && visionBudget.remainingCalls === 0 &&
-              !visionResume.has(pageKey) && messages.some(m => m.mediaAvailable && !contextOnlyIds.has(m.id))) {
+          if (
+            !options?.skipVisionModelCalls &&
+            visionBudget.remainingCalls === 0 &&
+            !visionResume.has(pageKey) &&
+            messages.some((m) => m.mediaAvailable && !contextOnlyIds.has(m.id))
+          ) {
             if (visionResume.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
               const oldest = visionResume.keys().next().value;
               if (oldest !== undefined) visionResume.delete(oldest);
             }
-            visionResume.set(pageKey,selection.id);
+            visionResume.set(pageKey, selection.id);
           }
           const visionResult = await runWhatsAppVisionGroupingForGroup({
             workspaceId,
             instanceName: selection.instanceName,
             groupId,
             messages,
-            cacheOnlyIds: claimed ? new Set(messages.filter(m => !recentIds.has(m.id)).map(m => m.id)) : new Set(
-              rows
-                .filter(
-                  (m) =>
-                    contextOnlyIds.has(m.id) &&
-                    (!m.mediaGroupId || !albumIds.includes(m.mediaGroupId)),
+            cacheOnlyIds: claimed
+              ? new Set(
+                  messages.filter((m) => !recentIds.has(m.id)).map((m) => m.id),
                 )
-                .map((m) => m.id),
-            ),
+              : new Set(
+                  rows
+                    .filter(
+                      (m) =>
+                        contextOnlyIds.has(m.id) &&
+                        (!m.mediaGroupId || !albumIds.includes(m.mediaGroupId)),
+                    )
+                    .map((m) => m.id),
+                ),
             mode: visionMode,
             linkAutomation,
             budget: visionBudget,
@@ -561,10 +643,15 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
     } catch (error) {
       if (token) {
         try {
-          await db.execute(sql`SELECT public.defer_whatsapp_associations(${token}::uuid, false)`);
+          await db.execute(
+            sql`SELECT public.defer_whatsapp_associations(${token}::uuid, false)`,
+          );
         } catch (retryError) {
           // If the database is down, lease expiry recovers this claim.
-          logger.warn({ retryError, groupId }, "WHATSAPP_ASSOCIATION_DEFER_FAILED");
+          logger.warn(
+            { retryError, groupId },
+            "WHATSAPP_ASSOCIATION_DEFER_FAILED",
+          );
         }
       }
       // The group is still there on the next pass and fails the same way; its

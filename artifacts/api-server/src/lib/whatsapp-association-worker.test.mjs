@@ -1,5 +1,4 @@
 import { mock } from "node:test";
-import { drizzle } from "drizzle-orm/pglite";
 import { getTableColumns } from "drizzle-orm";
 import {
   pgTable,
@@ -22,6 +21,7 @@ test("worker claims one page and includes adjacent historical context without co
     return t.skip("PGlite not installed");
   }
   const { PGlite } = await import(pkg);
+  const { drizzle } = await import("drizzle-orm/pglite");
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(`create role anon; create role authenticated; create role service_role;
