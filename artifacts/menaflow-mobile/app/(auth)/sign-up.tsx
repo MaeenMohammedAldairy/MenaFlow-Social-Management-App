@@ -40,6 +40,7 @@ import {
   resolveSignUpIdentityMode,
   signUpNameCopy,
 } from "@/lib/signup-identity";
+import { posthog } from "@/lib/posthog";
 import {
   RESEND_COOLDOWN_MS,
   canResendAt,
@@ -218,6 +219,8 @@ export default function SignUpScreen() {
             "تم تأكيد بريدك لكن تعذر فتح الجلسة. سجّل الدخول بحسابك الجديد للمتابعة.",
           ),
         );
+      } else {
+        posthog?.capture("user_signed_up", { method: "email" });
       }
     } catch (error) {
       setErrorMessage(
@@ -423,6 +426,8 @@ export default function SignUpScreen() {
               "تعذر تفعيل الجلسة الجديدة. حاول مرة أخرى.",
             ),
           );
+        } else {
+          posthog?.capture("user_signed_up", { method: "oauth" });
         }
         return;
       }

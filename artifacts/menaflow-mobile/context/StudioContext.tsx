@@ -27,6 +27,7 @@ import {
   legacyStudioStorageKey,
 } from '@/lib/studio-storage-key';
 import { parseStoredStudioState } from '@/lib/studio-storage-state';
+import { posthog } from '@/lib/posthog';
 
 export type Channel = 'instagram' | 'facebook' | 'whatsapp';
 export type PostStatus = 'draft' | 'review' | 'approved' | 'scheduled' | 'publishing' | 'published' | 'failed';
@@ -671,6 +672,12 @@ export function StudioProvider({
           mediaUrls: post.mediaUrls,
           ...(post.scheduledAt ? { scheduledAt: post.scheduledAt } : {}),
         });
+        posthog?.capture('post_created', {
+          status: createStatus === 'approved' ? 'review' : createStatus,
+          channels: post.channels,
+          media_count: post.mediaUrls?.length ?? 0,
+          ai_generated: post.metadata?.aiGenerated === true,
+        });
         if (saved && saved.id) {
           commit((current) => ({
             ...current,
@@ -773,6 +780,22 @@ export function StudioProvider({
         channels: selectedChannels,
         ...(retryUncertain === undefined ? {} : { retryUncertain }),
       });
+      posthog?.capture('post_published', {
+        channels: selectedChannels,
+        resulting_status: payload.post.status,
+        is_retry: retryUncertain === true,
+      });
+      if (payload.post.status === 'failed') {
+        posthog?.logger.warn('post publish finished with failed status', {
+          channels: selectedChannels,
+          is_retry: retryUncertain === true,
+        });
+      } else {
+        posthog?.logger.info('post publish finished', {
+          channels: selectedChannels,
+          resulting_status: payload.post.status,
+        });
+      }
       commit((current) => ({
         ...current,
         posts: current.posts.map((post) =>
@@ -816,7 +839,11 @@ export function StudioProvider({
 
       try {
         await apiDeletePost(id);
+        posthog?.capture('post_deleted', { status: deletedPost?.status });
       } catch (error) {
+        posthog?.logger.error('post delete failed, restoring post locally', {
+          status: deletedPost?.status ?? 'unknown',
+        });
         // Rollback: restore the post that failed to delete on the server
         if (deletedPost !== undefined) {
           const restored = deletedPost;

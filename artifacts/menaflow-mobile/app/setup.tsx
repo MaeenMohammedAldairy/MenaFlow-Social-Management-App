@@ -54,6 +54,7 @@ import {
 } from "@/lib/setup-flow";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { markSetupCompleted } from "@/lib/setup-reminders";
+import { posthog } from "@/lib/posthog";
 import { isSourceConnected, type SourceKey } from "@/lib/sources-status";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import { getCountries, type CountryCode } from "libphonenumber-js";
@@ -352,6 +353,9 @@ function AuthenticatedSetup() {
       return current;
     },
     onSuccess: (next) => {
+      posthog?.capture("onboarding_completed", {
+        social_accounts_completed: Boolean(next.socialAccountsCompleted),
+      });
       queryClient.setQueryData(onboardingKey, next);
       setFormError(null);
       setStep("success");

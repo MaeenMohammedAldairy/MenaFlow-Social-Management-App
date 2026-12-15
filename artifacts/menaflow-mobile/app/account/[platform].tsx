@@ -36,6 +36,7 @@ import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { posthog } from "@/lib/posthog";
 
 const platforms: Record<
   AccountPlatform,
@@ -248,6 +249,7 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
     try {
       if (platform === "whatsapp") await deleteWhatsAppConnection();
       else await deleteMetaConnectionForPlatform(platform);
+      posthog?.capture("social_account_disconnected", { platform });
       await queryClient.invalidateQueries();
       router.replace(manageAccountsHref);
     } catch (error) {
