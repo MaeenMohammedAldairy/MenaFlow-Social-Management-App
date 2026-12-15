@@ -94,6 +94,8 @@ test("the policy states facts the code actually implements", async () => {
   const { body } = await get("/api/legal/privacy");
   // meta-token-crypto.ts uses aes-256-gcm.
   assert.match(body, /AES-256-GCM/);
-  // No analytics SDK is installed anywhere in the app or server.
-  assert.match(body, /لا نستخدم أي SDK تحليلات/);
+  // Product analytics is opt-in (PostHog, disabled without a key) and the
+  // policy must name it instead of claiming no analytics exists.
+  assert.match(body, /PostHog/);
+  assert.match(body, /معطّلة تماماً ما لم يضبط المشغّل مفتاح PostHog/);
 });

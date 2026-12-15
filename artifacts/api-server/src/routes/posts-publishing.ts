@@ -31,6 +31,7 @@ import { STALE_PUBLISHING_AFTER_MS } from "../lib/post-publish-recovery.ts";
 import { logger } from "../lib/logger.ts";
 
 import { makePostActivityEvent } from "../lib/post-activity.ts";
+import { capturePostHogEvent, MenaFlowEvent } from "../lib/posthog.ts";
 
 const router: IRouter = Router();
 import { postReadinessIssueForRow, responseForRow } from "./posts-domain.ts";
@@ -389,6 +390,13 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       });
       return;
     }
+    // PostHog funnel event (opt-in, fire-and-forget, never blocks the reply).
+    void capturePostHogEvent(MenaFlowEvent.POST_PUBLISH_COMPLETED, ownerId, {
+      workspace_id: workspaceId,
+      channel_count: channels.length,
+      channels: channels.join(","),
+      success: outcome.status === "published",
+    });
     res.json({
       success: outcome.status === "published",
       results: outcome.publishResults,
