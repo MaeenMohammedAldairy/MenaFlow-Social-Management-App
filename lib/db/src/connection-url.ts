@@ -24,8 +24,9 @@ export function parseDatabaseUrl(value: string): URL {
   if (!value || !value.trim()) {
     throw new Error("DATABASE_URL must be set. Did you forget to provision a database?");
   }
+  let parsed: URL;
   try {
-    return new URL(value);
+    parsed = new URL(value);
   } catch {
     throw new Error(
       "DATABASE_URL is not a valid URL. If the password contains special " +
@@ -36,6 +37,12 @@ export function parseDatabaseUrl(value: string): URL {
         "it contains the database password.",
     );
   }
+  if (!/^postgres(ql)?:$/i.test(parsed.protocol)) {
+    throw new Error(
+      "DATABASE_URL must use the postgres:// or postgresql:// scheme.",
+    );
+  }
+  return parsed;
 }
 
 export function isSupabaseHost(hostname: string): boolean {
@@ -66,6 +73,13 @@ export function assertAllowedDatabaseUrl(
   if (!isSupabaseHost(url.hostname)) {
     throw new Error(
       "DATABASE_URL must point to Supabase; set MENA_ALLOW_LOCAL_DB=true only for a local development database.",
+    );
+  }
+  if (/(^|\.)pooler\.supabase\.com$/i.test(url.hostname) && url.port === "6543") {
+    throw new Error(
+      "DATABASE_URL must not use the Supabase transaction pooler on port 6543: " +
+        "session-level advisory locks (pg_try_advisory_lock) and the persistent pg pool " +
+        "require the session pooler on port 5432 or a direct connection.",
     );
   }
 }

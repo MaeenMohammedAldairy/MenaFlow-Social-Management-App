@@ -94,10 +94,13 @@ export function clampInboundWebhookEventQueryLimit(
  * adding nothing a reader can act on — the hundredth identical "event ignored"
  * row says exactly what the first one did.
  *
- * Refusals are never throttled: they are the rare, load-bearing rows, and a
- * burst of refused calls is precisely the moment an operator needs every one.
+ * Refusals use a much shorter interval (`DEFAULT_INBOUND_WEBHOOK_REJECTION_INTERVAL_MS`,
+ * default 5s) instead of bypassing throttling completely: an operator still sees
+ * ongoing misconfiguration within seconds, while an unauthenticated burst of invalid
+ * signatures cannot flood `mena_inbound_webhook_events` with a row per request.
  */
 export const DEFAULT_INBOUND_WEBHOOK_RECORD_INTERVAL_MS = 60_000;
+export const DEFAULT_INBOUND_WEBHOOK_REJECTION_INTERVAL_MS = 5_000;
 /** Below one second the throttle stops throttling and the volume returns. */
 export const MIN_INBOUND_WEBHOOK_RECORD_INTERVAL_MS = 1_000;
 
@@ -114,6 +117,16 @@ export function resolveInboundWebhookRecordIntervalMs(
   return positiveInteger(
     env.INBOUND_WEBHOOK_RECORD_INTERVAL_MS,
     DEFAULT_INBOUND_WEBHOOK_RECORD_INTERVAL_MS,
+    MIN_INBOUND_WEBHOOK_RECORD_INTERVAL_MS,
+  );
+}
+
+export function resolveInboundWebhookRejectionIntervalMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  return positiveInteger(
+    env.INBOUND_WEBHOOK_REJECTION_INTERVAL_MS,
+    DEFAULT_INBOUND_WEBHOOK_REJECTION_INTERVAL_MS,
     MIN_INBOUND_WEBHOOK_RECORD_INTERVAL_MS,
   );
 }
@@ -147,26 +160,27 @@ export function inboundWebhookThrottleKey(input: {
  * the interval testable without waiting for it.
  */
 export function shouldRecordInboundWebhookAttempt(input: {
-  /** True when the outcome is a refusal; refusals are always recorded. */
+  /** True when the outcome is a refusal; uses the shorter rejection interval. */
   rejection: boolean;
   key: string;
   now: number;
   intervalMs?: number;
+  rejectionIntervalMs?: number;
   lastRecorded: Map<string, number>;
 }): boolean {
-  if (input.rejection) {
-    input.lastRecorded.set(input.key, input.now);
-    return true;
-  }
-  const interval = input.intervalMs ?? resolveInboundWebhookRecordIntervalMs();
+  const interval = input.rejection
+    ? (input.rejectionIntervalMs ?? resolveInboundWebhookRejectionIntervalMs())
+    : (input.intervalMs ?? resolveInboundWebhookRecordIntervalMs());
   const previous = input.lastRecorded.get(input.key);
   if (previous !== undefined && input.now - previous < interval) {
     return false;
   }
-  // Clearing rather than evicting keeps this O(1) on the hot path. Losing the
-  // remembered timestamps only means the next attempt of each kind is recorded,
-  // which is the behaviour a fresh process already has.
-  if (input.lastRecorded.size >= INBOUND_WEBHOOK_THROTTLE_MAX_KEYS) {
+  // Clearing rather than evicting keeps this O(1) on the hot path and caps
+  // memory for both accepted and rejected keys.
+  if (
+    !input.lastRecorded.has(input.key) &&
+    input.lastRecorded.size >= INBOUND_WEBHOOK_THROTTLE_MAX_KEYS
+  ) {
     input.lastRecorded.clear();
   }
   input.lastRecorded.set(input.key, input.now);

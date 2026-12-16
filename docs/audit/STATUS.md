@@ -4,7 +4,12 @@
 في 2026-11-30 وسجل تاريخي فقط — تُقرأ عند الحاجة للتفاصيل، لكن هذه الصفحة هي
 المرجع المعتمد للحالة.
 
-**آخر إصلاح (2026-12-15):** دُمجت دفعة تحسينات من مراجعة المستودع الراجعة،
+**آخر إصلاح (2026-12-16):** نُفّذت دفعة تحسينات التدقيق (البنود #1–#22 **باستثناء البند #3 المؤجّل** الخاص بانعكاس حدود الخطة المجانية مقابل المدفوعة وحدود معدل مسارات الذكاء الاصطناعي):
+- **الأمان والوصول:** تقييد `resolveClerkPublishableKey` بقائمة المضيفين المسموح بها وتسريع `pk_test_`، احترام `trust proxy` وتحديد مخزن ردّ بروكسي Clerk بـ5 ميجابايت، منع منفذ مُجمّع المعاملات `:6543` في `connection-url.ts` و`.env.production.example`، إضافة حدود معدل في الذاكرة لـ`meta/webhook` و`worker-tick` ولوحة المالك (لتبقى متاحة عند تعطل القاعدة)، وتقييد معدل `workspace-export` ورفع وسائط المنتجات، وتقنين تسجيل رفض الويبهوكات بفاصل زمني وسقف مفاتيح، وفصل نطاق HMAC بين وسائط واتساب والمنتجات مع إزالة fallback غير المنطّق، وإخفاء `missingSchema` عن `/readyz` في الإنتاج، وتقييد اتصالات SSE في `/posts/events` (10/مساحة، 500 كلياً) وحماية الكتابة بعد الإغلاق، وعزل ترويسات `x-forwarded-*` في `serve.js` وحظر `.map` والبث غير المتزامن.
+- **الموثوقية والأداء والخصوصية:** إصلاح أولوية `OR` في `fetchInboundWebhookAttempts` لصفوف الويبهوك غير المنسوبة، إضافة `owner-alert-check.ts` لمراقبة التنبيهات الحرجة خارج قفل PostgreSQL الاستشاري ودعم Discord `{ content }` وفشل HTTP غير `2xx`، توحيد الإغلاق الآمن (`process-shutdown.ts`) وتمرير `assertProductionConfiguration()` و`resolveWorkerLockKey` للعامل المستقل، إضافة `runWithConcurrency` لتدفّق استعلامات `workspace-export` (مع `usageHistory`) و`owner/overview`، تمرير `AbortSignal` إلى مزوّدي الذكاء الاصطناعي وإطالة مهل الجوال (`45s`/`60s`)، تدوير تشفير Meta القديم ذي 3 أجزاء مع دعم النص الفارغ، وتصحيح إسناد الممثل (`operator:clerk:<id>`) ونطاق الجلسة (`read+subscription-write`)، وتحصين `db-backup.mjs` (طوابع UTC، فحص `isSameDatabase`، كتابة ذرية، وتنظيف الملفات المؤقتة عند الخروج)، وتفعيل تحليلات Vercel opt-in عبر `EXPO_PUBLIC_ENABLE_VERCEL_ANALYTICS` بعد الموافقة مع الإفصاح في سياسة الخصوصية.
+- **الاختبارات والبنية والتوثيق:** استبدال اختبارات PGlite في ربط واتساب بملفات `*.postgres.test.mjs` وإضافة اختبار PG لـ`inbound-delivery-log` (28 ملف PG إجمالاً) وتغطية `verify-pg-tap.mjs` لتخطي PGlite، إضافة اختبارات وحدة وتكامل مباشرة للمساعدات والمسارات الجديدة وصفحات `owner-console` (`App`/`Overview`/`AutoReplies`)، استخراج `whatsapp-group-workspace-types.ts` و`whatsapp-sync-lifecycle.ts` وتشديد `max-lines` في `eslint.config.mjs` (`3650` للواجهة، `2950` للخادم)، ضبط التبعيات و`eas.json`/`app.json` و`ci.yml`/`vercel.json`/`build.mjs` (إزالة `pino-pretty` في الإنتاج ودعم `--watch`) و`prettier-ratchet.test.mjs`، وتحديث الوثائق وحجب مرجع مشروع Supabase من السجل والاختبارات النشطة.
+
+**إصلاح سابق (2026-12-15):** دُمجت دفعة تحسينات من مراجعة المستودع الراجعة،
 وأهمها إغلاق ثغرة **الخطة المدفوعة بلا دفع**: `POST /api/subscription/plan` كان
 يمنح المالك `starter`/`growth` بحالة `active` وفترة تقويمة و`payment_provider =
 "self_service"` دون أي مزوّد أو قيد؛ اليوم يُرفض بدء فترة مدفوعة جديدة
@@ -176,11 +181,12 @@ workspace/attempt/lease، فعامل فقد عقده كان يستطيع الإ�
 | البوابة | النتيجة |
 |---|---|
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
-| `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
-| `pnpm test` (بلا خادم PG) | **2238 ناجح / 0 فاشل / 21 متخطّى** (من 2259 اختباراً) — ومع `MENAFLOW_REQUIRE_PG=true` على PG حقيقي: **2270 ناجح / 0 فاشل / 1 متخطّى** (من 2271) |
-| بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 20 PostgreSQL test files ran with 0 failures (2270 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` يطابق سلسلة الهجرات كاملة على قاعدة صفرية |
-| هجرات PostgreSQL — الحالة الحيّة | **مُطبَّقة** على مشروع MenaFlow (`qznbujvanjvkfxpehcbq`): `20261209211208_extraction_album_completion_reasons` ثم `20261209213944_extraction_album_member_deleted_reason` ثم `20261209214235_extraction_album_media_unknown_reason` ثم `20261209221926_extraction_album_orphan_reason` (2026-12-09). القيد `mena_whatsapp_product_extraction_job_reason_check` = **18 كوداً** و`convalidated = true` على 576 وظيفة، وكل كود جديد مُختبر بالقبول ثم التراجع (0 تسرّب) |
-| هجرات PostgreSQL (`supabase/migrations/`) | **82 ملف هجرة SQL** متتبّع (السجل الحيّ على المشروع = **82 نسخة**؛ كل نسخة لها ملف، وخمسة ملفات تحمل بادئة مختلفة عن نسختها الحيّة لأن Supabase يبصم بوقت الإنشاء — مذكورة صراحة في ترويسة كل ملف وفي `APPLIED_UNDER_ANOTHER_VERSION`)؛ `migration-history.test.mjs` يمنع أي انحراف جديد بين السجل والدليل |
+| `pnpm lint` | نظيف (0 أخطاء، 0 تحذيرات؛ يشمل `max-lines` بـ`3650` للواجهة و`2950` للخادم و`react-hooks`) |
+| `pnpm test` (بلا خادم PG) | **2724 ناجح / 0 فاشل / 31 متخطّى** (من 2755 اختباراً: 30 متخطّى مرتبط بـPostgreSQL + 1 لغياب عيّنات المراجعة المصدّرة؛ 0 تخطّي PGlite). تعذّر تشغيل اختبارات PG محلياً لعدم تثبيت `postgres`/`psql` في بيئة التنفيذ |
+| بوابة اختبارات PG (`verify-pg-tap.mjs`) | **28 ملف `*.postgres.test.mjs`** (تُتحقق بـ`MENAFLOW_REQUIRE_PG=true` في بيئة تحوي PostgreSQL؛ تم فحص صياغة الملفات الجديدة بـ`node --check`) |
+| هجرات PostgreSQL — الحالة الحيّة | **مُطبَّقة** على مشروع MenaFlow الإنتاجي (مرجع المشروع محجوب): آخر تثبيت موثّق يشمل قيود `mena_whatsapp_product_extraction_job_reason_check` (**18 كوداً** و`convalidated = true`)؛ لم تُعدَّل أي هجرة مطبّقة في دفعة 2026-12-16 |
+| هجرات PostgreSQL (`supabase/migrations/`) | **100 ملف هجرة SQL** متتبّع؛ `migration-history.test.mjs` يمنع أي انحراف جديد بين السجل والدليل |
+| العمال الخلفيون (`app-workers.ts`) | **32 عاملاً** مسجّلاً (بالإضافة إلى مؤقّت `owner-alert-check` خارج القفل الاستشاري) |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
 | البناء الكامل (`pnpm build`) | ناجح: خادم esbuild (`api-server`) + لوحة مالك Vite (`owner-console`) + تصدير Expo ويب غير هدّام إلى `dist/` |

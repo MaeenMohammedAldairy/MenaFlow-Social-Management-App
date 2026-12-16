@@ -170,12 +170,15 @@ function WhatsAppReplyContent({
     setSettingsNotice("");
     setTestReply("");
     try {
-      const result = await testWhatsAppAutoReply({
-        language: settings.language,
-        tone: settings.tone,
-        instructions: settings.instructions,
-        customerMessage: testMessage.trim(),
-      });
+      const result = await testWhatsAppAutoReply(
+        {
+          language: settings.language,
+          tone: settings.tone,
+          instructions: settings.instructions,
+          customerMessage: testMessage.trim(),
+        },
+        { timeoutMs: 45_000 },
+      );
       setTestReply(result.reply);
       setTestedSettings(settingsFingerprint(settings));
       setSettingsNotice(

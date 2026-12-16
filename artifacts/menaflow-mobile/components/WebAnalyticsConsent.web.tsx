@@ -6,7 +6,10 @@ import { useColors } from "@/hooks/useColors";
 import { resolvePostHogConfig } from "@/lib/analytics";
 import {
   analyticsPageUrl,
+  isVercelWebAnalyticsEnabled,
   parseWebAnalyticsConsent,
+  removeVercelWebAnalyticsScript,
+  VERCEL_WEB_ANALYTICS_SRC,
   WEB_ANALYTICS_CONSENT_KEY,
   webAnalyticsConfig,
   type WebAnalyticsConsent as Consent,
@@ -17,6 +20,8 @@ const config = resolvePostHogConfig({
   key: process.env.EXPO_PUBLIC_POSTHOG_KEY,
   host: process.env.EXPO_PUBLIC_POSTHOG_HOST,
 });
+const vercelEnabled = !__DEV__ && isVercelWebAnalyticsEnabled();
+const analyticsEnabled = config.enabled || vercelEnabled;
 
 function readConsent(): Consent {
   try {
@@ -40,7 +45,7 @@ export function WebAnalyticsConsent() {
   currentPath.current = pathname;
 
   useEffect(() => {
-    if (!config.enabled) return;
+    if (!analyticsEnabled) return;
     const next = readConsent();
     setConsent(next);
     setOpen(next === null);
@@ -51,6 +56,7 @@ export function WebAnalyticsConsent() {
       if (choice !== "accepted") {
         sdk.current?.opt_out_capturing();
         sdk.current?.stopSessionRecording();
+        removeVercelWebAnalyticsScript();
       }
       setConsent(choice);
       setOpen(choice === null);
@@ -60,8 +66,32 @@ export function WebAnalyticsConsent() {
       window.removeEventListener("storage", sync);
       sdk.current?.opt_out_capturing();
       sdk.current?.stopSessionRecording();
+      removeVercelWebAnalyticsScript();
     };
   }, []);
+
+  useEffect(() => {
+    if (!ready || !vercelEnabled) return;
+    if (consent !== "accepted") {
+      removeVercelWebAnalyticsScript();
+      return;
+    }
+    if (
+      typeof document === "undefined" ||
+      document.querySelector(`script[src="${VERCEL_WEB_ANALYTICS_SRC}"]`)
+    ) {
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = VERCEL_WEB_ANALYTICS_SRC;
+    script.defer = true;
+    document.head.appendChild(script);
+    return () => {
+      if (readConsent() !== "accepted") {
+        removeVercelWebAnalyticsScript();
+      }
+    };
+  }, [ready, consent]);
 
   useEffect(() => {
     if (!ready || consent !== "accepted" || !config.enabled) return;
@@ -106,13 +136,14 @@ export function WebAnalyticsConsent() {
     }
   }, [pathname, consent]);
 
-  if (!config.enabled || !ready) return null;
+  if (!analyticsEnabled || !ready) return null;
 
   const choose = (choice: Exclude<Consent, null>) => {
     // Withdraw synchronously, before persisting or updating React state.
     if (choice === "declined") {
       sdk.current?.opt_out_capturing();
       sdk.current?.stopSessionRecording();
+      removeVercelWebAnalyticsScript();
     }
     try {
       window.localStorage.setItem(WEB_ANALYTICS_CONSENT_KEY, choice);
@@ -122,6 +153,7 @@ export function WebAnalyticsConsent() {
     } catch {
       sdk.current?.opt_out_capturing();
       sdk.current?.stopSessionRecording();
+      removeVercelWebAnalyticsScript();
       setConsent(null);
       setError(
         "تعذر حفظ اختيارك في هذا المتصفح؛ التحليلات وتسجيل الجلسات متوقفان.",
@@ -144,10 +176,9 @@ export function WebAnalyticsConsent() {
             خصوصية تحليلات الويب
           </Text>
           <Text style={{ color: colors.foreground, textAlign: "right" }}>
-            بموافقتك نستخدم PostHog لقياس الزيارات وتسجيل تفاعلات جلسة الويب
-            لتحسين الخدمة. نحجب النصوص والمدخلات والوسائط، وقد يقلّ وضوح التسجيل.
-            اختيارك لهذا المتصفح فقط ويمكن تغييره في أي وقت. تحليلات المنتج
-            الأخرى منفصلة.
+            {config.enabled
+              ? `بموافقتك نستخدم PostHog${vercelEnabled ? " وVercel Web Analytics" : ""} لقياس الزيارات وتسجيل تفاعلات جلسة الويب لتحسين الخدمة. نحجب النصوص والمدخلات والوسائط، وقد يقلّ وضوح التسجيل. اختيارك لهذا المتصفح فقط ويمكن تغييره في أي وقت. تحليلات المنتج الأخرى منفصلة.`
+              : "بموافقتك نستخدم Vercel Web Analytics لقياس مشاهدات الصفحات فقط لتحسين الخدمة، من دون ملفات تعريف ارتباط إعلانية أو تسجيل جلسات. اختيارك لهذا المتصفح فقط ويمكن تغييره في أي وقت."}
           </Text>
           {error ? (
             <Text

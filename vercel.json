@@ -33,10 +33,5 @@
       "source": "/((?!_vercel/insights/|_expo/|assets/|api(?:/|$)|owner(?:/|$)|favicon\\.ico$|metadata\\.json$).*)",
       "destination": "/"
     }
-  ],
-  "git": {
-    "deploymentEnabled": {
-      "arena/1094e8be-menaflow-social-management-app": false
-    }
-  }
+  ]
 }

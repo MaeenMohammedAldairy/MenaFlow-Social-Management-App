@@ -163,11 +163,17 @@ test("9 - worker and create-draft share one resolver implementation", () => {
     "artifacts/api-server/src/lib/whatsapp-product-extraction.ts",
     "utf8",
   );
+  const maintenance = readFileSync(
+    "artifacts/api-server/src/lib/whatsapp-product-extraction-maintenance.ts",
+    "utf8",
+  );
   const draft = readFileSync(
     "artifacts/api-server/src/routes/product-extractions.ts",
     "utf8",
   );
-  const relink = worker.match(/resolveWhatsAppSourceMediaIds\(/g) ?? [];
+  const relink =
+    (worker + "\n" + maintenance).match(/resolveWhatsAppSourceMediaIds\(/g) ??
+    [];
   assert.ok(
     relink.length >= 2,
     "worker create + late-media relink must use the resolver",
@@ -184,14 +190,18 @@ test("9b - create-draft replay returns the existing product and relink shares th
     "artifacts/api-server/src/lib/whatsapp-product-extraction.ts",
     "utf8",
   );
+  const maintenance = readFileSync(
+    "artifacts/api-server/src/lib/whatsapp-product-extraction-maintenance.ts",
+    "utf8",
+  );
   assert.ok(
     draft.includes(
       'suggestion.status === "draft_created" && suggestion.productId',
     ),
   );
   assert.ok(worker.includes("relinkCompletedExtractionMedia"));
-  const relinkSection = worker.slice(
-    worker.indexOf("export async function relinkCompletedExtractionMedia"),
+  const relinkSection = maintenance.slice(
+    maintenance.indexOf("export async function relinkCompletedExtractionMedia"),
   );
   assert.equal(
     (

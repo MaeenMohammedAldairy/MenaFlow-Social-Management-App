@@ -3,6 +3,7 @@ import { getWhatsAppLinkReviewSummary } from "../lib/whatsapp-link-review-querie
 import { aiUsageBreakdown, entitlementsForRow, visionDailyBudget } from "../lib/entitlements.ts";
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter, type Request } from "express";
+import { ipKeyGenerator } from "express-rate-limit";
 import {
   and,
   count,
@@ -40,14 +41,17 @@ import {
 } from "@workspace/db";
 import { getAuth } from "@clerk/express";
 import { backgroundWorkerSnapshots } from "../lib/background-worker-loop";
-import { computeOwnerAlerts } from "../lib/owner-alerts";
-import { clientCrashSummary } from "../lib/client-error-reports.ts";
-import { createOwnerAlertNotifier } from "../lib/owner-alert-webhook.ts";
+import {
+  collectOwnerAlerts,
+  dispatchOwnerCriticalAlerts,
+} from "../lib/owner-alert-check.ts";
+import { runWithConcurrency } from "../lib/concurrency.ts";
 import { metaAutoReplyPausedCodes } from "../lib/meta-auto-reply";
 import {
   clampOwnerLimit,
   createAuthAttemptTracker,
   escapeLikePattern,
+  formatOwnerActor,
   ownerUsagePeriodKey,
   parseOwnerWindow,
   resolveOwnerConsoleAccess,
@@ -76,20 +80,15 @@ import { logger } from "../lib/logger";
  */
 const router: IRouter = Router();
 
-// Wired here rather than inside lib/owner-alert-webhook.ts so the lib stays
-// HTTP-free and testable; the singleton lives for the process lifetime so the
-// 10-minute throttle survives the console's 30-second polls.
-const notifyCriticalAlerts = createOwnerAlertNotifier({
-  fetchImpl: (url, init) => fetch(url, init),
-  log: { warn: (obj, msg) => logger.warn(obj, msg) },
-});
+const OVERVIEW_QUERY_CONCURRENCY = 4;
 
 const failedStatuses = ["failed", "unknown"] as const;
 
 const authAttempts = createAuthAttemptTracker();
 
 function authAttemptKey(req: Request): string {
-  return req.ip ?? "unknown";
+  const ip = req.ip?.trim();
+  return ip ? ipKeyGenerator(ip, 56) : "unknown";
 }
 
 /** Gate for every console request; also mounted on the session probe. */
@@ -118,13 +117,14 @@ router.use((req, res, next) => {
   }
   authAttempts.clear(key);
   res.locals["ownerMode"] = access.mode;
+  res.locals["ownerUserId"] = access.userId;
   next();
 });
 
-router.get("/session", (req, res) => {
+router.get("/session", (_req, res) => {
   res.json({
     mode: res.locals["ownerMode"],
-    scope: "read-only",
+    scope: "read+subscription-write",
     serverTime: new Date().toISOString(),
   });
 });
@@ -142,63 +142,7 @@ router.get("/session", (req, res) => {
  * check, which the plan adds separately.
  */
 router.get("/alerts", async (_req, res) => {
-  let databaseOk = false;
-  let schemaPresent = false;
-  try {
-    await db.execute(sql`select 1`);
-    databaseOk = true;
-    const result = await db.execute(sql`
-      SELECT count(*)::int AS present
-      FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_name = 'mena_workspaces'
-    `);
-    schemaPresent = Boolean((result.rows as { present?: number }[])[0]?.present);
-  } catch {
-    // databaseOk stays false and the rules report it once.
-  }
-
-  // A settled alert with no recipients is the one push failure every other
-  // probe calls healthy: the worker ran, Expo was never called, and the outbox
-  // says `sent`. Counted here so the banner can say it.
-  let pushAlertsWithoutRecipients = 0;
-  if (databaseOk && schemaPresent) {
-    try {
-      const empty = await db.execute(sql`
-        SELECT count(*)::int AS empty
-        FROM mena_push_notification_outbox
-        WHERE status IN ('sent', 'failed')
-          AND recipient_count = 0
-          AND created_at > now() - interval '24 hours'
-      `);
-      pushAlertsWithoutRecipients = intValue(
-        (empty.rows as { empty?: number }[])[0]?.empty,
-      );
-    } catch {
-      // A database without the outbox table reports nothing here; the schema
-      // rule already names the missing migrations.
-    }
-  }
-
-  // Client crash reports from the mobile error boundary. A table that has not
-  // been migrated yet reports nothing — the SCHEMA_BEHIND_MIGRATIONS path
-  // already names that as its own problem.
-  let clientCrashOccurrences24h = 0;
-  if (databaseOk && schemaPresent) {
-    try {
-      clientCrashOccurrences24h = (await clientCrashSummary(24)).occurrences;
-    } catch {
-      // Best effort: crash reporting diagnostics must not break the banner.
-    }
-  }
-
-  const alerts = computeOwnerAlerts({
-    databaseOk,
-    schemaPresent,
-    workers: backgroundWorkerSnapshots(),
-    pushAlertsWithoutRecipients,
-    clientCrashOccurrences24h,
-    env: process.env,
-  });
+  const alerts = await collectOwnerAlerts(process.env);
 
   res.json({
     generatedAt: new Date().toISOString(),
@@ -207,10 +151,16 @@ router.get("/alerts", async (_req, res) => {
     warnings: alerts.filter((entry) => entry.severity === "warning").length,
   });
   // Fire-and-forget: a webhook that hangs or fails must not delay or break
-  // the console response. The notifier throttles to one send per 10 minutes.
-  void notifyCriticalAlerts(alerts, process.env).catch((error: unknown) => {
-    logger.warn({ err: error }, "Critical owner alert webhook dispatch failed");
-  });
+  // the console response. The notifier throttles to one send per 10 minutes
+  // and also runs on the background timer in `lib/owner-alert-check.ts`.
+  void dispatchOwnerCriticalAlerts(alerts, process.env).catch(
+    (error: unknown) => {
+      logger.warn(
+        { err: error },
+        "Critical owner alert webhook dispatch failed",
+      );
+    },
+  );
 });
 
 function intValue(value: unknown): number {
@@ -245,35 +195,43 @@ router.get("/overview", async (_req, res) => {
     pushTokenHealth,
     pushOutboxHealth,
     pushReceiptHealth,
-  ] = await Promise.all([
-    db
-      .select({
-        total: count(),
-        last30: sql<number>`(count(*) filter (where ${workspaces.createdAt} >= ${since30d}))::int`,
-      })
-      .from(workspaces),
-    db
-      .select({ planId: workspaceSubscriptions.planId, total: count() })
-      .from(workspaceSubscriptions)
-      .groupBy(workspaceSubscriptions.planId),
-    db
-      .select({ status: workspaceSubscriptions.status, total: count() })
-      .from(workspaceSubscriptions)
-      .groupBy(workspaceSubscriptions.status),
-    db
-      .select({
-        aiGenerations: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.aiGenerations}), 0)::int`,
-        postsCreated: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.postsCreated}), 0)::int`,
-      })
-      .from(workspaceSubscriptionUsage)
-      .innerJoin(
-        workspaceSubscriptions,
-        eq(workspaceSubscriptionUsage.workspaceId, workspaceSubscriptions.workspaceId),
-      )
-      // Paid workspaces with an open billing period count into `billing:YYYY-MM-DD`;
-      // everyone else counts into the current UTC calendar month (same rule as
-      // `resolveEntitlements` and `mena_enforce_post_subscription_limit`).
-      .where(sql`${workspaceSubscriptionUsage.periodKey} = (
+  ] = await runWithConcurrency(
+    [
+      () =>
+        db
+          .select({
+            total: count(),
+            last30: sql<number>`(count(*) filter (where ${workspaces.createdAt} >= ${since30d}))::int`,
+          })
+          .from(workspaces),
+      () =>
+        db
+          .select({ planId: workspaceSubscriptions.planId, total: count() })
+          .from(workspaceSubscriptions)
+          .groupBy(workspaceSubscriptions.planId),
+      () =>
+        db
+          .select({ status: workspaceSubscriptions.status, total: count() })
+          .from(workspaceSubscriptions)
+          .groupBy(workspaceSubscriptions.status),
+      () =>
+        db
+          .select({
+            aiGenerations: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.aiGenerations}), 0)::int`,
+            postsCreated: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.postsCreated}), 0)::int`,
+          })
+          .from(workspaceSubscriptionUsage)
+          .innerJoin(
+            workspaceSubscriptions,
+            eq(
+              workspaceSubscriptionUsage.workspaceId,
+              workspaceSubscriptions.workspaceId,
+            ),
+          )
+          // Paid workspaces with an open billing period count into `billing:YYYY-MM-DD`;
+          // everyone else counts into the current UTC calendar month (same rule as
+          // `resolveEntitlements` and `mena_enforce_post_subscription_limit`).
+          .where(sql`${workspaceSubscriptionUsage.periodKey} = (
         case
           when ${workspaceSubscriptions.status} = 'active'
             and (${workspaceSubscriptions.currentPeriodEnd} is null or ${workspaceSubscriptions.currentPeriodEnd} > ${now})
@@ -283,99 +241,115 @@ router.get("/overview", async (_req, res) => {
           else ${periodKey}
         end
       )`),
-    db
-      .select({
-        total: count(),
-        autoReplyEnabled: sql<number>`(count(*) filter (where ${menaWhatsAppConnections.autoReplyEnabled}))::int`,
-      })
-      .from(menaWhatsAppConnections),
-    db
-      .select({
-        total: count(),
-        expired: sql<number>`(count(*) filter (where ${menaMetaConnections.accessTokenExpiresAt} is not null and ${menaMetaConnections.accessTokenExpiresAt} <= ${now}))::int`,
-      })
-      .from(menaMetaConnections),
-    db
-      .select({
-        total: count(),
-        last30: sql<number>`(count(*) filter (where ${menaOrders.createdAt} >= ${since30d}))::int`,
-      })
-      .from(menaOrders),
-    db
-      .select({ total: count() })
-      .from(menaMetaInboxItems)
-      .where(gte(menaMetaInboxItems.createdAt, since24h)),
-    db
-      .select({ total: count() })
-      .from(menaWhatsAppDirectMessages)
-      .where(
-        and(
-          eq(menaWhatsAppDirectMessages.direction, "inbound"),
-          gte(menaWhatsAppDirectMessages.createdAt, since24h),
-        ),
-      ),
-    db
-      .select({ status: menaWhatsAppAutoReplyEvents.status, total: count() })
-      .from(menaWhatsAppAutoReplyEvents)
-      .where(gte(menaWhatsAppAutoReplyEvents.createdAt, since24h))
-      .groupBy(menaWhatsAppAutoReplyEvents.status),
-    db
-      .select({ status: menaMetaAutoReplyJobs.status, total: count() })
-      .from(menaMetaAutoReplyJobs)
-      .where(gte(menaMetaAutoReplyJobs.createdAt, since24h))
-      .groupBy(menaMetaAutoReplyJobs.status),
-    db
-      .select({ total: count() })
-      .from(menaWhatsAppAutoReplyEvents)
-      .where(
-        and(
-          eq(menaWhatsAppAutoReplyEvents.status, "queued"),
-          lte(menaWhatsAppAutoReplyEvents.nextRunAt, now),
-        ),
-      ),
-    db
-      .select({ total: count() })
-      .from(menaMetaAutoReplyJobs)
-      .where(
-        and(
-          eq(menaMetaAutoReplyJobs.status, "queued"),
-          lte(menaMetaAutoReplyJobs.nextRunAt, now),
-        ),
-      ),
-    db
-      .select({
-        queued: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} in ('pending', 'processing', 'waiting_media', 'waiting_association')))::int`,
-        quotaPaused: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.reasonCode} = 'PAUSED_AI_QUOTA'))::int`,
-        failed24h: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} = 'failed' and ${whatsappProductExtractionJobs.updatedAt} >= ${since24h}))::int`,
-        completed24h: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} in ('complete', 'review') and ${whatsappProductExtractionJobs.updatedAt} >= ${since24h}))::int`,
-      })
-      .from(whatsappProductExtractionJobs),
-    db
-      .select({
-        pending: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'pending'))::int`,
-        failed24h: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'failed' and ${menaWhatsAppMessageMedia.updatedAt} >= ${since24h}))::int`,
-      })
-      .from(menaWhatsAppMessageMedia),
-    db
-      .select({
-        activeTokens: sql<number>`(count(*) filter (where ${pushNotificationTokens.enabled}))::int`,
-      })
-      .from(pushNotificationTokens),
-    db
-      .select({
-        queued: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} in ('queued', 'processing', 'sending')))::int`,
-        failed24h: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} = 'failed' and ${pushNotificationOutbox.updatedAt} >= ${since24h}))::int`,
-        unknown24h: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} = 'unknown' and ${pushNotificationOutbox.updatedAt} >= ${since24h}))::int`,
-      })
-      .from(pushNotificationOutbox),
-    db
-      .select({
-        pending: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'pending'))::int`,
-        error24h: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'error' and ${pushReceipts.updatedAt} >= ${since24h}))::int`,
-        expired24h: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'expired' and ${pushReceipts.updatedAt} >= ${since24h}))::int`,
-      })
-      .from(pushReceipts),
-  ]);
+      () =>
+        db
+          .select({
+            total: count(),
+            autoReplyEnabled: sql<number>`(count(*) filter (where ${menaWhatsAppConnections.autoReplyEnabled}))::int`,
+          })
+          .from(menaWhatsAppConnections),
+      () =>
+        db
+          .select({
+            total: count(),
+            expired: sql<number>`(count(*) filter (where ${menaMetaConnections.accessTokenExpiresAt} is not null and ${menaMetaConnections.accessTokenExpiresAt} <= ${now}))::int`,
+          })
+          .from(menaMetaConnections),
+      () =>
+        db
+          .select({
+            total: count(),
+            last30: sql<number>`(count(*) filter (where ${menaOrders.createdAt} >= ${since30d}))::int`,
+          })
+          .from(menaOrders),
+      () =>
+        db
+          .select({ total: count() })
+          .from(menaMetaInboxItems)
+          .where(gte(menaMetaInboxItems.createdAt, since24h)),
+      () =>
+        db
+          .select({ total: count() })
+          .from(menaWhatsAppDirectMessages)
+          .where(
+            and(
+              eq(menaWhatsAppDirectMessages.direction, "inbound"),
+              gte(menaWhatsAppDirectMessages.createdAt, since24h),
+            ),
+          ),
+      () =>
+        db
+          .select({ status: menaWhatsAppAutoReplyEvents.status, total: count() })
+          .from(menaWhatsAppAutoReplyEvents)
+          .where(gte(menaWhatsAppAutoReplyEvents.createdAt, since24h))
+          .groupBy(menaWhatsAppAutoReplyEvents.status),
+      () =>
+        db
+          .select({ status: menaMetaAutoReplyJobs.status, total: count() })
+          .from(menaMetaAutoReplyJobs)
+          .where(gte(menaMetaAutoReplyJobs.createdAt, since24h))
+          .groupBy(menaMetaAutoReplyJobs.status),
+      () =>
+        db
+          .select({ total: count() })
+          .from(menaWhatsAppAutoReplyEvents)
+          .where(
+            and(
+              eq(menaWhatsAppAutoReplyEvents.status, "queued"),
+              lte(menaWhatsAppAutoReplyEvents.nextRunAt, now),
+            ),
+          ),
+      () =>
+        db
+          .select({ total: count() })
+          .from(menaMetaAutoReplyJobs)
+          .where(
+            and(
+              eq(menaMetaAutoReplyJobs.status, "queued"),
+              lte(menaMetaAutoReplyJobs.nextRunAt, now),
+            ),
+          ),
+      () =>
+        db
+          .select({
+            queued: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} in ('pending', 'processing', 'waiting_media', 'waiting_association')))::int`,
+            quotaPaused: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.reasonCode} = 'PAUSED_AI_QUOTA'))::int`,
+            failed24h: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} = 'failed' and ${whatsappProductExtractionJobs.updatedAt} >= ${since24h}))::int`,
+            completed24h: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} in ('complete', 'review') and ${whatsappProductExtractionJobs.updatedAt} >= ${since24h}))::int`,
+          })
+          .from(whatsappProductExtractionJobs),
+      () =>
+        db
+          .select({
+            pending: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'pending'))::int`,
+            failed24h: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'failed' and ${menaWhatsAppMessageMedia.updatedAt} >= ${since24h}))::int`,
+          })
+          .from(menaWhatsAppMessageMedia),
+      () =>
+        db
+          .select({
+            activeTokens: sql<number>`(count(*) filter (where ${pushNotificationTokens.enabled}))::int`,
+          })
+          .from(pushNotificationTokens),
+      () =>
+        db
+          .select({
+            queued: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} in ('queued', 'processing', 'sending')))::int`,
+            failed24h: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} = 'failed' and ${pushNotificationOutbox.updatedAt} >= ${since24h}))::int`,
+            unknown24h: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} = 'unknown' and ${pushNotificationOutbox.updatedAt} >= ${since24h}))::int`,
+          })
+          .from(pushNotificationOutbox),
+      () =>
+        db
+          .select({
+            pending: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'pending'))::int`,
+            error24h: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'error' and ${pushReceipts.updatedAt} >= ${since24h}))::int`,
+            expired24h: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'expired' and ${pushReceipts.updatedAt} >= ${since24h}))::int`,
+          })
+          .from(pushReceipts),
+    ],
+    OVERVIEW_QUERY_CONCURRENCY,
+  );
 
   res.json({
     generatedAt: now.toISOString(),
@@ -891,7 +865,12 @@ router.post("/workspaces/:id/subscription", async (req, res, next) => {
       return;
     }
     const { request } = parsed;
-    const actor = `operator:${String(res.locals["ownerMode"] ?? "unknown")}`;
+    const actor = formatOwnerActor(
+      String(res.locals["ownerMode"] ?? "unknown"),
+      typeof res.locals["ownerUserId"] === "string"
+        ? res.locals["ownerUserId"]
+        : null,
+    );
     const now = request.periodStart;
 
     const outcome = await db.transaction(async (transaction) => {

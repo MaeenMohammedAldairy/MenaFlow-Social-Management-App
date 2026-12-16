@@ -11,7 +11,9 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.menaflow.mobile",
       "infoPlist": {
-        "CFBundleLocalizations": ["ar"]
+        "CFBundleLocalizations": ["ar"],
+        "NSPhotoLibraryUsageDescription": "يحتاج MenaFlow إلى الوصول إلى مكتبة الصور لإرفاق صور المنتجات والمنشورات.",
+        "NSCameraUsageDescription": "يحتاج MenaFlow إلى الوصول إلى الكاميرا لالتقاط صور المنتجات والمنشورات."
       }
     },
     "android": {
@@ -39,6 +41,13 @@
       ],
       "expo-secure-store",
       "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "يحتاج MenaFlow إلى الوصول إلى مكتبة الصور لإرفاق صور المنتجات والمنشورات.",
+          "cameraPermission": "يحتاج MenaFlow إلى الوصول إلى الكاميرا لالتقاط صور المنتجات والمنشورات."
+        }
+      ],
       [
         "expo-notifications",
         {

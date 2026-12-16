@@ -28,7 +28,7 @@
 
 ## PRODUCTION MIGRATION
 
-طُبّق الترحيل `whatsapp_phone_digits_ownership_20261126` على Supabase (المشروع `qznbujvanjvkfxpehcbq`) عبر أداة الترحيل التي تتراجع تلقائيًا عند الفشل. نجح التنفيذ من المحاولة الأولى، بلا تعديل أو حذف أو نقل لأي صف.
+طُبّق الترحيل `whatsapp_phone_digits_ownership_20261126` على Supabase (المشروع `<redacted-project-ref>`) عبر أداة الترحيل التي تتراجع تلقائيًا عند الفشل. نجح التنفيذ من المحاولة الأولى، بلا تعديل أو حذف أو نقل لأي صف.
 
 ## POST-MIGRATION VERIFICATION (Production، قراءة فقط)
 

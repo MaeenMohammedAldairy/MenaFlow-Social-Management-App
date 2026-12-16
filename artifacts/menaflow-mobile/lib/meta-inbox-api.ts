@@ -142,5 +142,5 @@ export async function confirmMetaInboxReplyNotSent(
 export async function testMetaAutoReply(
   input: MetaAutoReplyTestInput,
 ): Promise<{ reply: string; matchedProduct?: string | null }> {
-  return generatedTestMetaAutoReply(input);
+  return generatedTestMetaAutoReply(input, { timeoutMs: 45_000 });
 }

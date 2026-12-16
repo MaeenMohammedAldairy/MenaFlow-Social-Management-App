@@ -8,6 +8,8 @@ import {
   startQueueDriverLockController,
   type QueueDriverController,
 } from "./lib/queue-driver-lock";
+import { startOwnerAlertMonitor } from "./lib/owner-alert-check";
+import { createGracefulShutdown } from "./lib/process-shutdown";
 
 logPoolErrors(pool, logger);
 
@@ -26,7 +28,7 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 let appWorkerLoops: AppWorkerLoops | null = null;
-let shutdownPromise: Promise<void> | null = null;
+const ownerAlertMonitor = startOwnerAlertMonitor();
 
 const server = app.listen(port, "0.0.0.0", () => {
   logger.info({ host: "0.0.0.0", port }, "Server listening");
@@ -80,13 +82,12 @@ function startQueuesOnceLocked(): void {
   });
 }
 
-const SHUTDOWN_TIMEOUT_MS = 15_000;
-
-function shutdown(signal: NodeJS.Signals): Promise<void> {
-  if (shutdownPromise) return shutdownPromise;
-
-  logger.info({ signal }, "API server graceful shutdown started");
-  shutdownPromise = (async () => {
+const shutdown = createGracefulShutdown({
+  label: "API server",
+  log: logger,
+  pool,
+  cleanup: async () => {
+    ownerAlertMonitor.stop();
     const workersStopped = Promise.all([
       cancelActiveWhatsAppSyncsOnShutdown(),
       queueDriverController?.stop() ?? stopWorkers(),
@@ -98,34 +99,15 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
       });
       server.closeIdleConnections?.();
     });
-    let timeoutId: NodeJS.Timeout | undefined;
-    const shutdownTimedOut = new Promise<void>((resolve) => {
-      timeoutId = setTimeout(() => {
-        logger.warn(
-          { signal, timeoutMs: SHUTDOWN_TIMEOUT_MS },
-          "Graceful shutdown timed out; forcing open HTTP connections closed",
-        );
-        server.closeAllConnections?.();
-        resolve();
-      }, SHUTDOWN_TIMEOUT_MS);
-      timeoutId.unref();
-    });
-    await Promise.race([
-      Promise.all([workersStopped, serverClosed]),
-      shutdownTimedOut,
-    ]);
-    if (timeoutId) clearTimeout(timeoutId);
-    await pool.end();
-    logger.info({ signal }, "API server graceful shutdown completed");
-  })();
-  return shutdownPromise;
-}
+    await Promise.all([workersStopped, serverClosed]);
+  },
+  onTimeout: () => {
+    server.closeAllConnections?.();
+  },
+});
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.once(signal, () => {
-    void shutdown(signal).catch((error: unknown) => {
-      logger.error({ err: error }, "API server shutdown failed");
-      process.exitCode = 1;
-    });
+  process.on(signal, () => {
+    void shutdown(signal);
   });
 }

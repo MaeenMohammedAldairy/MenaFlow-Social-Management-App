@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   WEBHOOK_THROTTLE_MS,
   createOwnerAlertNotifier,
+  isDiscordWebhookUrl,
 } from "./owner-alert-webhook.ts";
 
 const critical = [
@@ -102,4 +103,50 @@ test("a failing webhook reports failure and never throws", async () => {
   });
   assert.equal(result, "failed");
   assert.equal(warnings.length, 1);
+});
+
+test("a non-OK HTTP status reports failure and Discord webhooks receive { content } capped at 2000 chars", async () => {
+  const warnings = [];
+  const notify400 = createOwnerAlertNotifier({
+    fetchImpl: async () => ({ ok: false, status: 400 }),
+    now: () => 1_000,
+    log: { warn: (obj, msg) => warnings.push({ obj, msg }) },
+  });
+  assert.equal(
+    await notify400(critical, {
+      MENA_OWNER_ALERT_WEBHOOK_URL: "https://hooks.example.com/x",
+    }),
+    "failed",
+  );
+  assert.equal(warnings[0].obj.status, 400);
+
+  assert.equal(
+    isDiscordWebhookUrl("https://discord.com/api/webhooks/123/abc"),
+    true,
+  );
+  assert.equal(
+    isDiscordWebhookUrl("https://discord.com/api/webhooks/123/abc/slack"),
+    false,
+  );
+
+  const payloads = [];
+  const notifyDiscord = createOwnerAlertNotifier({
+    fetchImpl: async (_url, init) => {
+      payloads.push(JSON.parse(init.body));
+      return { ok: true, status: 204 };
+    },
+    now: () => 1_000,
+  });
+  const longAlert = [
+    { ...critical[0], message: "x".repeat(2500), hint: "y".repeat(500) },
+  ];
+  assert.equal(
+    await notifyDiscord(longAlert, {
+      MENA_OWNER_ALERT_WEBHOOK_URL: "https://discord.com/api/webhooks/123/abc",
+    }),
+    "sent",
+  );
+  assert.equal(typeof payloads[0].content, "string");
+  assert.equal(payloads[0].content.length, 2_000);
+  assert.equal("text" in payloads[0], false);
 });

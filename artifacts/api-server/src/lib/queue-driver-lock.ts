@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { logger } from "./logger.ts";
 
 /**
@@ -37,8 +38,10 @@ export type LockLogger = {
  *
  * ## How the lock works
  *
- * One transaction holds a session-level advisory lock for as long as its
- * connection lives, and that connection is kept open on purpose. PostgreSQL
+ * One dedicated connection holds a session-level advisory lock for as long as
+ * it lives (not a transaction-level lock, which is why Supavisor transaction
+ * pooling on port 6543 is incompatible), and that connection is kept open on
+ * purpose. PostgreSQL
  * releases the lock when the connection ends, so a crashed or killed process
  * cannot leave a lock behind that blocks the next deploy — the failure mode that
  * makes naive lock files dangerous.
@@ -78,6 +81,30 @@ function lockKey(): number {
   const raw = process.env.MENAFLOW_WORKER_LOCK_KEY?.trim();
   const parsed = raw ? Number(raw) : NaN;
   return Number.isInteger(parsed) ? parsed : defaultLockKey;
+}
+
+/**
+ * Returns the PostgreSQL advisory lock key for a worker process.
+ *
+ * When `MENAFLOW_WORKER_LOCK_KEY` is explicitly configured it always wins.
+ * Otherwise `"all"` (and omitted values) share the default key (`4711`), while
+ * a single named worker receives a deterministic per-worker 31-bit positive
+ * integer so separate single-worker containers do not block one another.
+ */
+export function resolveWorkerLockKey(
+  workerName: string = "all",
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.MENAFLOW_WORKER_LOCK_KEY?.trim();
+  const parsed = raw ? Number(raw) : NaN;
+  if (Number.isInteger(parsed)) return parsed;
+  const normalized = workerName.trim();
+  if (!normalized || normalized === "all") return defaultLockKey;
+  const digest = createHash("sha256")
+    .update(`menaflow:worker:${normalized}`)
+    .digest();
+  const derived = digest.readUInt32BE(0) & 0x7fffffff;
+  return derived === 0 || derived === defaultLockKey ? defaultLockKey + 1 : derived;
 }
 
 function lockRetryMs(): number {

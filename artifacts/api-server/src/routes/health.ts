@@ -56,6 +56,16 @@ router.get("/readyz", async (req, res) => {
       // Logging is owned by processSchemaGate: one rate-limited
       // SCHEMA_BEHIND_MIGRATIONS error per minute shared with the workers,
       // not one log line every time an orchestrator probes /readyz.
+      // Omit exact table/column names on the unauthenticated probe in
+      // production; operators can inspect them in logs or /api/owner/alerts.
+      if (process.env.NODE_ENV === "production") {
+        res.status(503).json({
+          status: "error",
+          reason: "schema-behind",
+          action: MISSING_SCHEMA_HINT,
+        });
+        return;
+      }
       res.status(503).json({ status: "error", missingSchema: missing, action: MISSING_SCHEMA_HINT });
       return;
     }

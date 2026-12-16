@@ -163,7 +163,9 @@ function ComposeContent({ userId }: { userId: string | null }) {
   const [scheduleTime, setScheduleTime] = useState("");
   const [scheduleError, setScheduleError] = useState("");
   const allowRemovalRef = useRef(false);
-  const aiGeneration = useGenerateAiContent();
+  const aiGeneration = useGenerateAiContent({
+    request: { timeoutMs: 45_000 },
+  });
 
   // Whether publishing is possible at all. The funnel used to keep a merchant
   // who had not linked a platform out of `/compose`; since that wall was removed

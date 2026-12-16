@@ -20,6 +20,7 @@ import {
   inboundWebhookThrottleKey,
   resolveInboundWebhookEventRetentionMs,
   resolveInboundWebhookRecordIntervalMs,
+  resolveInboundWebhookRejectionIntervalMs,
   shouldRecordInboundWebhookAttempt,
 } from "./inbound-delivery-log-policy.ts";
 import { isInboundWebhookRejection } from "./inbound-webhook-diagnostics.ts";
@@ -82,10 +83,9 @@ export async function recordInboundWebhookAttempt(
   const instanceName = toText(attempt.instanceName, 200);
   const accountId = toText(attempt.accountId, 200);
 
-  // Refusals are always written; accepted outcomes are written once per
-  // interval, because the inbound path is the hottest code in the server and the
-  // hundredth identical "event ignored" row carries no information the first did
-  // not. Counts read back from the log are therefore a floor, not a total.
+  // Accepted outcomes are written once per interval; refusals use a shorter
+  // interval so ongoing misconfiguration stays visible without letting an
+  // invalid-signature burst flood the table.
   const willRecord = shouldRecordInboundWebhookAttempt({
     rejection: isInboundWebhookRejection(event),
     key: inboundWebhookThrottleKey({
@@ -97,6 +97,7 @@ export async function recordInboundWebhookAttempt(
     }),
     now,
     intervalMs: resolveInboundWebhookRecordIntervalMs(),
+    rejectionIntervalMs: resolveInboundWebhookRejectionIntervalMs(),
     lastRecorded: lastRecordedAttempts,
   });
   if (!willRecord) return false;
@@ -247,6 +248,22 @@ export async function fetchInboundWebhookAttempts(
       : []),
   ];
 
+  const attributedMatch = and(
+    platforms.length > 0
+      ? inArray(menaInboundWebhookEvents.platform, platforms)
+      : undefined,
+    or(...attribution),
+  );
+  const visibility = query.includeUnattributed
+    ? or(
+        attributedMatch,
+        and(
+          isNull(menaInboundWebhookEvents.platform),
+          isNull(menaInboundWebhookEvents.workspaceId),
+        ),
+      )
+    : attributedMatch;
+
   try {
     const rows = await db
       .select({
@@ -258,18 +275,7 @@ export async function fetchInboundWebhookAttempts(
       .where(
         and(
           gte(menaInboundWebhookEvents.createdAt, new Date(since)),
-          platforms.length > 0
-            ? query.includeUnattributed
-              ? or(
-                  inArray(menaInboundWebhookEvents.platform, platforms),
-                  and(
-                    isNull(menaInboundWebhookEvents.platform),
-                    isNull(menaInboundWebhookEvents.workspaceId),
-                  ),
-                )
-              : inArray(menaInboundWebhookEvents.platform, platforms)
-            : undefined,
-          or(...attribution),
+          visibility,
         ),
       )
       .orderBy(desc(menaInboundWebhookEvents.createdAt))

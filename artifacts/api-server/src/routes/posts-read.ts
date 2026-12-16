@@ -467,10 +467,40 @@ router.get("/posts/page", requireWorkspace, async (req, res) => {
   }
 });
 
+const MAX_SSE_CONNECTIONS_PER_WORKSPACE = 10;
+const MAX_SSE_CONNECTIONS_GLOBAL = 500;
+const sseConnectionsByWorkspace = new Map<string, number>();
+let activeSseConnections = 0;
+
+export function resetPostEventsCountersForTest(): void {
+  sseConnectionsByWorkspace.clear();
+  activeSseConnections = 0;
+}
+
 router.get("/posts/events", requireWorkspace, (req, res) => {
   const ownerId = requireOwnerId(req, res);
   const workspaceId = requestWorkspaceId(req);
   if (!ownerId) return;
+
+  const workspaceCount = sseConnectionsByWorkspace.get(workspaceId) ?? 0;
+  if (
+    workspaceCount >= MAX_SSE_CONNECTIONS_PER_WORKSPACE ||
+    activeSseConnections >= MAX_SSE_CONNECTIONS_GLOBAL
+  ) {
+    res.status(429).json({
+      error: "عدد اتصالات التحديث الفوري المفتوحة كبير جدًا. أغلق بعض النوافذ وحاول مجددًا.",
+      code: "SSE_TOO_MANY_CONNECTIONS",
+    });
+    return;
+  }
+  activeSseConnections += 1;
+  sseConnectionsByWorkspace.set(workspaceId, workspaceCount + 1);
+
+  const safeWrite = (chunk: string) => {
+    if (!res.writableEnded && !res.destroyed) {
+      res.write(chunk);
+    }
+  };
 
   res.status(200);
   res.set({
@@ -480,24 +510,29 @@ router.get("/posts/events", requireWorkspace, (req, res) => {
     "X-Accel-Buffering": "no",
   });
   res.flushHeaders();
-  res.write("retry: 5000\n\n");
+  safeWrite("retry: 5000\n\n");
   const heartbeat = setInterval(() => {
-    if (!res.writableEnded && !res.destroyed) {
-      res.write(": keep-alive\n\n");
-    }
+    safeWrite(": keep-alive\n\n");
   }, 25_000);
   heartbeat.unref?.();
   const unsubscribeOwner = subscribeToPostChanges(ownerId, () => {
-    res.write("event: posts_changed\ndata: {}\n\n");
+    safeWrite("event: posts_changed\ndata: {}\n\n");
   });
   const unsubscribeWorkspace = subscribeToPostChanges(workspaceId, () => {
-    res.write("event: posts_changed\ndata: {}\n\n");
+    safeWrite("event: posts_changed\ndata: {}\n\n");
   });
   // `notifyPostsChanged` only reaches streams held by this process. A publish
   // that a worker — or another API instance — finished never gets here, so the
   // stream also watches the table while somebody is listening.
   const releasePoller = retainPostChangePoller();
+  let closed = false;
   res.on("close", () => {
+    if (closed) return;
+    closed = true;
+    activeSseConnections = Math.max(0, activeSseConnections - 1);
+    const remaining = (sseConnectionsByWorkspace.get(workspaceId) ?? 1) - 1;
+    if (remaining <= 0) sseConnectionsByWorkspace.delete(workspaceId);
+    else sseConnectionsByWorkspace.set(workspaceId, remaining);
     clearInterval(heartbeat);
     unsubscribeOwner();
     unsubscribeWorkspace();

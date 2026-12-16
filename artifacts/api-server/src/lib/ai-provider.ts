@@ -85,6 +85,8 @@ export type AiProviderOptions = {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  /** Optional caller abort signal (e.g. closed HTTP response) combined with `timeoutMs`. */
+  signal?: AbortSignal;
 };
 
 export type AiProviderCallOptions = AiProviderOptions & {
@@ -419,6 +421,11 @@ async function callOpenAI(
   const body = buildOpenAiRequestBody(options);
   const model = String(body.model);
 
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, timeoutSignal])
+    : timeoutSignal;
+
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -426,7 +433,7 @@ async function callOpenAI(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
+    signal,
   });
 
   if (!response.ok) throw new Error(`OPENAI_HTTP_${response.status}`);
@@ -452,6 +459,11 @@ async function callGeminiModel(
 ): Promise<string> {
   const geminiBody = buildGeminiRequestBody(options);
 
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, timeoutSignal])
+    : timeoutSignal;
+
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
     {
@@ -461,7 +473,7 @@ async function callGeminiModel(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(geminiBody),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
+      signal,
     },
   );
 
@@ -504,10 +516,16 @@ async function callGemini(
 
   let lastError: Error = new Error("GEMINI_EMPTY_RESPONSE");
   for (const model of models) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason instanceof Error
+        ? options.signal.reason
+        : new DOMException("The operation was aborted.", "AbortError");
+    }
     try {
       const content = await callGeminiModel(model, key, options);
       return { content, model, provider: "gemini" };
     } catch (error) {
+      if (options.signal?.aborted) throw error;
       lastError =
         error instanceof Error ? error : new Error("GEMINI_REQUEST_FAILED");
       const retryable =
@@ -626,9 +644,17 @@ export async function callAiProvider(
 
   let lastError: Error = new Error("AI_PROVIDER_UNAVAILABLE");
   for (const provider of plan.order) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason instanceof Error
+        ? options.signal.reason
+        : new DOMException("The operation was aborted.", "AbortError");
+    }
     try {
       return await providerCallers[provider](options);
     } catch (error) {
+      if (options.signal?.aborted) {
+        throw error;
+      }
       lastError =
         error instanceof Error ? error : new Error("AI_PROVIDER_REQUEST_FAILED");
       lastProviderFailure[provider] = lastError.message;

@@ -74,3 +74,52 @@ test("createSignedMediaUrl signs via Supabase, caches results, maps 404/400, and
     }
   }
 });
+
+test("thumbnailObjectPath and instagramJpegObjectPath handle extensionless paths without truncating", async () => {
+  const { instagramJpegObjectPath, thumbnailObjectPath } =
+    await import("./whatsapp-media-storage.ts");
+  assert.equal(thumbnailObjectPath("ws/abc123.jpg"), "ws/abc123.thumb.webp");
+  assert.equal(thumbnailObjectPath("ws/abc123"), "ws/abc123.thumb.webp");
+  assert.equal(instagramJpegObjectPath("ws/abc123.png"), "ws/abc123.ig.jpg");
+  assert.equal(instagramJpegObjectPath("ws/abc123"), "ws/abc123.ig.jpg");
+});
+
+test("readMediaObject aborts with MEDIA_OBJECT_TOO_LARGE when payload exceeds maxBytes", async () => {
+  const { readMediaObject } = await import("./whatsapp-media-storage.ts");
+  const originalEnv = {
+    url: process.env.SUPABASE_URL,
+    key: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    bucket: process.env.SUPABASE_STORAGE_BUCKET,
+  };
+  const originalFetch = globalThis.fetch;
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test";
+  process.env.SUPABASE_STORAGE_BUCKET = "whatsapp-media";
+  try {
+    globalThis.fetch = async () =>
+      new Response(new Uint8Array(64), {
+        status: 200,
+        headers: { "content-length": "64" },
+      });
+    await assert.rejects(
+      readMediaObject("ws/big.bin", undefined, 32),
+      /MEDIA_OBJECT_TOO_LARGE/,
+    );
+    const ok = await readMediaObject("ws/big.bin", undefined, 64);
+    assert.equal(ok.length, 64);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalEnv.url === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = originalEnv.url;
+    if (originalEnv.key === undefined) {
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    } else {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = originalEnv.key;
+    }
+    if (originalEnv.bucket === undefined) {
+      delete process.env.SUPABASE_STORAGE_BUCKET;
+    } else {
+      process.env.SUPABASE_STORAGE_BUCKET = originalEnv.bucket;
+    }
+  }
+});

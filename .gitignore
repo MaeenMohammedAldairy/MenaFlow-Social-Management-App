@@ -45,6 +45,7 @@ Thumbs.db
 .github/instructions/nx.instructions.md
 
 # Local-only tooling artifacts
+.prettier-ratchet-probe*.mjs
 .cache/
 .local/
 .conversation/

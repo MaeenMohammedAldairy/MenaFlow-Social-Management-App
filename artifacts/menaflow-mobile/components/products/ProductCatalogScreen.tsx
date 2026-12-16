@@ -49,7 +49,6 @@ import { bulkApprovableProductSuggestions } from "@/lib/product-review-editor-pr
 import { randomUUID } from "expo-crypto";
 import {
   FlatList,
-  Linking,
   Pressable,
   Platform,
   RefreshControl,
@@ -137,51 +136,14 @@ import {
   type ProductEditField,
 } from "@/lib/product-editor";
 import { stageProductEditorSeed } from "@/lib/product-editor-handoff";
-
-const MAX_SELECTED_PRODUCTS = 50;
-
-/**
- * Why the «ليست منتجات» slice exists at all. Without this the merchant reads
- * twenty rejections as twenty failures of the feature.
- */
-const senderRoleLabels: Record<
-  "all" | "merchant" | "customer" | "unknown",
-  string
-> = {
-  all: "كل المصادر",
-  merchant: "التاجر",
-  customer: "العميل",
-  unknown: "غير معروف",
-};
-
-/**
- * The draft a one-tap approval creates from a suggestion.
- *
- * It is a draft. The server refuses any other status on this endpoint, and
- * publication needs an active, verified product — the payload used to ask for
- * `active` anyway, and the card then told the merchant his product was in the
- * active catalog while it sat in drafts.
- */
-function catalogDraftFromSuggestion(
-  suggestion: ProductExtractionSuggestion,
-): ProductDraft {
-  return {
-    ...draftFromExtraction(suggestion),
-    mediaUrls: reviewSourcePreviews(suggestion.sources).map(
-      (preview) => preview.id,
-    ),
-  };
-}
-
-const NOT_PRODUCT_FILTER_NOTE =
-  "رسائل لم يجد فيها الاستخراج منتجًا، وليست عمل مراجعة. راجعها عند الحاجة فقط.";
-
-function catalogLoadErrorMessage(error: unknown): string {
-  return formatUserErrorMessage(
-    error,
-    "تعذر تحميل بيانات المنتجات. تحقق من اتصال الإنترنت ثم أعد المحاولة.",
-  );
-}
+import { ConnectedAccountsScanPanel } from "@/components/products/ConnectedAccountsScanPanel";
+import {
+  MAX_SELECTED_PRODUCTS,
+  NOT_PRODUCT_FILTER_NOTE,
+  catalogDraftFromSuggestion,
+  catalogLoadErrorMessage,
+  senderRoleLabels,
+} from "@/components/products/product-catalog-helpers";
 
 export default function ProductCatalogScreen({
   reviewScreen = false,
@@ -2291,428 +2253,43 @@ function ProductCatalogContent({
                 لن يستخدم الرد الآلي أي اقتراح قبل اعتماده.
               </Text>
             ) : null}
-            <Panel style={styles.scanPanel}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: scanPanelOpen }}
-                style={styles.disclosureAction}
-                onPress={() => setScanPanelOpen((open) => !open)}
-              >
-                <Text
-                  style={[styles.sectionTitle, { color: colors.foreground }]}
-                >
-                  فحص محتوى الحسابات المتصلة
-                </Text>
-                <Icon
-                  name={scanPanelOpen ? "minus" : "plus"}
-                  size={16}
-                  color={colors.primary}
-                />
-              </Pressable>
-              {scanPanelOpen ? (
-                <>
-                  <Text
-                    style={[styles.helper, { color: colors.mutedForeground }]}
-                  >
-                    اختر الحساب ثم نوع المحتوى الذي تريد مراجعته.
-                  </Text>
-                  {connections.isPending ? (
-                    <Text
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      جارٍ تحميل الحسابات المتصلة...
-                    </Text>
-                  ) : scanAccounts.length ? (
-                    <View style={styles.scanOptions}>
-                      {scanAccounts.map((account) => {
-                        const selected =
-                          activeScanPlatform === account.platform;
-                        const platformName =
-                          account.platform === "whatsapp"
-                            ? "واتساب"
-                            : account.platform === "facebook"
-                              ? "فيسبوك"
-                              : "إنستغرام";
-                        return (
-                          <Pressable
-                            key={account.platform}
-                            accessibilityRole="radio"
-                            accessibilityState={{
-                              checked: selected,
-                              disabled: !account.ready,
-                            }}
-                            disabled={
-                              !account.ready || scanConnectedPosts.isPending
-                            }
-                            onPress={() => {
-                              setSelectedScanPlatform(account.platform);
-                              setSelectedScanOperation(
-                                account.platform === "whatsapp"
-                                  ? "messages"
-                                  : "posts",
-                              );
-                              setScannedPosts([]);
-                              setAnalysisSummary("");
-                              setError("");
-                            }}
-                            style={[
-                              styles.scanAccountOption,
-                              {
-                                borderColor: selected
-                                  ? colors.primary
-                                  : colors.border,
-                                backgroundColor: selected
-                                  ? colors.accent
-                                  : colors.card,
-                                opacity: account.ready ? 1 : 0.55,
-                              },
-                            ]}
-                          >
-                            <View style={styles.scanAccountCopy}>
-                              <Text
-                                style={[
-                                  styles.accountName,
-                                  { color: colors.foreground },
-                                ]}
-                              >
-                                {platformName}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.helper,
-                                  { color: colors.mutedForeground },
-                                ]}
-                              >
-                                {account.accountName}
-                              </Text>
-                              {!account.ready ? (
-                                <Text
-                                  style={[
-                                    styles.helper,
-                                    { color: colors.warning },
-                                  ]}
-                                >
-                                  تحقق من اتصال الحساب وصلاحياته
-                                </Text>
-                              ) : null}
-                            </View>
-                            <View
-                              style={[
-                                styles.scanRadio,
-                                {
-                                  borderColor: selected
-                                    ? colors.primary
-                                    : colors.border,
-                                  backgroundColor: selected
-                                    ? colors.primary
-                                    : "transparent",
-                                },
-                              ]}
-                            >
-                              {selected ? (
-                                <Icon
-                                  name="check"
-                                  size={12}
-                                  color={colors.primaryForeground}
-                                />
-                              ) : null}
-                            </View>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ) : connections.isError ? (
-                    <Text
-                      accessibilityRole="alert"
-                      style={[styles.helper, { color: colors.destructive }]}
-                    >
-                      تعذر تحميل الحسابات المتصلة. أعد المحاولة أو تحقق من صفحة
-                      المصادر.
-                    </Text>
-                  ) : (
-                    <View style={styles.scanEmpty}>
-                      <Text
-                        style={[
-                          styles.helper,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        اربط حساب واتساب أو فيسبوك أو إنستغرام لبدء الفحص.
-                      </Text>
-                      <ActionButton
-                        label="إدارة الحسابات المتصلة"
-                        icon="link"
-                        secondary
-                        onPress={() => router.push("/(tabs)/more/accounts")}
-                      />
-                    </View>
-                  )}
-                  {activeScanAccount ? (
-                    <>
-                      <Text
-                        style={[styles.scanLabel, { color: colors.foreground }]}
-                      >
-                        نوع الفحص
-                      </Text>
-                      <View style={styles.scanOperations}>
-                        <Pressable
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            checked: activeScanOperation === "messages",
-                            disabled:
-                              activeScanPlatform !== "whatsapp" ||
-                              !activeScanAccount.ready,
-                          }}
-                          disabled={
-                            activeScanPlatform !== "whatsapp" ||
-                            !activeScanAccount.ready
-                          }
-                          onPress={() => setSelectedScanOperation("messages")}
-                          style={[
-                            styles.scanOperation,
-                            {
-                              borderColor:
-                                activeScanOperation === "messages"
-                                  ? colors.primary
-                                  : colors.border,
-                              backgroundColor:
-                                activeScanOperation === "messages"
-                                  ? colors.accent
-                                  : colors.card,
-                              opacity:
-                                activeScanPlatform === "whatsapp" ? 1 : 0.55,
-                            },
-                          ]}
-                        >
-                          <Icon
-                            name="message-circle"
-                            size={18}
-                            color={colors.primary}
-                          />
-                          <View style={styles.scanAccountCopy}>
-                            <Text
-                              style={[
-                                styles.accountName,
-                                { color: colors.foreground },
-                              ]}
-                            >
-                              فحص رسائل واتساب
-                            </Text>
-                            <Text
-                              style={[
-                                styles.helper,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              اختر مجموعة الرسائل من المصادر وأضفها إلى مراجعة
-                              المنتجات.
-                            </Text>
-                          </View>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            checked: activeScanOperation === "posts",
-                            disabled:
-                              activeScanPlatform === "whatsapp" ||
-                              !activeScanAccount.ready,
-                          }}
-                          disabled={
-                            activeScanPlatform === "whatsapp" ||
-                            !activeScanAccount.ready
-                          }
-                          onPress={() => setSelectedScanOperation("posts")}
-                          style={[
-                            styles.scanOperation,
-                            {
-                              borderColor:
-                                activeScanOperation === "posts"
-                                  ? colors.primary
-                                  : colors.border,
-                              backgroundColor:
-                                activeScanOperation === "posts"
-                                  ? colors.accent
-                                  : colors.card,
-                              opacity:
-                                activeScanPlatform === "whatsapp" ? 0.55 : 1,
-                            },
-                          ]}
-                        >
-                          <Icon
-                            name="file-text"
-                            size={18}
-                            color={colors.primary}
-                          />
-                          <View style={styles.scanAccountCopy}>
-                            <Text
-                              style={[
-                                styles.accountName,
-                                { color: colors.foreground },
-                              ]}
-                            >
-                              فحص المنشورات
-                            </Text>
-                            <Text
-                              style={[
-                                styles.helper,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              جلب أحدث 25 منشورًا من حساب Meta للمراجعة.
-                            </Text>
-                          </View>
-                        </Pressable>
-                      </View>
-                      <ActionButton
-                        label={
-                          activeScanOperation === "messages"
-                            ? "اختيار رسائل واتساب من مصادر البيانات"
-                            : scanConnectedPosts.isPending
-                              ? "جارٍ جلب المنشورات..."
-                              : "بدء فحص المنشورات"
-                        }
-                        icon="refresh-cw"
-                        disabled={
-                          !activeScanAccount.ready ||
-                          scanConnectedPosts.isPending
-                        }
-                        onPress={() => {
-                          setError("");
-                          setAnalysisSummary("");
-                          setScannedPosts([]);
-                          if (activeScanOperation === "messages") {
-                            router.push("/(tabs)/more/sources");
-                          } else if (
-                            activeScanPlatform &&
-                            activeScanPlatform !== "whatsapp"
-                          ) {
-                            scanConnectedPosts.mutate(activeScanPlatform);
-                          }
-                        }}
-                      />
-                    </>
-                  ) : null}
-                </>
-              ) : null}
-            </Panel>
-            {scanPanelOpen && analysisSummary ? (
-              <Text style={[styles.helper, { color: colors.primary }]}>
-                {analysisSummary}
-              </Text>
-            ) : null}
-            {scanPanelOpen
-              ? scannedPosts.map((post) => (
-                  <Panel key={post.id} style={styles.scannedPost}>
-                    <View style={styles.scannedPostHeader}>
-                      <Text
-                        style={[
-                          styles.accountName,
-                          { color: colors.foreground },
-                        ]}
-                      >
-                        {post.publishedAt
-                          ? (formatArabicDateTime(post.publishedAt) ??
-                            "منشور حديث")
-                          : "منشور حديث"}
-                      </Text>
-                      {post.url ? (
-                        <Pressable
-                          accessibilityRole="link"
-                          accessibilityLabel="فتح المنشور على المنصة"
-                          onPress={() => {
-                            void Linking.openURL(post.url!).catch(() =>
-                              setError("تعذر فتح رابط المنشور."),
-                            );
-                          }}
-                          style={styles.scanPostLink}
-                        >
-                          <Icon
-                            name="external-link"
-                            size={16}
-                            color={colors.primary}
-                          />
-                        </Pressable>
-                      ) : null}
-                    </View>
-                    {post.text ? (
-                      <Text
-                        numberOfLines={5}
-                        style={[
-                          styles.description,
-                          { color: colors.foreground },
-                        ]}
-                      >
-                        {post.text}
-                      </Text>
-                    ) : (
-                      <Text
-                        style={[
-                          styles.helper,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        لا يحتوي المنشور على نص.
-                      </Text>
-                    )}
-                    {post.imageUrl ? (
-                      <ProductMediaThumbnail
-                        uri={post.imageUrl}
-                        label="وسائط المنشور"
-                      />
-                    ) : null}
-                    <Text
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      الإعجابات: {formatArabicNumber(post.likes ?? 0)} ·
-                      التعليقات: {formatArabicNumber(post.comments ?? 0)}
-                    </Text>
-                    <ActionButton
-                      label={
-                        extractScannedPost.isPending &&
-                        extractScannedPost.variables.post.id === post.id
-                          ? "جارٍ استخراج البيانات..."
-                          : "استخراج كمسودة"
-                      }
-                      icon="file-plus"
-                      disabled={
-                        !post.text.trim() || extractScannedPost.isPending
-                      }
-                      onPress={() => {
-                        setError("");
-                        if (
-                          activeScanPlatform === "facebook" ||
-                          activeScanPlatform === "instagram"
-                        ) {
-                          extractScannedPost.mutate({
-                            platform: activeScanPlatform,
-                            post,
-                          });
-                        }
-                      }}
-                    />
-                    {post.text.trim() ? (
-                      <Text
-                        style={[
-                          styles.helper,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        يعتمد الاستخراج على نص المنشور فقط؛ راجع الصورة يدويًا.
-                      </Text>
-                    ) : null}
-                    {!post.text.trim() ? (
-                      <Text
-                        style={[
-                          styles.helper,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        لا يمكن استخراج بيانات المنتج تلقائيًا من منشور بلا نص.
-                      </Text>
-                    ) : null}
-                  </Panel>
-                ))
-              : null}
+            <ConnectedAccountsScanPanel
+              open={scanPanelOpen}
+              onToggleOpen={() => setScanPanelOpen((open) => !open)}
+              connectionsPending={connections.isPending}
+              connectionsError={connections.isError}
+              scanAccounts={scanAccounts}
+              activeScanPlatform={activeScanPlatform}
+              activeScanAccount={activeScanAccount}
+              activeScanOperation={activeScanOperation}
+              scanPending={scanConnectedPosts.isPending}
+              analysisSummary={analysisSummary}
+              scannedPosts={scannedPosts}
+              extractPending={extractScannedPost.isPending}
+              extractingPostId={extractScannedPost.variables?.post.id ?? null}
+              onSelectPlatform={(platform) => {
+                setSelectedScanPlatform(platform);
+                setSelectedScanOperation(
+                  platform === "whatsapp" ? "messages" : "posts",
+                );
+                setScannedPosts([]);
+                setAnalysisSummary("");
+                setError("");
+              }}
+              onSelectOperation={setSelectedScanOperation}
+              onStartScanPosts={(platform) =>
+                scanConnectedPosts.mutate(platform)
+              }
+              onExtractPost={(platform, post) =>
+                extractScannedPost.mutate({ platform, post })
+              }
+              onClearScanFeedback={() => {
+                setError("");
+                setAnalysisSummary("");
+                setScannedPosts([]);
+              }}
+              onError={setError}
+            />
           </View>
         ) : null}
 

@@ -34,4 +34,7 @@ test("workspace-export includes country and never exposes encrypted ciphertexts 
     source,
     /menaWhatsAppMessageMedia\.(storagePath|thumbnailPath)/,
   );
+  assert.ok(source.includes("runWithConcurrency"));
+  assert.ok(source.includes("usageHistory: subscriptionUsage"));
+  assert.ok(source.includes("desc(workspaceSubscriptionUsage.periodKey)"));
 });

@@ -58,10 +58,8 @@ exists in the SQL but not in Drizzle. It is an operational scratch table used
 only by `scripts/migrate-whatsapp-group-identities.mjs` to record data-migration
 problems, so the app never queries it.
 
-**Limit of the gate:** it is one-directional. It catches a Drizzle schema change
-with no committed snapshot — the direction that produces "column does not exist"
-failures in production. It does not compare against a live database, so it cannot
-catch SQL written without a matching Drizzle change. The two-directional gate
-needs a Postgres service in CI with the migrations applied to it, which is item 1
-of §4.4 in `docs/archive/menaflow-recommendations-2026-11-22.md`. Do not treat this
-gate as a substitute for that work.
+**Current CI gate (updated 2026-12-16):** `drizzle-kit generate` still catches
+Drizzle schema drift without a database connection, and CI (`.github/workflows/ci.yml`)
+now also provisions a PostgreSQL service, applies all `supabase/migrations/*.sql`
+files via `scripts/verify-migrations.mjs`, and runs `scripts/schema-migration-parity.mjs`
+to check two-directional table/column/nullability/type parity against Drizzle.

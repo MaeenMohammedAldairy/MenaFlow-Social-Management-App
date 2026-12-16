@@ -63,6 +63,16 @@ function toScriptString(value) {
     .replaceAll('&', '\\u0026');
 }
 
+function lastHeaderValue(value) {
+  const raw = Array.isArray(value) ? value[value.length - 1] : value;
+  if (typeof raw !== 'string') return '';
+  const hops = raw
+    .split(',')
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  return hops[hops.length - 1] || '';
+}
+
 function firstHeaderValue(value) {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string') return '';
@@ -71,20 +81,45 @@ function firstHeaderValue(value) {
 
 function sanitizeHost(candidate) {
   if (!candidate || candidate.length > 255) return 'localhost';
-  if (/^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(candidate)) return candidate;
-  if (/^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(candidate)) return candidate;
+  if (/^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(candidate)) return candidate.toLowerCase();
+  if (/^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(candidate)) return candidate.toLowerCase();
   return 'localhost';
 }
 
-function resolveLandingUrls(headers, activeBasePath = basePath) {
-  const protoCandidate = firstHeaderValue(headers?.['x-forwarded-proto']).toLowerCase();
-  const protocol = protoCandidate === 'http' || protoCandidate === 'https'
-    ? protoCandidate
-    : 'https';
-  const hostCandidate =
-    firstHeaderValue(headers?.['x-forwarded-host']) ||
-    firstHeaderValue(headers?.host);
-  const host = sanitizeHost(hostCandidate);
+function parseAllowedHosts(raw = process.env.MENA_SERVE_ALLOWED_HOSTS) {
+  if (!raw || !raw.trim()) return null;
+  const set = new Set();
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim().toLowerCase();
+    if (trimmed) set.add(sanitizeHost(trimmed));
+  }
+  return set.size > 0 ? set : null;
+}
+
+function resolveLandingUrls(headers, activeBasePath = basePath, options = {}) {
+  const allowedHosts =
+    options.allowedHosts === undefined
+      ? parseAllowedHosts()
+      : options.allowedHosts;
+  const trustForwarded =
+    options.trustForwarded === undefined
+      ? Boolean(allowedHosts)
+      : Boolean(options.trustForwarded);
+  const protoCandidate = (
+    trustForwarded ? lastHeaderValue(headers?.['x-forwarded-proto']) : ''
+  ).toLowerCase();
+  const protocol =
+    protoCandidate === 'http' || protoCandidate === 'https'
+      ? protoCandidate
+      : 'https';
+  const forwardedHost = trustForwarded
+    ? lastHeaderValue(headers?.['x-forwarded-host'])
+    : '';
+  const hostCandidate = forwardedHost || firstHeaderValue(headers?.host);
+  let host = sanitizeHost(hostCandidate);
+  if (allowedHosts && !allowedHosts.has(host)) {
+    host = 'localhost';
+  }
   return {
     baseUrl: `${protocol}://${host}`,
     expsUrl: `exps://${host}${activeBasePath}`,
@@ -135,6 +170,8 @@ function serveManifest(platform, res, staticRoot = STATIC_ROOT) {
   const manifest = fs.readFileSync(manifestPath, 'utf-8');
   res.writeHead(200, {
     'content-type': 'application/json',
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'no-cache',
     'expo-protocol-version': '1',
     'expo-sfv-version': '0',
   });
@@ -150,29 +187,56 @@ function serveLandingPage(req, res, landingPageTemplate, appName, activeBasePath
     .replace(/EXPS_URL_JSON_PLACEHOLDER/g, toScriptString(expsUrl))
     .replace(/APP_NAME_PLACEHOLDER/g, escapeHtml(appName));
 
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'no-store',
+  });
   res.end(html);
 }
 
 function serveStaticFile(urlPath, res, staticRoot = STATIC_ROOT) {
   const filePath = resolveStaticFilePath(urlPath, staticRoot);
   if (!filePath) {
-    res.writeHead(403);
+    res.writeHead(403, { 'x-content-type-options': 'nosniff' });
     res.end('Forbidden');
     return;
   }
 
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    res.writeHead(404);
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.map') {
+    res.writeHead(404, { 'x-content-type-options': 'nosniff' });
     res.end('Not Found');
     return;
   }
 
-  const ext = path.extname(filePath).toLowerCase();
-  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  const content = fs.readFileSync(filePath);
-  res.writeHead(200, { 'content-type': contentType });
-  res.end(content);
+  fs.stat(filePath, (statError, stats) => {
+    if (statError || !stats.isFile()) {
+      res.writeHead(404, { 'x-content-type-options': 'nosniff' });
+      res.end('Not Found');
+      return;
+    }
+
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const isImmutable =
+      urlPath.includes('/_expo/static/') || urlPath.includes('/bundles/');
+    res.writeHead(200, {
+      'content-type': contentType,
+      'content-length': String(stats.size),
+      'x-content-type-options': 'nosniff',
+      'cache-control': isImmutable
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=3600',
+    });
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'x-content-type-options': 'nosniff' });
+      }
+      res.destroy();
+    });
+    stream.pipe(res);
+  });
 }
 
 function handleRequest(

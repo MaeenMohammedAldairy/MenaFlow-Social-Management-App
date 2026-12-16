@@ -5,6 +5,7 @@ import {
   clerkProxyMiddleware,
   getClerkClientIp,
   getClerkProxyHost,
+  resolveClerkPublishableKey,
 } from "./clerkProxyMiddleware.ts";
 
 test("getClerkProxyHost trusts the edge proxy's last x-forwarded-host hop, not the client's first hop", () => {
@@ -156,4 +157,64 @@ test("getClerkClientIp forwards the edge proxy's last x-forwarded-for hop, not t
     getClerkClientIp({ headers: {}, socket: { remoteAddress: "10.0.0.2" } }),
     "10.0.0.2",
   );
+  assert.equal(
+    getClerkClientIp({
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      ip: "203.0.113.9",
+      socket: { remoteAddress: "10.0.0.2" },
+    }),
+    "203.0.113.9",
+  );
+  assert.equal(
+    getClerkClientIp({
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      socket: { remoteAddress: "10.0.0.2" },
+      app: { get: () => false },
+    }),
+    "10.0.0.2",
+  );
+  assert.equal(
+    getClerkProxyHost({
+      headers: {
+        "x-forwarded-host": "spoofed.example",
+        host: "direct.example",
+      },
+      app: { get: () => false },
+    }),
+    "direct.example",
+  );
+});
+
+test("resolveClerkPublishableKey rejects empty or unallowlisted hosts and returns fallback", () => {
+  const liveFallback = "pk_live_Y2xlcmsubWVuYWZsb3cuZXhhbXBsZSQ";
+  const allowlist = new Set(["app.menaflow.example"]);
+  assert.equal(
+    resolveClerkPublishableKey({ headers: {} }, undefined),
+    undefined,
+  );
+  assert.equal(
+    resolveClerkPublishableKey({ headers: {} }, "pk_test_abc", {}, allowlist),
+    "pk_test_abc",
+  );
+  assert.equal(
+    resolveClerkPublishableKey({ headers: {} }, liveFallback, {}, allowlist),
+    liveFallback,
+  );
+  assert.equal(
+    resolveClerkPublishableKey(
+      { headers: { host: "evil.example" } },
+      liveFallback,
+      {},
+      allowlist,
+    ),
+    liveFallback,
+  );
+  const derived = resolveClerkPublishableKey(
+    { headers: { host: "app.menaflow.example" } },
+    liveFallback,
+    {},
+    allowlist,
+  );
+  assert.ok(derived?.startsWith("pk_live_"));
+  assert.notEqual(derived, liveFallback);
 });

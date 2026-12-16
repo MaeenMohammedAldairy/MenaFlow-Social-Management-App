@@ -6,10 +6,24 @@
  */
 import type { IncomingHttpHeaders } from "http";
 import type { RequestHandler } from "express";
+import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { createProxyMiddleware } from "http-proxy-middleware";
 
 const CLERK_FAPI = "https://frontend-api.clerk.dev";
 export const CLERK_PROXY_PATH = "/api/__clerk";
+export const CLERK_PROXY_MAX_BUFFERED_BYTES = 5 * 1024 * 1024;
+
+type TrustProxyAwareRequest = {
+  headers: IncomingHttpHeaders;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+  app?: { get?: (name: string) => unknown };
+};
+
+function isProxyTrusted(req: TrustProxyAwareRequest): boolean {
+  const configured = req.app?.get?.("trust proxy");
+  return configured === undefined ? true : Boolean(configured);
+}
 
 function normalizeHost(value: string | undefined): string | undefined {
   const host = value?.trim().toLowerCase().replace(/:443$/, "").replace(/\.$/, "");
@@ -19,28 +33,41 @@ function normalizeHost(value: string | undefined): string | undefined {
 
 /**
  * Uses the last `x-forwarded-host` hop (written by the edge proxy, whereas the
- * first hop can be prepended by the client) and falls back to `Host`.
+ * first hop can be prepended by the client) when `trust proxy` is enabled, and
+ * falls back to `Host`.
  */
-export function getClerkProxyHost(req: {
-  headers: IncomingHttpHeaders;
-}): string | undefined {
-  const forwarded = req.headers["x-forwarded-host"];
-  const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
-  const hops = raw?.split(",").map((hop) => hop.trim()).filter(Boolean);
-  const edgeHost = hops?.[hops.length - 1];
-  return normalizeHost(edgeHost) || normalizeHost(req.headers.host);
+export function getClerkProxyHost(
+  req: TrustProxyAwareRequest,
+): string | undefined {
+  if (isProxyTrusted(req)) {
+    const forwarded = req.headers["x-forwarded-host"];
+    const raw = Array.isArray(forwarded)
+      ? forwarded[forwarded.length - 1]
+      : forwarded;
+    const hops = raw
+      ?.split(",")
+      .map((hop) => hop.trim())
+      .filter(Boolean);
+    const edgeHost = hops?.[hops.length - 1];
+    const normalized = normalizeHost(edgeHost);
+    if (normalized) return normalized;
+  }
+  return normalizeHost(req.headers.host);
 }
 
 /**
- * The client address to hand Clerk. Uses the last `x-forwarded-for` hop, which is
- * the one the edge proxy appended. The first hop is whatever the client sent, so
- * forwarding it would let a caller choose the address Clerk sees — the same reason
- * `getClerkProxyHost` takes the last `x-forwarded-host` hop.
+ * The client address to hand Clerk. Prefers Express's `req.ip` (which already
+ * honours the configured `trust proxy` depth), then falls back to the socket
+ * address when proxies are untrusted, or the last `x-forwarded-for` hop for
+ * bare `IncomingMessage` callers in tests.
  */
-export function getClerkClientIp(req: {
-  headers: IncomingHttpHeaders;
-  socket?: { remoteAddress?: string };
-}): string {
+export function getClerkClientIp(req: TrustProxyAwareRequest): string {
+  if (typeof req.ip === "string" && req.ip.trim()) {
+    return req.ip.trim();
+  }
+  if (!isProxyTrusted(req)) {
+    return req.socket?.remoteAddress || "";
+  }
   const forwarded = req.headers["x-forwarded-for"];
   const raw = Array.isArray(forwarded) ? forwarded.join(",") : forwarded;
   const hops = raw?.split(",").map((hop) => hop.trim()).filter(Boolean);
@@ -77,6 +104,30 @@ export function allowedClerkProxyHosts(
     if (host) hosts.add(host);
   }
   return hosts;
+}
+
+/**
+ * Resolves the Clerk publishable key for an incoming request.
+ *
+ * `publishableKeyFromHost` throws on an empty host and — for `pk_live_` keys —
+ * blindly builds `clerk.<host>` from whatever hostname is supplied, which lets
+ * a forged `Host` header steer Clerk's handshake redirect URL and trusted
+ * referrer check. Only derive a per-host key when the host is explicitly
+ * allowlisted; otherwise keep `fallbackKey`.
+ */
+export function resolveClerkPublishableKey(
+  req: TrustProxyAwareRequest,
+  fallbackKey: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  allowedHosts?: Set<string>,
+): string | undefined {
+  if (!fallbackKey) return undefined;
+  if (fallbackKey.startsWith("pk_test_")) return fallbackKey;
+  const host = getClerkProxyHost(req);
+  if (!host) return fallbackKey;
+  const hosts = allowedHosts ?? allowedClerkProxyHosts(env);
+  if (!hosts.has(host)) return fallbackKey;
+  return publishableKeyFromHost(host, fallbackKey);
 }
 
 export function clerkProxyMiddleware(): RequestHandler {
@@ -136,14 +187,32 @@ export function clerkProxyMiddleware(): RequestHandler {
         }
 
         const chunks: Buffer[] = [];
-        proxyRes.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let totalBytes = 0;
+        let overflowed = false;
+        proxyRes.on("data", (chunk: Buffer) => {
+          if (overflowed) return;
+          totalBytes += chunk.length;
+          if (totalBytes > CLERK_PROXY_MAX_BUFFERED_BYTES) {
+            overflowed = true;
+            chunks.length = 0;
+            proxyRes.destroy();
+            if (!res.headersSent) {
+              res.writeHead(502, { "content-length": "0" });
+            }
+            res.end();
+            return;
+          }
+          chunks.push(chunk);
+        });
         proxyRes.on("end", () => {
+          if (overflowed) return;
           const body = Buffer.concat(chunks);
           headers["content-length"] = String(body.length);
           res.writeHead(status, headers);
           res.end(body);
         });
         proxyRes.on("error", () => {
+          if (overflowed) return;
           if (!res.headersSent) {
             res.writeHead(502, { "content-length": "0" });
           }

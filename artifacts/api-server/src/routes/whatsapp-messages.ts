@@ -1705,7 +1705,7 @@ router.get("/social/whatsapp/public-media/:mediaId", async (req, res) => {
       req.query.variant === "instagram-jpeg"
     ? req.query.variant
     : "original";
-  if (!verifySignedMediaRequest(mediaId, expires, signature, variant)) {
+  if (!verifySignedMediaRequest(mediaId, expires, signature, variant, "whatsapp")) {
     res.status(403).json({ error: "رابط الوسائط غير صالح أو منتهي الصلاحية." });
     return;
   }
@@ -1753,6 +1753,7 @@ router.get(
         return;
       }
 
+      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       await serveMedia(req, res, media, "original", false);
     } catch (error) {
       logger.error({ error }, "Error serving WhatsApp media");

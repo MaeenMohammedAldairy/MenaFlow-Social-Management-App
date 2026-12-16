@@ -74,6 +74,11 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
   const workspaceId = requestWorkspaceId(req);
   const { idea, businessContext, provider, tone, channel } = parsed.data;
   const prompt = buildPrompt({ idea, businessContext, tone, channel });
+  const abortController = new AbortController();
+  const handleClose = () => {
+    if (!res.writableEnded) abortController.abort();
+  };
+  res.on("close", handleClose);
   try {
     const generated = await callMeteredAiProvider(workspaceId, {
       preferredProvider: provider === "gemini" ? "gemini" : undefined,
@@ -84,7 +89,9 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
       temperature: 0.7,
       maxTokens: 700,
       timeoutMs: 30_000,
+      signal: abortController.signal,
     });
+    if (abortController.signal.aborted || res.writableEnded) return;
     res.json(
       GenerateAiContentResponse.parse({
         content: sanitizeAiGeneratedPostDraft(generated.content),
@@ -93,6 +100,7 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
       }),
     );
   } catch (error) {
+    if (abortController.signal.aborted || res.writableEnded) return;
     if (error instanceof SubscriptionAiQuotaError) {
       const denial = subscriptionDenial("aiGenerations", {
         used: error.used,
@@ -127,6 +135,8 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
     res
       .status(classified.status)
       .json(errorPayload(code, classified.message));
+  } finally {
+    res.off("close", handleClose);
   }
 });
 

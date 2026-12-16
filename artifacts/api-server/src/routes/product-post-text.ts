@@ -218,6 +218,11 @@ router.post(
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
 
+    const abortController = new AbortController();
+    const handleClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on("close", handleClose);
     try {
       // Facts the model is not trusted with are put back here, then checked: a
       // draft advertising another price never reaches the product row.
@@ -240,6 +245,7 @@ router.post(
           temperature: 0.7,
           maxTokens: 700,
           timeoutMs: 30_000,
+          signal: abortController.signal,
         },
         // A draft we refuse is not a draft the merchant paid for. Throwing here
         // refunds the unit; the same pure pair runs again below, on the same
@@ -289,6 +295,7 @@ router.post(
         generatedAt: generatedAt.toISOString(),
       });
     } catch (error) {
+      if (abortController.signal.aborted || res.writableEnded) return;
       if (error instanceof ProductPostTextRejected) {
         // The unit was refunded inside the metered call; all that is left is to
         // tell the merchant which fact the draft contradicted.
@@ -333,6 +340,8 @@ router.post(
       res
         .status(classified.status)
         .json(errorPayload(code, classified.message));
+    } finally {
+      res.off("close", handleClose);
     }
   },
 );

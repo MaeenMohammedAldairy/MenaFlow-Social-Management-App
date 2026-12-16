@@ -99,3 +99,41 @@ test("only pageviews and replay snapshots pass the event filter", () => {
     $snapshot_bytes: 1,
   });
 });
+
+test("isVercelWebAnalyticsEnabled is opt-in only", async () => {
+  const { isVercelWebAnalyticsEnabled } = await import("./web-analytics.ts");
+  assert.equal(isVercelWebAnalyticsEnabled(undefined), false);
+  assert.equal(isVercelWebAnalyticsEnabled(""), false);
+  assert.equal(isVercelWebAnalyticsEnabled("false"), false);
+  assert.equal(isVercelWebAnalyticsEnabled("1"), false);
+  assert.equal(isVercelWebAnalyticsEnabled("true"), true);
+  assert.equal(isVercelWebAnalyticsEnabled(" TRUE "), true);
+});
+
+test("removeVercelWebAnalyticsScript removes injected script tags and is safe when document is absent", async () => {
+  const { removeVercelWebAnalyticsScript, VERCEL_WEB_ANALYTICS_SRC } =
+    await import("./web-analytics.ts");
+  assert.equal(removeVercelWebAnalyticsScript(undefined), 0);
+  let removedCount = 0;
+  let queriedSelector = "";
+  const fakeDoc = {
+    querySelectorAll(selector) {
+      queriedSelector = selector;
+      return [
+        {
+          remove() {
+            removedCount += 1;
+          },
+        },
+        {
+          remove() {
+            removedCount += 1;
+          },
+        },
+      ];
+    },
+  };
+  assert.equal(removeVercelWebAnalyticsScript(fakeDoc), 2);
+  assert.equal(removedCount, 2);
+  assert.equal(queriedSelector, `script[src="${VERCEL_WEB_ANALYTICS_SRC}"]`);
+});

@@ -38,24 +38,32 @@ for (const envFile of [path.join(root, ".env")]) {
   }
 }
 
+if (!process.env.PORT?.trim()) {
+  process.env.PORT = "5000";
+}
+
 const children = targets.map((target) => {
   const child = spawn(pnpm, ["--filter", target.filter, "run", "dev"], {
     cwd: root,
     env: process.env,
+    shell: process.platform === "win32",
     stdio: ["inherit", "pipe", "pipe"],
   });
   const prefix = `${target.color}[${target.name}]\x1b[0m `;
-  for (const stream of [child.stdout, child.stderr]) {
+  for (const [stream, out] of [
+    [child.stdout, process.stdout],
+    [child.stderr, process.stderr],
+  ]) {
     let buffer = "";
     stream.setEncoding("utf8");
     stream.on("data", (chunk) => {
       buffer += chunk;
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      for (const line of lines) process.stdout.write(prefix + line + "\n");
+      for (const line of lines) out.write(prefix + line + "\n");
     });
     stream.on("end", () => {
-      if (buffer) process.stdout.write(prefix + buffer + "\n");
+      if (buffer) out.write(prefix + buffer + "\n");
     });
   }
   return { ...target, child };

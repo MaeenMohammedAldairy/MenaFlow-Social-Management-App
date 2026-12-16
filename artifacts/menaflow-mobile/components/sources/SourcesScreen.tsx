@@ -60,7 +60,6 @@ import * as WebBrowser from "expo-web-browser";
 import { randomUUID } from "expo-crypto";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/expo";
-import { ArrowLeft } from "lucide-react-native";
 import {
   getCountries,
   getCountryCallingCode,
@@ -151,46 +150,16 @@ import {
   useWhatsAppPairingPoll,
   type WhatsAppPairingInput,
 } from "@/hooks/use-whatsapp-pairing-poll";
+import { SourcesSetupFooter } from "./SourcesSetupFooter";
+import {
+  isSourceKey,
+  metaReturnUrl,
+  type DisconnectDialogState,
+  type LocalWhatsAppSyncState,
+  type WhatsAppSyncSettings,
+} from "./sources-screen-types";
 
 WebBrowser.maybeCompleteAuthSession();
-
-// OAuth return URL — web uses current origin, mobile uses custom scheme
-const metaReturnUrl =
-  Platform.OS === "web" && typeof window !== "undefined"
-    ? `${window.location.origin}/oauth/meta`
-    : "menaflow-mobile://oauth/meta";
-
-function isSourceKey(value: string): value is SourceKey {
-  return value === "facebook" || value === "instagram" || value === "whatsapp";
-}
-
-type WhatsAppSyncSettings = Record<WhatsAppSyncSettingKey, boolean>;
-type LocalWhatsAppSyncState = {
-  autoSyncEnabled: boolean;
-  syncMessagesEnabled: boolean;
-  syncImagesEnabled: boolean;
-  syncVideosEnabled: boolean;
-  groups: Array<{
-    groupJid: string;
-    groupName: string;
-    status: string;
-    savedMessageCount: number;
-    importedCount: number;
-    skippedCount: number;
-    failedCount: number;
-    lastSyncedAt?: string | null;
-    lastError?: string | null;
-    startedAt?: string | null;
-    completedAt?: string | null;
-  }>;
-};
-
-type DisconnectDialogState = {
-  platform: "facebook" | "instagram" | "whatsapp";
-  accountName: string;
-  status: "confirm" | "pending" | "success" | "error";
-  message?: string;
-};
 
 export function SourcesScreen({
   initialView,
@@ -2608,241 +2577,34 @@ function SourcesContent({
   ]);
 
   const setupFooter =
-    includeWhatsApp && isPublishingAccounts
-      ? (() => {
-          const advancePending =
-            completeSocialSetup.isPending ||
-            (progressSetup.isPending && progressSetup.variables === "advance");
-          const skipPending =
-            progressSetup.isPending && progressSetup.variables === "skip";
-          const anyProgressPending =
-            completeSocialSetup.isPending || progressSetup.isPending;
-          const connectionMutating =
-            disconnectingSource !== null ||
-            Object.values(busySources).some(Boolean);
-          const continueDisabled =
-            !hasConnectedSocialAccount ||
-            connectionsQuery.isError ||
-            connectionsQuery.isPending ||
-            onboardingPending ||
-            onboardingFailed ||
-            anyProgressPending ||
-            connectionMutating;
-          const skipDisabled =
-            anyProgressPending ||
-            onboardingPending ||
-            onboardingFailed ||
-            connectionMutating;
-          const hintPalette =
-            setupStatusCopy.tone === "ready"
-              ? {
-                  backgroundColor: colors.accent,
-                  foregroundColor: colors.accentForeground,
-                  icon: "check-circle" as const,
-                }
-              : setupStatusCopy.tone === "error"
-                ? {
-                    backgroundColor: colors.destructiveSoft,
-                    foregroundColor: colors.destructive,
-                    icon: "alert-circle" as const,
-                  }
-                : setupStatusCopy.tone === "attention"
-                  ? {
-                      backgroundColor: colors.warningSoft,
-                      foregroundColor: colors.warning,
-                      icon: "alert-circle" as const,
-                    }
-                  : {
-                      backgroundColor: colors.secondary,
-                      foregroundColor: colors.secondaryForeground,
-                      icon: "info" as const,
-                    };
-          const primaryForeground = continueDisabled
-            ? colors.disabledForeground
-            : colors.primaryForeground;
-          const secondaryForeground = skipDisabled
-            ? colors.disabledForeground
-            : colors.foreground;
-          return (
-            <View style={styles.setupFooter}>
-              <View
-                accessibilityLiveRegion="polite"
-                style={[
-                  styles.setupHint,
-                  { backgroundColor: hintPalette.backgroundColor },
-                ]}
-              >
-                {setupStatusCopy.tone === "loading" ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={hintPalette.foregroundColor}
-                  />
-                ) : (
-                  <Icon
-                    name={hintPalette.icon}
-                    size={18}
-                    color={hintPalette.foregroundColor}
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.setupHintText,
-                    { color: hintPalette.foregroundColor },
-                  ]}
-                >
-                  {setupStatusCopy.text}
-                </Text>
-              </View>
-              {(completeSocialSetup.isError || progressSetup.isError) && (
-                <Text
-                  accessibilityRole="alert"
-                  style={[
-                    styles.error,
-                    { color: colors.destructive, textAlign: "center" },
-                  ]}
-                >
-                  تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد المحاولة.
-                </Text>
-              )}
-              {showContinueAction ? (
-                <View style={styles.setupActionsRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      inOnboarding
-                        ? "متابعة إلى الأتمتة والردود"
-                        : "المتابعة إلى لوحة التحكم"
-                    }
-                    accessibilityState={{
-                      disabled: continueDisabled,
-                      busy: advancePending,
-                    }}
-                    disabled={continueDisabled}
-                    onPress={() =>
-                      inOnboarding
-                        ? startProgress("advance")
-                        : completeSocialSetup.mutate()
-                    }
-                    style={({ pressed }) => [
-                      styles.setupPrimary,
-                      styles.setupActionButton,
-                      {
-                        backgroundColor: continueDisabled
-                          ? colors.disabled
-                          : colors.primary,
-                        opacity: !continueDisabled && pressed ? 0.9 : 1,
-                      },
-                    ]}
-                  >
-                    {advancePending ? (
-                      <ActivityIndicator color={primaryForeground} />
-                    ) : (
-                      <>
-                        <Text
-                          style={[
-                            styles.setupPrimaryText,
-                            { color: primaryForeground },
-                          ]}
-                        >
-                          متابعة
-                        </Text>
-                        <ArrowLeft size={19} color={primaryForeground} />
-                      </>
-                    )}
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      inOnboarding
-                        ? "إكمال الإعداد لاحقًا والانتقال إلى لوحة التحكم"
-                        : "العودة إلى لوحة التحكم"
-                    }
-                    accessibilityState={{
-                      disabled: skipDisabled,
-                      busy: skipPending,
-                    }}
-                    disabled={skipDisabled}
-                    onPress={() =>
-                      inOnboarding
-                        ? startProgress("skip")
-                        : router.replace("/(tabs)")
-                    }
-                    style={({ pressed }) => [
-                      styles.setupSecondary,
-                      styles.setupActionButton,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: skipDisabled
-                          ? colors.disabled
-                          : colors.card,
-                        opacity: !skipDisabled && pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    {skipPending ? (
-                      <ActivityIndicator color={secondaryForeground} />
-                    ) : (
-                      <>
-                        <Text
-                          style={[
-                            styles.setupSecondaryText,
-                            { color: secondaryForeground },
-                          ]}
-                        >
-                          {inOnboarding ? "إكمال لاحقًا" : "لوحة التحكم"}
-                        </Text>
-                        <ArrowLeft size={17} color={secondaryForeground} />
-                      </>
-                    )}
-                  </Pressable>
-                </View>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="العودة إلى لوحة التحكم"
-                  accessibilityState={{
-                    disabled: anyProgressPending || connectionMutating,
-                  }}
-                  disabled={anyProgressPending || connectionMutating}
-                  onPress={() => router.replace("/(tabs)")}
-                  style={({ pressed }) => [
-                    styles.setupPrimary,
-                    {
-                      backgroundColor:
-                        anyProgressPending || connectionMutating
-                          ? colors.disabled
-                          : colors.primary,
-                      opacity: pressed ? 0.9 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.setupPrimaryText,
-                      {
-                        color:
-                          anyProgressPending || connectionMutating
-                            ? colors.disabledForeground
-                            : colors.primaryForeground,
-                      },
-                    ]}
-                  >
-                    العودة إلى لوحة التحكم
-                  </Text>
-                  <ArrowLeft
-                    size={18}
-                    color={
-                      anyProgressPending || connectionMutating
-                        ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
-                  />
-                </Pressable>
-              )}
-            </View>
-          );
-        })()
-      : null;
+    includeWhatsApp && isPublishingAccounts ? (
+      <SourcesSetupFooter
+        setupStatusCopy={setupStatusCopy}
+        inOnboarding={inOnboarding}
+        showContinueAction={showContinueAction}
+        hasConnectedSocialAccount={hasConnectedSocialAccount}
+        connectionsPending={connectionsQuery.isPending}
+        connectionsError={connectionsQuery.isError}
+        onboardingPending={onboardingPending}
+        onboardingFailed={onboardingFailed}
+        completeSetupPending={completeSocialSetup.isPending}
+        completeSetupError={completeSocialSetup.isError}
+        progressPending={progressSetup.isPending}
+        progressError={progressSetup.isError}
+        progressAction={progressSetup.variables}
+        connectionMutating={
+          disconnectingSource !== null ||
+          Object.values(busySources).some(Boolean)
+        }
+        onContinue={() =>
+          inOnboarding ? startProgress("advance") : completeSocialSetup.mutate()
+        }
+        onSkip={() =>
+          inOnboarding ? startProgress("skip") : router.replace("/(tabs)")
+        }
+        onReturnToDashboard={() => router.replace("/(tabs)")}
+      />
+    ) : null;
 
   return (
     <Page
