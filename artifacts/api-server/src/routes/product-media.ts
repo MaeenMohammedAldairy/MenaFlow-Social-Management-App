@@ -1,5 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import express, { Router } from "express";
 
@@ -34,6 +36,22 @@ import {
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 const router = Router();
+const inFlightInstagramJpeg = new Map<string, Promise<Buffer>>();
+
+function deduplicateInstagramJpeg(
+  key: string,
+  produce: () => Promise<Buffer>,
+): Promise<Buffer> {
+  const existing = inFlightInstagramJpeg.get(key);
+  if (existing) return existing;
+  const task = produce().finally(() => {
+    if (inFlightInstagramJpeg.get(key) === task) {
+      inFlightInstagramJpeg.delete(key);
+    }
+  });
+  inFlightInstagramJpeg.set(key, task);
+  return task;
+}
 import {
   mediaRequestOrigin,
   productMediaPreviews,
@@ -53,7 +71,7 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
   if (
     !mediaId ||
     !parsed ||
-    !verifySignedMediaRequest(mediaId, expires, signature, variant) ||
+    !verifySignedMediaRequest(mediaId, expires, signature, variant, "product") ||
     (variant !== "original" && parsed.mediaType !== "image")
   ) {
     res.status(403).json({ error: "رابط الوسائط غير صالح أو منتهي الصلاحية." });
@@ -99,13 +117,21 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
             throw cacheError;
           }
         }
-        const jpeg = await createMediaJpeg(await readMediaObject(storagePath));
-        void storeMediaObject(cachedPath, jpeg, "image/jpeg").catch(
-          (storeError) => {
-            logger.warn(
-              { err: storeError, mediaId },
-              "Failed to cache derived instagram-jpeg product image",
+        const jpeg = await deduplicateInstagramJpeg(
+          `supabase:${storagePath}`,
+          async () => {
+            const derived = await createMediaJpeg(
+              await readMediaObject(storagePath),
             );
+            void storeMediaObject(cachedPath, derived, "image/jpeg").catch(
+              (storeError) => {
+                logger.warn(
+                  { err: storeError, mediaId },
+                  "Failed to cache derived instagram-jpeg product image",
+                );
+              },
+            );
+            return derived;
           },
         );
         res.setHeader("Content-Type", mimeType);
@@ -150,10 +176,11 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
         throw new Error("INVALID_PRODUCT_MEDIA_PATH");
       }
       try {
-        const cached = await readFile(cachedPath);
+        const cachedStat = await stat(cachedPath);
         res.setHeader("Content-Type", mimeType);
+        res.setHeader("Content-Length", String(cachedStat.size));
         res.setHeader("Cache-Control", "private, max-age=300");
-        res.send(cached);
+        await pipeline(createReadStream(cachedPath), res);
         return;
       } catch (cacheError) {
         if (
@@ -167,23 +194,30 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
           throw cacheError;
         }
       }
-      const source = await readFile(resolvedPath);
-      const jpeg = await createMediaJpeg(source);
-      void writeFile(cachedPath, jpeg).catch((writeError) => {
-        logger.warn(
-          { err: writeError, mediaId },
-          "Failed to cache local instagram-jpeg product image",
-        );
-      });
+      const jpeg = await deduplicateInstagramJpeg(
+        `local:${resolvedPath}`,
+        async () => {
+          const source = await readFile(resolvedPath);
+          const derived = await createMediaJpeg(source);
+          void writeFile(cachedPath, derived).catch((writeError) => {
+            logger.warn(
+              { err: writeError, mediaId },
+              "Failed to cache local instagram-jpeg product image",
+            );
+          });
+          return derived;
+        },
+      );
       res.setHeader("Content-Type", mimeType);
       res.setHeader("Cache-Control", "private, max-age=300");
       res.send(jpeg);
       return;
     }
-    const file = await readFile(resolvedPath);
+    const fileStat = await stat(resolvedPath);
     res.setHeader("Content-Type", mimeType);
+    res.setHeader("Content-Length", String(fileStat.size));
     res.setHeader("Cache-Control", "private, max-age=300");
-    res.send(file);
+    await pipeline(createReadStream(resolvedPath), res);
   } catch (error) {
     if (
       error &&
@@ -191,7 +225,15 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
       "code" in error &&
       error.code === "ENOENT"
     ) {
-      res.status(404).json({ error: "ملف الوسائط غير متاح." });
+      if (!res.headersSent) {
+        res.status(404).json({ error: "ملف الوسائط غير متاح." });
+      }
+      return;
+    }
+    if (res.headersSent || res.destroyed) {
+      if (!res.destroyed) {
+        res.destroy(error instanceof Error ? error : undefined);
+      }
       return;
     }
     throw error;

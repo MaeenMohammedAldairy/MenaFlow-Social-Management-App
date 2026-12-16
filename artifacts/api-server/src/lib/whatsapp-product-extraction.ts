@@ -1,6 +1,5 @@
 import { storedPhotoEvidence, bundleConflict } from "./whatsapp-bundle-quality.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import {
   and,
   asc,
@@ -31,7 +30,6 @@ import {
   productExtractionSuggestions,
   products,
   whatsappProductExtractionJobs,
-  workspaces,
 } from "@workspace/db";
 import {
   QUOTA_EXHAUSTED_REASON_PREFIX,
@@ -138,13 +136,7 @@ import {
 import type { ProductAvailability } from "./product-validation.ts";
 import { normalizedProductName } from "./product-utils.ts";
 import { shouldAutoCreateProductDraft } from "./product-draft-policy.ts";
-import {
-  prepareVisionImage,
-  readStoredVisionMedia,
-  selectVisionMedia,
-  visionProductExtractionEnabled,
-} from "./product-vision-extraction.ts";
-import { readMediaObject } from "./whatsapp-media-storage.ts";
+import { visionProductExtractionEnabled } from "./product-vision-extraction.ts";
 import { logger } from "./logger.ts";
 import { isMissingSchemaError } from "./schema-readiness.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
@@ -161,6 +153,25 @@ import {
 } from "./whatsapp-extraction-coverage.ts";
 import { resolveWhatsAppExtractionBatch } from "./whatsapp-extraction-batch.ts";
 import { claimWhatsAppProductGroupExtraction } from "./whatsapp-product-group-claim.ts";
+import {
+  photoOnlyReview,
+  releaseJobsWaitingOnTerminalMedia,
+  relinkCompletedExtractionMedia,
+  waitingMediaSweepIntervalMs,
+  waitingMediaSweepLimit,
+} from "./whatsapp-product-extraction-maintenance.ts";
+import {
+  collectStoredVisionImages,
+  workspaceExtractionContext,
+} from "./whatsapp-product-extraction-vision.ts";
+
+export {
+  photoOnlyReview,
+  releaseJobsWaitingOnTerminalMedia,
+  relinkCompletedExtractionMedia,
+  waitingMediaSweepIntervalMs,
+  waitingMediaSweepLimit,
+};
 
 function extractionProductInput(candidate: ProductExtractionCandidate) {
   // A price without a currency cannot be a product: the catalog checks it. The
@@ -927,9 +938,6 @@ async function updateJob(
   return true;
 }
 
-/** Suggestions examined per relink pass; ordered, so none is starved. */
-const RELINK_SUGGESTION_BATCH = 100;
-
 /**
  * The pace at which a job waiting on a download looks again. The media and
  * extraction queues both run every 60 seconds, so anything longer is dead time
@@ -1164,150 +1172,6 @@ async function recordRejectedExtractionResponses(
       },
       "Could not store the rejected extraction response",
     );
-  }
-}
-
-async function readStoredVisionObject(locator: {
-  provider: "supabase" | "local";
-  locator: string;
-}): Promise<Buffer> {
-  return locator.provider === "supabase"
-    ? readMediaObject(locator.locator)
-    : readFile(locator.locator);
-}
-
-/**
- * The images of a group, read for the same call that reads its text.
- *
- * Reports what was available as well as what was used: a suggestion written from
- * two of thirteen photos has to be able to say so, or a reviewer cannot tell
- * «the photos had nothing to read» from «we never opened them».
- */
-async function collectStoredVisionImages(
-  workspaceId: string,
-  sources: readonly ProductExtractionSource[],
-): Promise<{
-  images: AiImage[];
-  /** One message id per image, in the same order, including repeated ids. */
-  sourceIds: string[];
-  mediaIds: string[];
-  sent: number;
-  stored: number;
-  used: number;
-  pending: number;
-}> {
-  const empty = {
-    images: [] as AiImage[],
-    sourceIds: [] as string[],
-    mediaIds: [] as string[],
-    sent: 0,
-    stored: 0,
-    used: 0,
-    pending: 0,
-  };
-  // Vision stays opt-in: it spends AI quota on messages that previously cost
-  // nothing. With it off the counts stay zero, which the media state reports as
-  // `not_applicable` rather than as a loss.
-  if (!visionProductExtractionEnabled()) return empty;
-  const rows = await db
-    .select({
-      id: menaWhatsAppMessageMedia.id,
-      messageId: menaWhatsAppMessageMedia.messageId,
-      mediaType: menaWhatsAppMessageMedia.mediaType,
-      mimeType: menaWhatsAppMessageMedia.mimeType,
-      sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
-      downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
-      storageProvider: menaWhatsAppMessageMedia.storageProvider,
-      storageKey: menaWhatsAppMessageMedia.storageKey,
-      storagePath: menaWhatsAppMessageMedia.storagePath,
-      mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
-    })
-    .from(menaWhatsAppMessageMedia)
-    .where(
-      and(
-        eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-        inArray(
-          menaWhatsAppMessageMedia.messageId,
-          sources.map((source) => source.id),
-        ),
-      ),
-    )
-    .orderBy(
-      asc(menaWhatsAppMessageMedia.messageId),
-      asc(menaWhatsAppMessageMedia.mediaIndex),
-    );
-  const visualRows = rows.filter((row) => {
-    const type = row.mediaType?.toLowerCase() ?? "";
-    const mime = row.mimeType?.toLowerCase() ?? "";
-    return type === "image" || mime.startsWith("image/");
-  });
-  const storedRows = visualRows.filter(
-    (row) => row.downloadStatus === "stored",
-  );
-  const pending = visualRows.filter(
-    (row) => row.downloadStatus !== "stored" && row.downloadStatus !== "failed",
-  ).length;
-  if (storedRows.length === 0) {
-    return { ...empty, sent: visualRows.length, pending };
-  }
-  const images: AiImage[] = [];
-  const sourceIds: string[] = [];
-  const mediaIds: string[] = [];
-  for (const row of selectVisionMedia(storedRows)) {
-    // An image that cannot be traced to a message cannot be quoted either, so it
-    // is not sent: every fact of the reading has to name a source.
-    if (!row.messageId) continue;
-    try {
-      const buffer = await readStoredVisionMedia(row, readStoredVisionObject);
-      images.push(await prepareVisionImage(buffer, row.mimeType));
-      sourceIds.push(row.messageId);
-      mediaIds.push(row.id);
-    } catch (error) {
-      logger.warn(
-        {
-          workspaceId,
-          mediaId: row.id,
-          reason:
-            error instanceof Error
-              ? error.message
-              : "PRODUCT_VISION_MEDIA_FAILED",
-        },
-        "Skipping image for product extraction",
-      );
-    }
-  }
-  return {
-    images,
-    sourceIds,
-    mediaIds,
-    sent: visualRows.length,
-    stored: storedRows.length,
-    used: images.length,
-    pending,
-  };
-}
-
-/**
- * The workspace's business country, used only to settle an ambiguous currency
- * word («45 ريال»). A missing or unknown country leaves extraction exactly as
- * strict as it was, so this lookup is allowed to fail quietly.
- */
-async function workspaceExtractionContext(
-  workspaceId: string,
-): Promise<ProductExtractionContext> {
-  try {
-    const [workspace] = await db
-      .select({ country: workspaces.country })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1);
-    return { workspaceCountry: workspace?.country ?? null };
-  } catch (error) {
-    logger.warn(
-      { workspaceId, error },
-      "PRODUCT_EXTRACTION_WORKSPACE_COUNTRY_UNAVAILABLE",
-    );
-    return { workspaceCountry: null };
   }
 }
 
@@ -2851,111 +2715,6 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
   }
 }
 
-/** Jobs examined per sweep, and how often the sweep runs. */
-export const waitingMediaSweepLimit = 50;
-export const waitingMediaSweepIntervalMs = 5 * 60_000;
-let lastWaitingMediaSweepAt = 0;
-
-/**
- * Fails jobs that are parked in `waiting_media` behind media that will never
- * arrive.
- *
- * The gate now refuses to park a job there in the first place, but rows written
- * before that change are already stuck and nothing else looks at them: the queue
- * selects `pending` only, so a `waiting_media` job is invisible to every pass.
- * Three such jobs sat in production for twelve hours behind a
- * `pendingJobs.waitingMedia` count that read as progress.
- *
- * Two conditions mark such a row:
- * - the job's own message has media that failed for good, or
- * - the job was parked with `WHATSAPP_MEDIA_DOWNLOAD_FAILED`, which is the mark
- *   the old gate wrote when *any* message of the bundle — including a sibling
- *   this join does not reach — had given up.
- *
- * The sweep releases those rows back to `pending` rather than failing them,
- * because whether a dead download is fatal is a question about the whole
- * bundle — is there text, or a photo that did arrive? — and only the gate, which
- * sees every source message, can answer it. A bundle with nothing readable left
- * is failed by the gate on the very next pass; a bundle with an offer written in
- * text is extracted instead of being thrown away for a photograph WhatsApp no
- * longer serves.
- *
- * Throttled and bounded because it runs inside a 3-second loop: a join over the
- * jobs table on every pass would cost more than the queue it protects.
- */
-export async function releaseJobsWaitingOnTerminalMedia(
-  now: number = Date.now(),
-): Promise<number> {
-  if (now - lastWaitingMediaSweepAt < waitingMediaSweepIntervalMs) return 0;
-  lastWaitingMediaSweepAt = now;
-
-  const stuck = await db
-    .select({
-      id: whatsappProductExtractionJobs.id,
-      workspaceId: whatsappProductExtractionJobs.workspaceId,
-    })
-    .from(whatsappProductExtractionJobs)
-    .leftJoin(
-      menaWhatsAppMessages,
-      and(
-        eq(
-          menaWhatsAppMessages.workspaceId,
-          whatsappProductExtractionJobs.workspaceId,
-        ),
-        eq(menaWhatsAppMessages.id, whatsappProductExtractionJobs.messageId),
-      ),
-    )
-    .where(
-      and(
-        eq(whatsappProductExtractionJobs.status, "waiting_media"),
-        or(
-          eq(
-            whatsappProductExtractionJobs.lastError,
-            "WHATSAPP_MEDIA_DOWNLOAD_FAILED",
-          ),
-          and(
-            eq(menaWhatsAppMessages.mediaAvailable, true),
-            eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
-          ),
-        ),
-      ),
-    )
-    .orderBy(asc(whatsappProductExtractionJobs.updatedAt))
-    .limit(waitingMediaSweepLimit);
-  if (stuck.length === 0) return 0;
-
-  const released = await db
-    .update(whatsappProductExtractionJobs)
-    .set({
-      status: "pending",
-      stage: "received",
-      lastError: null,
-      nextRunAt: new Date(now),
-      updatedAt: new Date(now),
-    })
-    .where(
-      and(
-        inArray(
-          whatsappProductExtractionJobs.id,
-          stuck.map((job) => job.id),
-        ),
-        // A different worker may have claimed a row since the SELECT above.
-        eq(whatsappProductExtractionJobs.status, "waiting_media"),
-      ),
-    )
-    .returning({ id: whatsappProductExtractionJobs.id });
-
-  logger.warn(
-    {
-      jobs: released.length,
-      workspaces: [...new Set(stuck.map((job) => job.workspaceId))].length,
-      limit: waitingMediaSweepLimit,
-    },
-    "PRODUCT_EXTRACTION_WAITING_MEDIA_RELEASED_FOR_REDECISION",
-  );
-  return released.length;
-}
-
 let productQueueRunning = false;
 
 export async function processWhatsAppProductExtractionQueue(): Promise<number> {
@@ -3134,288 +2893,4 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
   } finally {
     productQueueRunning = false;
   }
-}
-
-/**
- * Media downloads often finish after a suggestion has already become a draft.
- * This sweep attaches those late images/videos without touching merchant edits:
- * it only appends media ids that are not on the product yet.
- *
- * Two details are the whole point. The scan is ordered by `updated_at`, because
- * an unordered `LIMIT` returned whatever the index happened to yield and rows
- * that never came up were never relinked. And the write is one statement inside
- * the database — read the row, append, write it back — because a merchant saving
- * the product between the read and the write used to have their edit replaced by
- * the sweep's snapshot of what the media list looked like a moment earlier.
- */
-let relinkCursorId: string | null = null;
-
-export async function relinkCompletedExtractionMedia(): Promise<number> {
-  let suggestions = await db
-    .select({
-      id: productExtractionSuggestions.id,
-      workspaceId: productExtractionSuggestions.workspaceId,
-      productId: productExtractionSuggestions.productId,
-      extractedData: productExtractionSuggestions.extractedData,
-    })
-    .from(productExtractionSuggestions)
-    .where(
-      and(
-        isNotNull(productExtractionSuggestions.productId),
-        ne(productExtractionSuggestions.status, "dismissed"),
-        // Matches partial index `mena_product_extraction_relink_consent_idx` so
-        // idle passes avoid scanning and deserializing every approved suggestion.
-        sql`${productExtractionSuggestions.extractedData}->>'media_relink_consent' = 'true'`,
-        ...(relinkCursorId
-          ? [gt(productExtractionSuggestions.id, relinkCursorId)]
-          : []),
-      ),
-    )
-    .orderBy(asc(productExtractionSuggestions.id))
-    .limit(RELINK_SUGGESTION_BATCH);
-
-  if (suggestions.length < RELINK_SUGGESTION_BATCH && relinkCursorId !== null) {
-    // Reached the end of the table — wrap around to the beginning on the next pass.
-    relinkCursorId = null;
-    if (suggestions.length === 0) {
-      suggestions = await db
-        .select({
-          id: productExtractionSuggestions.id,
-          workspaceId: productExtractionSuggestions.workspaceId,
-          productId: productExtractionSuggestions.productId,
-          extractedData: productExtractionSuggestions.extractedData,
-        })
-        .from(productExtractionSuggestions)
-        .where(
-          and(
-            isNotNull(productExtractionSuggestions.productId),
-            ne(productExtractionSuggestions.status, "dismissed"),
-            sql`${productExtractionSuggestions.extractedData}->>'media_relink_consent' = 'true'`,
-          ),
-        )
-        .orderBy(asc(productExtractionSuggestions.id))
-        .limit(RELINK_SUGGESTION_BATCH);
-      if (suggestions.length === RELINK_SUGGESTION_BATCH) {
-        relinkCursorId = suggestions.at(-1)?.id ?? null;
-      }
-    }
-  } else if (suggestions.length === RELINK_SUGGESTION_BATCH) {
-    relinkCursorId = suggestions.at(-1)?.id ?? null;
-  }
-
-  const byProduct = new Map<
-    string,
-    { workspaceId: string; mediaIds: Set<string> }
-  >();
-  for (const suggestion of suggestions) {
-    // Legacy approvals do not record which photos were deliberately removed.
-    // Never mutate a reviewed catalog product without explicit relink consent.
-    if (
-      !suggestion.productId ||
-      (suggestion.extractedData as Record<string, unknown> | null)
-        ?.media_relink_consent !== true
-    )
-      continue;
-    let mediaIds = await resolveWhatsAppSourceMediaIds({
-      workspaceId: suggestion.workspaceId,
-      suggestionId: suggestion.id,
-    });
-    // If a text-only offer became a draft product BEFORE its photo album was
-    // linked into an accepted content bundle, follow the resolved bundle when
-    // unambiguous (no conflict, single product in the bundle, and no other
-    // unextracted product text outside this suggestion's sources).
-    const directSources = await db
-      .select({ messageId: productExtractionSources.messageId })
-      .from(productExtractionSources)
-      .where(
-        and(
-          eq(productExtractionSources.workspaceId, suggestion.workspaceId),
-          eq(productExtractionSources.suggestionId, suggestion.id),
-        ),
-      );
-    const directMessageIds = [
-      ...new Set(directSources.map((row) => row.messageId)),
-    ];
-    if (directMessageIds.length > 0) {
-      const resolvedGroup = await resolveProductGroup(
-        suggestion.workspaceId,
-        directMessageIds[0],
-      );
-      if (
-        resolvedGroup &&
-        !resolvedGroup.conflict &&
-        resolvedGroup.bundleId &&
-        resolvedGroup.memberIds.length > directMessageIds.length
-      ) {
-        const directSet = new Set(directMessageIds);
-        const extraMemberIds = resolvedGroup.memberIds.filter(
-          (id) => !directSet.has(id),
-        );
-        const competingProducts = await db
-          .select({ productId: productExtractionSuggestions.productId })
-          .from(productExtractionSources)
-          .innerJoin(
-            productExtractionSuggestions,
-            and(
-              eq(
-                productExtractionSuggestions.id,
-                productExtractionSources.suggestionId,
-              ),
-              eq(
-                productExtractionSuggestions.workspaceId,
-                productExtractionSources.workspaceId,
-              ),
-            ),
-          )
-          .where(
-            and(
-              eq(productExtractionSources.workspaceId, suggestion.workspaceId),
-              inArray(
-                productExtractionSources.messageId,
-                resolvedGroup.memberIds,
-              ),
-              isNotNull(productExtractionSuggestions.productId),
-              ne(productExtractionSuggestions.productId, suggestion.productId),
-              ne(productExtractionSuggestions.status, "dismissed"),
-              ne(productExtractionSuggestions.status, "superseded"),
-            ),
-          )
-          .limit(1);
-        const extraRows =
-          extraMemberIds.length > 0
-            ? await db
-                .select({
-                  textBody: menaWhatsAppMessages.textBody,
-                  caption: menaWhatsAppMessages.caption,
-                })
-                .from(menaWhatsAppMessages)
-                .where(
-                  and(
-                    eq(
-                      menaWhatsAppMessages.workspaceId,
-                      suggestion.workspaceId,
-                    ),
-                    inArray(menaWhatsAppMessages.id, extraMemberIds),
-                  ),
-                )
-            : [];
-        const extraHasUnrelatedText = extraRows.some((row) =>
-          Boolean(row.textBody?.trim() || row.caption?.trim()),
-        );
-        if (competingProducts.length === 0 && !extraHasUnrelatedText) {
-          const bundleMediaIds = await resolveWhatsAppSourceMediaIds({
-            workspaceId: suggestion.workspaceId,
-            messageIds: resolvedGroup.memberIds,
-          });
-          if (bundleMediaIds.length > 0) {
-            mediaIds = [...new Set([...mediaIds, ...bundleMediaIds])];
-          }
-        }
-      }
-    }
-    if (mediaIds.length === 0) continue;
-    const current = byProduct.get(suggestion.productId) ?? {
-      workspaceId: suggestion.workspaceId,
-      mediaIds: new Set<string>(),
-    };
-    for (const mediaId of mediaIds) current.mediaIds.add(mediaId);
-    byProduct.set(suggestion.productId, current);
-  }
-
-  let relinked = 0;
-  const relinkedProducts: Array<{
-    productId: string;
-    workspaceId: string;
-    mediaCount: number;
-  }> = [];
-  for (const [productId, value] of byProduct) {
-    const missing = [...value.mediaIds];
-    if (missing.length === 0) continue;
-    // One statement, evaluated against the row as it is when the update runs:
-    // appending here is what keeps a merchant's concurrent edit of the same
-    // product from being overwritten.
-    const updated = await db.execute(sql`
-      UPDATE ${products} AS p
-         SET media_urls = (
-               SELECT coalesce(jsonb_agg(ordered.value ORDER BY ordered.ordinality), '[]'::jsonb)
-                 FROM (
-                       SELECT element.value, min(element.ordinality) AS ordinality
-                         FROM jsonb_array_elements_text(
-                                coalesce(nullif(p.media_urls, 'null'::jsonb), '[]'::jsonb)
-                                || cast(${JSON.stringify(missing)} as jsonb)
-                              ) WITH ORDINALITY AS element(value, ordinality)
-                        GROUP BY element.value
-                      ) AS ordered
-             ),
-             updated_at = now()
-       WHERE p.id = ${productId}
-         AND p.workspace_id = ${value.workspaceId}
-         AND NOT coalesce(nullif(p.media_urls, 'null'::jsonb), '[]'::jsonb)
-               @> cast(${JSON.stringify(missing)} as jsonb)
-      RETURNING p.id
-    `);
-    const rows = (updated as unknown as { rows?: unknown[] })?.rows ?? [];
-    if (rows.length === 0) continue;
-    relinked += missing.length;
-    relinkedProducts.push({
-      productId,
-      workspaceId: value.workspaceId,
-      mediaCount: missing.length,
-    });
-  }
-  for (const entry of relinkedProducts) {
-    await recordExtractionEvent({
-      workspaceId: entry.workspaceId,
-      event: "MEDIA_RELINKED",
-      context: { productId: entry.productId, mediaCount: entry.mediaCount },
-    });
-  }
-  if (relinkedProducts.length > 0) {
-    // A product that used to say «its photos are gone» no longer may: the media
-    // state on its suggestions is what the review card reads. It moves to
-    // `partial` and not to `included`, because relinking proves that images
-    // reached the product, never that the extraction call saw them — and the
-    // difference is exactly what the field exists to tell a reviewer.
-    for (const entry of relinkedProducts) {
-      await db
-        .update(productExtractionSuggestions)
-        .set({ mediaState: "partial", updatedAt: new Date() })
-        .where(
-          and(
-            eq(productExtractionSuggestions.workspaceId, entry.workspaceId),
-            inArray(productExtractionSuggestions.productId, [entry.productId]),
-            inArray(productExtractionSuggestions.mediaState, [
-              "lost",
-              "pending",
-            ]),
-          ),
-        );
-    }
-    logger.info(
-      { products: relinkedProducts.length, mediaIds: relinked },
-      "PRODUCT_EXTRACTION_MEDIA_RELINKED",
-    );
-  }
-  return relinked;
-}
-
-/** Cache evidence can reopen a classification for manual review, never certify a product. */
-export function photoOnlyReview(
-  candidates: ProductExtractionCandidate[],
-  photos: ReturnType<typeof parseStoredWhatsAppImageFingerprint>[],
-  ids: string[],
-  expected: number,
-): ProductExtractionCandidate | null {
-  if (!expected || !ids.length || photos.length !== expected || !candidates.length ||
-      candidates.some((c) => c.classification !== "not_product") ||
-      photos.some((photo) => !photo?.isProduct || photo.isLogoOnly)) return null;
-  for (const field of ["brand", "model", "category"] as const) {
-    const values = photos.map((photo) => photo?.[field]?.trim().toLowerCase()).filter(Boolean);
-    if (new Set(values).size > 1) return null;
-  }
-  return {
-    ...candidates[0], classification: "product", complete: false,
-    sourceMessageIds: ids, imageIndexes: photos.map((_, i) => i + 1),
-    data: { ...candidates[0].data, photoOnly: true, priceStatus: "missing" },
-  };
 }

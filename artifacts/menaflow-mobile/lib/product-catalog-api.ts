@@ -250,10 +250,14 @@ export async function generateProductPostText(input: {
   channels: Array<PublishableAccount["channel"]>;
   tone?: ProductPostTone;
 }): Promise<{ text: string; source: "ai"; provider?: string; model?: string; generatedAt?: string }> {
-  return generatedGenerateProductPostText(input.productId, {
-    channels: input.channels,
-    ...(input.tone ? { tone: input.tone } : {}),
-  });
+  return generatedGenerateProductPostText(
+    input.productId,
+    {
+      channels: input.channels,
+      ...(input.tone ? { tone: input.tone } : {}),
+    },
+    { timeoutMs: 45_000 },
+  );
 }
 
 /** Store the merchant's own text, or `null` to go back to the composed one. */

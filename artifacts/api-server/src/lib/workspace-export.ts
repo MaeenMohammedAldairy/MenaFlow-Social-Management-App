@@ -1,4 +1,5 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
+import { runWithConcurrency } from "./concurrency.ts";
 import {
   db,
   menaContentSettings,
@@ -42,7 +43,12 @@ import {
  * The shape is intentionally loose in the contract (`WorkspaceExport`) so
  * sections can grow without regenerating typed clients.
  */
-export async function buildWorkspaceExport(workspaceId: string) {
+export const WORKSPACE_EXPORT_QUERY_CONCURRENCY = 4;
+
+export async function buildWorkspaceExport(
+  workspaceId: string,
+  concurrency: number = WORKSPACE_EXPORT_QUERY_CONCURRENCY,
+) {
   const [workspace] = await db
     .select({
       id: workspaces.id,
@@ -82,146 +88,176 @@ export async function buildWorkspaceExport(workspaceId: string) {
     whatsappMessageMedia,
     whatsappDirectMessages,
     deletionRequests,
-  ] = await Promise.all([
-    db
-      .select({
-        userId: workspaceMembers.userId,
-        role: workspaceMembers.role,
-        createdAt: workspaceMembers.createdAt,
-      })
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(workspaceSubscriptions)
-      .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
-      .limit(1),
-    db
-      .select()
-      .from(workspaceSubscriptionUsage)
-      .where(eq(workspaceSubscriptionUsage.workspaceId, workspaceId))
-      .limit(1),
-    db
-      .select()
-      .from(menaContentSettings)
-      .where(eq(menaContentSettings.workspaceId, workspaceId))
-      .limit(1),
-    db
-      .select()
-      .from(posts)
-      .where(eq(posts.workspaceId, workspaceId))
-      .orderBy(asc(posts.createdAt)),
-    db
-      .select()
-      .from(menaPostActivityEvents)
-      .where(eq(menaPostActivityEvents.workspaceId, workspaceId))
-      .orderBy(asc(menaPostActivityEvents.occurredAt)),
-    db
-      .select()
-      .from(menaPostPublications)
-      .where(eq(menaPostPublications.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaPostMetricSnapshots)
-      .where(eq(menaPostMetricSnapshots.workspaceId, workspaceId))
-      .orderBy(asc(menaPostMetricSnapshots.collectedAt)),
-    db.select().from(products).where(eq(products.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(productPosts)
-      .where(eq(productPosts.workspaceId, workspaceId)),
-    db.select().from(menaOrders).where(eq(menaOrders.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaOrderItems)
-      .where(eq(menaOrderItems.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaOrderEvents)
-      .where(eq(menaOrderEvents.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaOrderDeliveryEvents)
-      .where(eq(menaOrderDeliveryEvents.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaMetaOrderIntakes)
-      .where(eq(menaMetaOrderIntakes.workspaceId, workspaceId)),
-    // Masked: omit encryptedCustomerData ciphertext from the export payload.
-    db
-      .select({
-        id: menaWhatsAppOrderIntakes.id,
-        status: menaWhatsAppOrderIntakes.status,
-        awaitingField: menaWhatsAppOrderIntakes.awaitingField,
-        productId: menaWhatsAppOrderIntakes.productId,
-        quantity: menaWhatsAppOrderIntakes.quantity,
-        draftOrderId: menaWhatsAppOrderIntakes.draftOrderId,
-        createdAt: menaWhatsAppOrderIntakes.createdAt,
-        updatedAt: menaWhatsAppOrderIntakes.updatedAt,
-      })
-      .from(menaWhatsAppOrderIntakes)
-      .where(eq(menaWhatsAppOrderIntakes.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaMetaInboxItems)
-      .where(eq(menaMetaInboxItems.workspaceId, workspaceId)),
-    // Masked: identity metadata only, never the encrypted token.
-    db
-      .select({
-        pageId: menaMetaConnections.pageId,
-        pageName: menaMetaConnections.pageName,
-        instagramUserId: menaMetaConnections.instagramUserId,
-        instagramUsername: menaMetaConnections.instagramUsername,
-        grantedPermissions: menaMetaConnections.grantedPermissions,
-        connectedAt: menaMetaConnections.connectedAt,
-      })
-      .from(menaMetaConnections)
-      .where(eq(menaMetaConnections.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaWhatsAppConnections)
-      .where(eq(menaWhatsAppConnections.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaWhatsAppGroups)
-      .where(eq(menaWhatsAppGroups.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(menaWhatsAppMessages)
-      .where(eq(menaWhatsAppMessages.workspaceId, workspaceId)),
-    // Masked: omit internal server filesystem paths (storagePath / thumbnailPath).
-    db
-      .select({
-        id: menaWhatsAppMessageMedia.id,
-        groupJid: menaWhatsAppMessageMedia.groupJid,
-        messageId: menaWhatsAppMessageMedia.messageId,
-        mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
-        mediaType: menaWhatsAppMessageMedia.mediaType,
-        fileName: menaWhatsAppMessageMedia.fileName,
-        mimeType: menaWhatsAppMessageMedia.mimeType,
-        sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
-        downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
-        createdAt: menaWhatsAppMessageMedia.createdAt,
-      })
-      .from(menaWhatsAppMessageMedia)
-      .where(eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)),
-    // Masked: omit AES-GCM ciphertexts (encryptedRemoteJid / encryptedTextBody).
-    db
-      .select({
-        id: menaWhatsAppDirectMessages.id,
-        senderName: menaWhatsAppDirectMessages.senderName,
-        direction: menaWhatsAppDirectMessages.direction,
-        status: menaWhatsAppDirectMessages.status,
-        messageTimestamp: menaWhatsAppDirectMessages.messageTimestamp,
-        createdAt: menaWhatsAppDirectMessages.createdAt,
-      })
-      .from(menaWhatsAppDirectMessages)
-      .where(eq(menaWhatsAppDirectMessages.workspaceId, workspaceId)),
-    db
-      .select()
-      .from(workspaceDeletionRequests)
-      .where(eq(workspaceDeletionRequests.workspaceId, workspaceId)),
-  ]);
+  ] = await runWithConcurrency(
+    [
+      () =>
+        db
+          .select({
+            userId: workspaceMembers.userId,
+            role: workspaceMembers.role,
+            createdAt: workspaceMembers.createdAt,
+          })
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(workspaceSubscriptions)
+          .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
+          .limit(1),
+      () =>
+        db
+          .select()
+          .from(workspaceSubscriptionUsage)
+          .where(eq(workspaceSubscriptionUsage.workspaceId, workspaceId))
+          .orderBy(desc(workspaceSubscriptionUsage.periodKey)),
+      () =>
+        db
+          .select()
+          .from(menaContentSettings)
+          .where(eq(menaContentSettings.workspaceId, workspaceId))
+          .limit(1),
+      () =>
+        db
+          .select()
+          .from(posts)
+          .where(eq(posts.workspaceId, workspaceId))
+          .orderBy(asc(posts.createdAt)),
+      () =>
+        db
+          .select()
+          .from(menaPostActivityEvents)
+          .where(eq(menaPostActivityEvents.workspaceId, workspaceId))
+          .orderBy(asc(menaPostActivityEvents.occurredAt)),
+      () =>
+        db
+          .select()
+          .from(menaPostPublications)
+          .where(eq(menaPostPublications.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaPostMetricSnapshots)
+          .where(eq(menaPostMetricSnapshots.workspaceId, workspaceId))
+          .orderBy(asc(menaPostMetricSnapshots.collectedAt)),
+      () =>
+        db.select().from(products).where(eq(products.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(productPosts)
+          .where(eq(productPosts.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaOrders)
+          .where(eq(menaOrders.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaOrderItems)
+          .where(eq(menaOrderItems.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaOrderEvents)
+          .where(eq(menaOrderEvents.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaOrderDeliveryEvents)
+          .where(eq(menaOrderDeliveryEvents.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaMetaOrderIntakes)
+          .where(eq(menaMetaOrderIntakes.workspaceId, workspaceId)),
+      // Masked: omit encryptedCustomerData ciphertext from the export payload.
+      () =>
+        db
+          .select({
+            id: menaWhatsAppOrderIntakes.id,
+            status: menaWhatsAppOrderIntakes.status,
+            awaitingField: menaWhatsAppOrderIntakes.awaitingField,
+            productId: menaWhatsAppOrderIntakes.productId,
+            quantity: menaWhatsAppOrderIntakes.quantity,
+            draftOrderId: menaWhatsAppOrderIntakes.draftOrderId,
+            createdAt: menaWhatsAppOrderIntakes.createdAt,
+            updatedAt: menaWhatsAppOrderIntakes.updatedAt,
+          })
+          .from(menaWhatsAppOrderIntakes)
+          .where(eq(menaWhatsAppOrderIntakes.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaMetaInboxItems)
+          .where(eq(menaMetaInboxItems.workspaceId, workspaceId)),
+      // Masked: identity metadata only, never the encrypted token.
+      () =>
+        db
+          .select({
+            pageId: menaMetaConnections.pageId,
+            pageName: menaMetaConnections.pageName,
+            instagramUserId: menaMetaConnections.instagramUserId,
+            instagramUsername: menaMetaConnections.instagramUsername,
+            grantedPermissions: menaMetaConnections.grantedPermissions,
+            connectedAt: menaMetaConnections.connectedAt,
+          })
+          .from(menaMetaConnections)
+          .where(eq(menaMetaConnections.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaWhatsAppConnections)
+          .where(eq(menaWhatsAppConnections.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaWhatsAppGroups)
+          .where(eq(menaWhatsAppGroups.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(menaWhatsAppMessages)
+          .where(eq(menaWhatsAppMessages.workspaceId, workspaceId)),
+      // Masked: omit internal server filesystem paths (storagePath / thumbnailPath).
+      () =>
+        db
+          .select({
+            id: menaWhatsAppMessageMedia.id,
+            groupJid: menaWhatsAppMessageMedia.groupJid,
+            messageId: menaWhatsAppMessageMedia.messageId,
+            mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
+            mediaType: menaWhatsAppMessageMedia.mediaType,
+            fileName: menaWhatsAppMessageMedia.fileName,
+            mimeType: menaWhatsAppMessageMedia.mimeType,
+            sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
+            downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+            createdAt: menaWhatsAppMessageMedia.createdAt,
+          })
+          .from(menaWhatsAppMessageMedia)
+          .where(eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)),
+      // Masked: omit AES-GCM ciphertexts (encryptedRemoteJid / encryptedTextBody).
+      () =>
+        db
+          .select({
+            id: menaWhatsAppDirectMessages.id,
+            senderName: menaWhatsAppDirectMessages.senderName,
+            direction: menaWhatsAppDirectMessages.direction,
+            status: menaWhatsAppDirectMessages.status,
+            messageTimestamp: menaWhatsAppDirectMessages.messageTimestamp,
+            createdAt: menaWhatsAppDirectMessages.createdAt,
+          })
+          .from(menaWhatsAppDirectMessages)
+          .where(eq(menaWhatsAppDirectMessages.workspaceId, workspaceId)),
+      () =>
+        db
+          .select()
+          .from(workspaceDeletionRequests)
+          .where(eq(workspaceDeletionRequests.workspaceId, workspaceId)),
+    ],
+    concurrency,
+  );
 
   return {
     exportedAt: new Date().toISOString(),
@@ -231,6 +267,7 @@ export async function buildWorkspaceExport(workspaceId: string) {
     subscription: {
       current: subscription[0] ?? null,
       usage: subscriptionUsage[0] ?? null,
+      usageHistory: subscriptionUsage,
     },
     content: {
       settings: contentSettings[0] ?? null,

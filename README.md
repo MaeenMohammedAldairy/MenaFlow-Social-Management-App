@@ -98,6 +98,8 @@ pnpm --filter @workspace/db run generate         # فحص انحراف لقطة 
 | [`docs/TESTING.md`](docs/TESTING.md) | كيف تُشغَّل الاختبارات، الأنماط الثلاثة، وبوابات منع الانحدار |
 | [`docs/SUPABASE_DATABASE_SETUP.md`](docs/SUPABASE_DATABASE_SETUP.md) | تهيئة Supabase والترحيلات ونقل وسائط واتساب (`--apply`) |
 | [`docs/PRODUCTION_DEPLOYMENT.md`](docs/PRODUCTION_DEPLOYMENT.md) | تشغيل الإنتاج، Docker Compose، العمال، Clerk proxy، النسخ الاحتياطي |
+| [`docs/OWNER_CONSOLE.md`](docs/OWNER_CONSOLE.md) | لوحة المالك الداخلية: التفعيل، التفعيل اليدوي للخطط، وتنبيهات الويبهوك |
+| [`docs/SUBSCRIPTIONS_ARCHITECTURE.md`](docs/SUBSCRIPTIONS_ARCHITECTURE.md) | معمارية الخطط والاشتراكات والاستهلاك |
 | [`docs/POSTHOG_ANALYTICS.md`](docs/POSTHOG_ANALYTICS.md) | تحليلات المنتج PostHog (اختيارية ومعطّلة افتراضياً): الإعداد والأحداث والخصوصية |
 | [`docs/audit/STATUS.md`](docs/audit/STATUS.md) | الحالة الحيّة للتدقيق وبوابات التحقق |
 | [`docs/audit/post-and-product-publishing-audit-2026-12-04.md`](docs/audit/post-and-product-publishing-audit-2026-12-04.md) | تدقيق مساري نشر المنشورات والمنتجات (P1–P20) وسِجل ما نُفِّذ |
@@ -105,6 +107,6 @@ pnpm --filter @workspace/db run generate         # فحص انحراف لقطة 
 
 ## ملاحظات صريحة
 
-- **الدفع غير موصول بعد:** خطط Starter/Growth معروضة بلا مزوّد دفع؛ التفعيل اليدوي موجود في لوحة المالك (`POST /owner/workspaces/:id/subscription`)، بينما `POST /api/subscription/plan` يرفض بدء فترة مدفوعة جديدة بـ`402 PLAN_PAID_REQUIRES_PAYMENT` ما لم يضبط المشغّل `MENA_ENABLE_SELF_SERVICE_PAID_PLANS` لتسوية خارج التطبيق. لا تُقدَّم كخطط قابلة للشراء قبل ربط الدفع وwebhooks التجديد والإلغاء.
+- **الدفع غير موصول بعد:** خطط Starter/Growth معروضة بلا مزوّد دفع؛ التفعيل اليدوي متاح عبر نقطة API الخلفية للوحة المالك (`POST /api/owner/workspaces/:id/subscription` — واجهة `/owner` نفسها للعرض فقط حالياً)، بينما `POST /api/subscription/plan` يرفض بدء فترة مدفوعة جديدة بـ`402 PLAN_PAID_REQUIRES_PAYMENT` ما لم يضبط المشغّل `MENA_ENABLE_SELF_SERVICE_PAID_PLANS` لتسوية خارج التطبيق. لا تُقدَّم كخطط قابلة للشراء قبل ربط الدفع وwebhooks التجديد والإلغاء.
 - **حذف مساحة العمل:** يسجّل `POST /api/workspaces/current/deletion-request` طلب حذف قابل للتدقيق، وبعد انقضاء مهلة السماح (30 يوماً) ينفّذ العامل `workspace-deletion` التدمير تلقائياً (فك ويبهوك Meta، حذف مثيلات Evolution، مسح وسائط التخزين، وحذف صفوف المساحة وحسابات Clerk غير المنتمية لمساحة أخرى)؛ يُوصى بالتصدير المسبق قبل انقضاء المهلة.
 - `.agents/` تعليمات عمل لوكلاء التطوير وليست كود تشغيل.

@@ -17,6 +17,7 @@ import {
 } from "./publish-retry.ts";
 import {
   PublicMediaUrlError,
+  signedProductMediaUrl,
   signedWhatsAppMediaUrl,
 } from "./public-media-url.ts";
 import { metaConnectionAccessToken } from "./meta-connection-token.ts";
@@ -596,15 +597,15 @@ async function publishInstagram(
     return { status: "failed", reason: "INSTAGRAM_CAPTION_TOO_LONG" };
   }
   const mediaUrls = media.map((item) => {
-    const url = new URL(signedWhatsAppMediaUrl(
-      item.id,
-      false,
-      item.mediaType === "image" ? "instagram-jpeg" : "original",
-    ));
+    const variant = item.mediaType === "image" ? "instagram-jpeg" : "original";
     if (item.id.startsWith("product-media-")) {
-      url.pathname = `/api/social/products/public-media/${encodeURIComponent(item.id)}`;
+      const productUrl = signedProductMediaUrl(item.id, variant, undefined, false);
+      if (!productUrl) {
+        throw new PublicMediaUrlError("PUBLIC_MEDIA_BASE_URL_REQUIRED");
+      }
+      return productUrl;
     }
-    return url.toString();
+    return signedWhatsAppMediaUrl(item.id, false, variant);
   });
   const childIds: string[] = [];
   if (media.length > 1) {

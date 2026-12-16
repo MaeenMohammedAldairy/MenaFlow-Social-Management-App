@@ -217,24 +217,49 @@ test("an accepted outcome is written once per interval, not once per event", () 
   assert.equal(lastRecorded.size, 1);
 });
 
-test("a refusal is always written, even inside the interval", () => {
-  // A burst of refused calls is exactly when an operator needs every one: the
-  // count of refusals is the evidence, and throttling it would understate a
-  // misconfiguration that is rejecting hundreds of deliveries a minute.
+test("a refusal is throttled on its own shorter interval and respects the map cap", () => {
+  // Refusals remain visible within seconds, but an unauthenticated invalid-signature
+  // burst must not write a row per request or grow the map without bound.
   const lastRecorded = new Map();
+  let recorded = 0;
   for (let index = 0; index < 50; index += 1) {
-    assert.equal(
+    if (
       shouldRecordInboundWebhookAttempt({
         rejection: true,
         key: "whatsapp|WHATSAPP_WEBHOOK_REJECTED_SECRET|-|inst|-",
         now: 1_000 + index,
         intervalMs: 60_000,
+        rejectionIntervalMs: 5_000,
         lastRecorded,
-      }),
-      true,
-      index,
-    );
+      })
+    ) {
+      recorded += 1;
+    }
   }
+  assert.equal(recorded, 1);
+  assert.equal(
+    shouldRecordInboundWebhookAttempt({
+      rejection: true,
+      key: "whatsapp|WHATSAPP_WEBHOOK_REJECTED_SECRET|-|inst|-",
+      now: 6_000,
+      intervalMs: 60_000,
+      rejectionIntervalMs: 5_000,
+      lastRecorded,
+    }),
+    true,
+  );
+  // Distinct rejection keys cannot exceed INBOUND_WEBHOOK_THROTTLE_MAX_KEYS.
+  const capped = new Map();
+  for (let i = 0; i < INBOUND_WEBHOOK_THROTTLE_MAX_KEYS + 25; i += 1) {
+    shouldRecordInboundWebhookAttempt({
+      rejection: true,
+      key: `meta|META_WEBHOOK_REJECTED_SIGNATURE|-|inst-${i}|-`,
+      now: 10_000,
+      rejectionIntervalMs: 5_000,
+      lastRecorded: capped,
+    });
+  }
+  assert.ok(capped.size <= INBOUND_WEBHOOK_THROTTLE_MAX_KEYS);
 });
 
 test("different outcomes and instances do not share a throttle slot", () => {

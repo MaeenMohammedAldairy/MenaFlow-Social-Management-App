@@ -2,7 +2,7 @@
  * The applied history and `supabase/migrations/` must describe the same database.
  *
  * On 2026-12-09 three foreign-key indexes were created on the live project
- * (qznbujvanjvkfxpehcbq) as version `20261209223347_performance_and_fk_indexes`
+ * the production Supabase project as version `20261209223347_performance_and_fk_indexes`
  * while no file for them existed here. Nothing failed: `verify-migrations.mjs`
  * only replays this directory, and the Drizzle drift gate compares Drizzle with
  * a snapshot generated from Drizzle, so indexes have never been visible to a

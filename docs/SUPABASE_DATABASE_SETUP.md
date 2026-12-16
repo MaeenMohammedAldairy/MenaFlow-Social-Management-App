@@ -143,7 +143,7 @@ Before pointing the API at Supabase:
 ### Record: verification on a freshly provisioned project (2026-11-22)
 
 All 36 files in `supabase/migrations/` were applied, in filename order, to a new empty
-free-tier project (`qznbujvanjvkfxpehcbq`, ap-south-1, PostgreSQL 17.12, `public`
+free-tier project (`<redacted-project-ref>`, ap-south-1, PostgreSQL 17.12, `public`
 schema empty beforehand). Result, measured from the catalogues rather than assumed:
 
 - **42** `mena_*` tables, **129** indexes, **78** check constraints, **24** unique
@@ -189,7 +189,7 @@ generated artifact will flag its absence. It is now flagged by
 
 The inbound delivery log ("The delivery log" in `docs/INBOUND_DELIVERY_DIAGNOSTICS.md`) was
 the first migration since that exercise to add a table, and it was applied to the live
-project `qznbujvanjvkfxpehcbq`:
+project `<redacted-project-ref>`:
 
 - **The lockdown pair was added to the file first.** `20261124010000_inbound_webhook_events.sql`
   had shipped with its `CREATE TABLE` and four indexes but no
@@ -233,7 +233,7 @@ the table to exist before it will serve traffic.
 
 The message → product rebuild (`docs/MESSAGE_TO_PRODUCT_REBUILD_PLAN.md` §22) needed its
 schema in place before its code could run, so this migration — columns, not a table — was
-applied to `qznbujvanjvkfxpehcbq` through the Management API and recorded as
+applied to `<redacted-project-ref>` through the Management API and recorded as
 `20261127000000 / product_extraction_simplification`; history now holds **49** entries and
 `supabase db push --linked` has nothing pending. It adds no table, so the §2 lockdown guard
 had nothing to require: measured afterwards, **0** `mena_*` tables have RLS off and `anon`

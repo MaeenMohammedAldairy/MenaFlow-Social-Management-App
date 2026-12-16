@@ -102,10 +102,10 @@ export function resolveOwnerConsoleAccess(input: {
   }
   const token = bearerToken(input.authorization);
   if (token && matchesOwnerConsoleToken(token, ownerConsoleTokens(env))) {
-    return { allowed: true, mode, reason: "ok", userId: input.userId };
+    return { allowed: true, mode: "token", reason: "ok", userId: input.userId };
   }
   if (input.userId && ownerUserIds(env).includes(input.userId)) {
-    return { allowed: true, mode, reason: "ok", userId: input.userId };
+    return { allowed: true, mode: "clerk", reason: "ok", userId: input.userId };
   }
   return {
     allowed: false,
@@ -113,6 +113,22 @@ export function resolveOwnerConsoleAccess(input: {
     reason: input.userId || token ? "rejected" : "missing",
     userId: input.userId,
   };
+}
+
+/**
+ * Formats the operator identifier persisted in `mena_operator_audit_events`.
+ * Clerk sessions include the concrete `userId` so multiple owners can be told
+ * apart; token and dev sessions keep their mode label.
+ */
+export function formatOwnerActor(
+  mode: OwnerConsoleMode | string,
+  userId: string | null | undefined,
+): string {
+  const normalizedMode = String(mode || "unknown");
+  if (normalizedMode === "clerk" && userId?.trim()) {
+    return `operator:clerk:${userId.trim()}`;
+  }
+  return `operator:${normalizedMode}`;
 }
 
 export type OwnerWindowKey = "24h" | "7d" | "30d";

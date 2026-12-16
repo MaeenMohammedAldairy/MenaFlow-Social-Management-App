@@ -36,7 +36,7 @@ if (failed !== 0 || cancelled !== 0) {
 const pgSkips = lines.filter(
   (line) =>
     /# SKIP\b/i.test(line) &&
-    /MENAFLOW_TEST_DATABASE_URL|MENAFLOW_TEST_PG_SOCKET|WHATSAPP_TEST_DATABASE_URL|PostgreSQL integration/i.test(
+    /MENAFLOW_TEST_DATABASE_URL|MENAFLOW_TEST_PG_SOCKET|WHATSAPP_TEST_DATABASE_URL|PostgreSQL integration|PGlite not installed/i.test(
       line,
     ),
 );

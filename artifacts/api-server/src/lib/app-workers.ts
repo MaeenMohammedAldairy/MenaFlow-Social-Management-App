@@ -444,19 +444,27 @@ const workers: WorkerDefinition[] = [
  * running in whichever copy nobody reads, which is the failure this whole module
  * exists to prevent.
  */
-let workerPassRotationOffset = 0;
+// Seed the first offset from the current UTC minute so cold-start one-shot runs
+// (`MENA_WORKER_RUN_ONCE=true` or serverless cron) rotate across workers instead
+// of always starting at index 0.
+let workerPassRotationOffset: number | null = null;
 
 export async function runAppWorkersOnce(
   options: {
     only?: readonly string[] | null;
     budgetMs?: number;
     shouldContinue?: () => boolean;
+    nowMs?: number;
   } = {},
 ): Promise<WorkerPassResult> {
   const only = options.only && options.only.length > 0 ? options.only : null;
-  const startOffset = only ? 0 : workerPassRotationOffset;
+  if (workerPassRotationOffset === null && workers.length > 0) {
+    workerPassRotationOffset =
+      Math.floor((options.nowMs ?? Date.now()) / 60_000) % workers.length;
+  }
+  const startOffset = only ? 0 : (workerPassRotationOffset ?? 0);
   if (!only && workers.length > 0) {
-    workerPassRotationOffset = (workerPassRotationOffset + 1) % workers.length;
+    workerPassRotationOffset = (startOffset + 1) % workers.length;
   }
   if (!(await processSchemaGate.shouldRun())) {
     const selected = only

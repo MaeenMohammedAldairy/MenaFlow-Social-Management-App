@@ -1,6 +1,6 @@
 # سياسة الرسالة المحذوفة — القرار المطلوب، والأدلة التي تحدّده
 
-**التاريخ:** 2026-12-09 · **المشروع:** `qznbujvanjvkfxpehcbq` · **الفرع:** `arena/557aea1b-menaflow-social-management-app`
+**التاريخ:** 2026-12-09 · **المشروع:** `<redacted-project-ref>` · **الفرع:** `arena/557aea1b-menaflow-social-management-app`
 
 ---
 

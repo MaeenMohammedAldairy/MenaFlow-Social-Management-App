@@ -12,8 +12,9 @@ export async function downloadWorkspaceExport(
 ): Promise<string> {
   // Through the generated client: a refusal (401, a non-owner 403) arrives as
   // an ApiError with the server's message instead of WORKSPACE_EXPORT_HTTP_<n>.
-  // The default read deadline is the same one fetchApiResponse applied.
-  const payload = await exportWorkspaceData();
+  // Workspace export gathers 24 tables in bounded batches; give it more room
+  // than the 20s default read deadline.
+  const payload = await exportWorkspaceData({ timeoutMs: 60_000 });
   const contents = JSON.stringify(payload, null, 2);
   const fileName = `menaflow-export-${workspaceId}.json`;
 

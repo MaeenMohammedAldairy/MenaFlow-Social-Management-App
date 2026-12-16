@@ -64,8 +64,13 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
       } = t;
     `,
     "@clerk/express": `export const getAuth = () => ({ userId: null });`,
+    "express-rate-limit": `export const ipKeyGenerator = (ip) => ip;`,
     "background-worker-loop": `export const backgroundWorkerSnapshots = () => [];`,
     "whatsapp-extraction-quota-recovery.ts": `export const recoverExtractionQuotaPause = async () => true;`,
+    "owner-alert-check.ts": `
+      export const collectOwnerAlerts = async () => [];
+      export const dispatchOwnerCriticalAlerts = async () => "disabled";
+    `,
     "owner-alerts": `export const computeOwnerAlerts = () => [];`,
     "meta-auto-reply": `export const metaAutoReplyPausedCodes = [];`,
     "owner-access": `export const isLocalAuthDisabled = () => false;`,
@@ -83,6 +88,8 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
         clear: () => {},
       });
       export const escapeLikePattern = (v) => v;
+      export const formatOwnerActor = (mode, userId) =>
+        mode === "clerk" && userId ? "operator:clerk:" + userId : "operator:" + mode;
       export const ownerUsagePeriodKey = () => "2026-12";
       export const parseOwnerWindow = () => ({ key: "24h", hours: 24, since: new Date() });
       export const resolveOwnerConsoleAccess = () => __ot.accessResult;
@@ -569,4 +576,88 @@ test("activating over a paid period that still runs is refused instead of shorte
   assert.equal(status, 409);
   assert.equal(payload.code, "PAID_PERIOD_WOULD_SHRINK");
   assert.equal(updated, false, "a refused activation must not write the row");
+});
+
+test("POST /workspaces/:id/subscription records operator:clerk:<userId> and /session reports write scope", async () => {
+  let insertedAudit = null;
+  const active = {
+    workspaceId: "ws-2",
+    planId: "free",
+    status: "active",
+    currentPeriodStart: null,
+    currentPeriodEnd: null,
+    paymentProvider: null,
+  };
+  const tx = {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => [{ id: "ws-2", name: "متجر" }],
+          for: () => ({ limit: async () => [active] }),
+        }),
+      }),
+    }),
+    insert: () => ({
+      values: (row) => {
+        if (row.action) {
+          insertedAudit = row;
+          return Promise.resolve();
+        }
+        return { onConflictDoNothing: async () => {} };
+      },
+    }),
+    update: () => ({
+      set: (values) => ({
+        where: () => ({
+          returning: async () => [{ ...active, ...values }],
+        }),
+      }),
+    }),
+  };
+  const { routes } = await loadOwnerRouter({
+    accessResult: {
+      allowed: true,
+      mode: "clerk",
+      reason: "ok",
+      userId: "user_clerk_99",
+    },
+    dbImpl: { transaction: async (fn) => fn(tx) },
+  });
+  const sessionRoute = routes.find(
+    (r) => r.method === "get" && r.path === "/session",
+  );
+  let sessionBody;
+  await sessionRoute.handler(
+    { get: () => undefined },
+    {
+      locals: { ownerMode: "clerk", ownerUserId: "user_clerk_99" },
+      json: (v) => {
+        sessionBody = v;
+      },
+    },
+  );
+  assert.equal(sessionBody.scope, "read+subscription-write");
+
+  const activateRoute = routes.find(
+    (r) => r.method === "post" && r.path === "/workspaces/:id/subscription",
+  );
+  await activateRoute.handler(
+    {
+      params: { id: "ws-2" },
+      body: { planId: "starter", months: 1, reference: "نقداً" },
+      get: () => undefined,
+      ip: "2001:db8:abcd:0012::1",
+    },
+    {
+      locals: { ownerMode: "clerk", ownerUserId: "user_clerk_99" },
+      status() {
+        return this;
+      },
+      json() {},
+    },
+    (err) => {
+      throw err;
+    },
+  );
+  assert.equal(insertedAudit?.actor, "operator:clerk:user_clerk_99");
 });

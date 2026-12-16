@@ -153,10 +153,10 @@ test("app skips apiRateLimit for /owner, adds headers/code on /ai/content 429, a
     });
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    // 1. /api/owner/session hits ONLY owner-console store (1 entry), NOT api store
+    // 1. /api/owner/session uses the in-memory limiter (0 Postgres hits), NOT api store
     const ownerRes = await fetch(`${base}/api/owner/session`);
     assert.equal(ownerRes.status, 200);
-    assert.equal(hitsByNamespace.size, 1);
+    assert.equal(hitsByNamespace.size, 0);
 
     // 2. /api/ai/content hits api + ai-content up to limit 8, then returns 429 with RateLimit headers & AI_RATE_LIMITED
     for (let i = 0; i < 8; i += 1) {
@@ -172,12 +172,17 @@ test("app skips apiRateLimit for /owner, adds headers/code on /ai/content 429, a
     );
     assert.equal((await limited.json()).code, "AI_RATE_LIMITED");
 
-    // 3. Health probe stays up even when Postgres is unreachable; protected endpoint fails closed with 503
+    // 3. Health probe AND owner console stay up when Postgres is unreachable; Postgres-backed routes fail closed with 503
     setFailAllQueries(true);
     const healthRes = await fetch(`${base}/api/healthz`);
     assert.equal(healthRes.status, 200);
 
-    const failClosed = await fetch(`${base}/api/owner/session`);
+    const ownerDuringOutage = await fetch(`${base}/api/owner/session`);
+    assert.equal(ownerDuringOutage.status, 200);
+
+    const failClosed = await fetch(`${base}/api/ai/content`, {
+      method: "POST",
+    });
     assert.equal(failClosed.status, 503);
     assert.equal((await failClosed.json()).code, "SERVICE_UNAVAILABLE");
   } finally {

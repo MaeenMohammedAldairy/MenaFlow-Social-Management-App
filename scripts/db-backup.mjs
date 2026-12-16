@@ -39,14 +39,22 @@
 
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   statSync,
   unlinkSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+export const MINIMUM_EXPECTED_TABLES = 55;
 
 const USAGE = `الاستخدام:
   node scripts/db-backup.mjs backup
@@ -111,16 +119,52 @@ export function buildDatabaseChildEnv(baseEnv, password) {
   };
 }
 
-export function buildBackupArgs(sanitizedUrl, file) {
+export function buildBackupArgs(
+  sanitizedUrl,
+  file,
+  { includeSupabaseMigrations = false } = {},
+) {
   return [
     "--format=custom",
     "--schema=public",
+    ...(includeSupabaseMigrations ? ["--schema=supabase_migrations"] : []),
     "--no-owner",
     "--no-acl",
     "--compress=6",
     `--file=${file}`,
     sanitizedUrl,
   ];
+}
+
+function extractSupabaseProjectRef(parsed) {
+  const host = parsed.hostname.toLowerCase();
+  const direct = /^db\.([a-z0-9-]+)\.supabase\.co$/.exec(host);
+  if (direct) return direct[1];
+  if (/(^|\.)pooler\.supabase\.com$/.test(host)) {
+    const user = decodeURIComponent(parsed.username || "").toLowerCase();
+    const dot = user.indexOf(".");
+    if (dot > 0 && dot < user.length - 1) return user.slice(dot + 1);
+  }
+  return null;
+}
+
+/**
+ * True when two PostgreSQL URLs refer to the same logical database — including
+ * when one uses the Supabase direct host (`db.<ref>.supabase.co`) and the other
+ * uses the Supavisor pooler (`postgres.<ref>@...pooler.supabase.com`).
+ */
+export function isSameDatabase(sourceUrl, targetUrl) {
+  const source = new URL(sourceUrl);
+  const target = new URL(targetUrl);
+  const sourceDb = source.pathname.replace(/^\//, "");
+  const targetDb = target.pathname.replace(/^\//, "");
+  if (sourceDb !== targetDb) return false;
+  if (source.hostname.toLowerCase() === target.hostname.toLowerCase()) {
+    return true;
+  }
+  const sourceRef = extractSupabaseProjectRef(source);
+  const targetRef = extractSupabaseProjectRef(target);
+  return Boolean(sourceRef && targetRef && sourceRef === targetRef);
 }
 
 /** Host and database name only; credentials never reach the console or a log. */
@@ -146,7 +190,18 @@ function backupDirectory() {
     );
   }
   const resolved = path.resolve(configured);
-  mkdirSync(resolved, { recursive: true });
+  const relative = path.relative(REPO_ROOT, resolved);
+  if (
+    relative === "" ||
+    (!relative.startsWith(`..${path.sep}`) &&
+      relative !== ".." &&
+      !path.isAbsolute(relative))
+  ) {
+    console.warn(
+      `⚠ تحذير: MENA_BACKUP_DIR (${resolved}) يقع داخل مجلد المستودع. انقله إلى مسار خارجي دائم حتى لا يُرفع إلى Git بالخطأ.`,
+    );
+  }
+  mkdirSync(resolved, { recursive: true, mode: 0o700 });
   return resolved;
 }
 
@@ -166,9 +221,9 @@ function listDumps(directory) {
     .sort((a, b) => b.mtime - a.mtime);
 }
 
-function timestamp(date = new Date()) {
+export function timestamp(date = new Date()) {
   const pad = (value) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`;
 }
 
 function countTables(file, pgRestore) {
@@ -190,7 +245,11 @@ function countTables(file, pgRestore) {
  * restores to an empty database and would look successful in a monitoring
  * dashboard; that is the exact failure this check exists for.
  */
-function verify(file, pgRestore, { minimumTables = 40 } = {}) {
+function verify(
+  file,
+  pgRestore,
+  { minimumTables = MINIMUM_EXPECTED_TABLES } = {},
+) {
   if (!existsSync(file)) fail(1, `الملف غير موجود: ${file}`);
   const bytes = statSync(file).size;
   if (bytes < 1024)
@@ -227,16 +286,51 @@ function backup() {
   const { sanitizedUrl, password } = splitDatabaseConnectionUrl(url);
   const dbEnv = buildDatabaseChildEnv(process.env, password);
   const file = path.join(directory, `menaflow-${timestamp()}.dump`);
+  const tmpFile = `${file}.tmp`;
+  const psqlCmd = process.env.PSQL?.trim() || "psql";
+  const schemaProbe = run(
+    psqlCmd,
+    [
+      sanitizedUrl,
+      "--tuples-only",
+      "--no-psqlrc",
+      "--command",
+      "SELECT 1 FROM information_schema.schemata WHERE schema_name = 'supabase_migrations';",
+    ],
+    { env: dbEnv },
+  );
+  const includeSupabaseMigrations =
+    schemaProbe.status === 0 && (schemaProbe.stdout ?? "").trim() === "1";
 
   console.log(
-    `→ نسخ ${source.database}@${source.host}:${source.port} إلى ${file}`,
+    `→ نسخ ${source.database}@${source.host}:${source.port} إلى ${file}${includeSupabaseMigrations ? " (مع supabase_migrations)" : ""}`,
   );
-  const dump = run(pgDump, buildBackupArgs(sanitizedUrl, file), { env: dbEnv });
+  const dump = run(
+    pgDump,
+    buildBackupArgs(sanitizedUrl, tmpFile, { includeSupabaseMigrations }),
+    { env: dbEnv },
+  );
   if (dump.status !== 0) {
+    if (existsSync(tmpFile)) unlinkSync(tmpFile);
     fail(3, `فشل pg_dump: ${(dump.stderr ?? "").trim().slice(0, 600)}`);
   }
+  chmodSync(tmpFile, 0o600);
 
-  const verified = verify(file, pgRestore);
+  let committed = false;
+  const removeTempOnExit = () => {
+    if (!committed && existsSync(tmpFile)) {
+      try {
+        unlinkSync(tmpFile);
+      } catch {
+        // Best effort cleanup on failure exit.
+      }
+    }
+  };
+  process.once("exit", removeTempOnExit);
+  const verified = verify(tmpFile, pgRestore);
+  renameSync(tmpFile, file);
+  committed = true;
+  process.off("exit", removeTempOnExit);
   const dumps = listDumps(directory);
   const keep = retentionCount();
   for (const old of dumps.slice(keep)) {
@@ -262,14 +356,8 @@ function restore(file, intoUrl) {
   verify(file, pgRestore);
 
   const target = describeDatabase(intoUrl);
-  const source = process.env.DATABASE_URL?.trim()
-    ? describeDatabase(process.env.DATABASE_URL)
-    : null;
-  if (
-    source &&
-    source.host === target.host &&
-    source.database === target.database
-  ) {
+  const sourceUrl = process.env.DATABASE_URL?.trim();
+  if (sourceUrl && isSameDatabase(sourceUrl, intoUrl)) {
     fail(
       1,
       "قاعدة الهدف هي نفسها قاعدة المصدر. الاستعادة تكون إلى قاعدة مؤقتة، ثم تُقارن وتُنقل يدوياً بقرار.",
@@ -320,7 +408,7 @@ function restore(file, intoUrl) {
       `تعذّر التحقق من القاعدة المستعادة: ${(check.stderr ?? "").trim().slice(0, 400)}`,
     );
   const tables = Number((check.stdout ?? "").trim());
-  if (!Number.isInteger(tables) || tables < 40) {
+  if (!Number.isInteger(tables) || tables < MINIMUM_EXPECTED_TABLES) {
     fail(
       4,
       `القاعدة المستعادة تحتوي ${tables} جدولاً فقط — الاستعادة لم تنجح فعلياً.`,

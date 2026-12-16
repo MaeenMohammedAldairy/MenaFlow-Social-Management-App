@@ -984,8 +984,8 @@ router.post("/social/whatsapp/webhook", async (req, res) => {
       return;
     }
     res.status(200).json({ ok: true });
-  } catch {
-    logger.error("Evolution webhook could not be persisted");
+  } catch (error) {
+    logger.error({ err: error }, "Evolution webhook could not be persisted");
     res.status(500).json({ ok: false });
   }
 });

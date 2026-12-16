@@ -31,7 +31,7 @@ export type OwnerAlertNotifierDeps = {
       body: string;
       signal?: AbortSignal;
     },
-  ) => Promise<unknown>;
+  ) => Promise<{ ok?: boolean; status?: number } | unknown>;
   now?: () => number;
   throttleMs?: number;
   log?: { warn: (obj: Record<string, unknown>, msg: string) => void };
@@ -39,6 +39,30 @@ export type OwnerAlertNotifierDeps = {
 
 export const WEBHOOK_THROTTLE_MS = 10 * 60 * 1000;
 export const WEBHOOK_TIMEOUT_MS = 5_000;
+const DISCORD_CONTENT_MAX_LENGTH = 2_000;
+const DISCORD_HOSTS = new Set([
+  "discord.com",
+  "discordapp.com",
+  "canary.discord.com",
+  "ptb.discord.com",
+]);
+
+/**
+ * Native Discord incoming webhooks expect `{ content }` (max 2,000 chars) and
+ * reject `{ text }` with HTTP 400 unless the URL ends in `/slack`.
+ */
+export function isDiscordWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      DISCORD_HOSTS.has(parsed.hostname.toLowerCase()) &&
+      parsed.pathname.startsWith("/api/webhooks/") &&
+      !parsed.pathname.replace(/\/+$/, "").endsWith("/slack")
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type OwnerAlertNotifyResult =
   | "disabled"
@@ -73,18 +97,29 @@ export function createOwnerAlertNotifier(deps: OwnerAlertNotifierDeps) {
     );
     const text = `MenaFlow — ${critical.length} مشكلة حرجة تحتاج الانتباه الآن\n${lines.join("\n")}`;
 
+    const payload = isDiscordWebhookUrl(url)
+      ? { content: text.slice(0, DISCORD_CONTENT_MAX_LENGTH) }
+      : {
+          text,
+          // Slack renders `text`; structured alerts stay attached for generic
+          // webhook receivers (and Discord's `/slack` compatibility endpoint).
+          alerts: critical.map(({ code, message }) => ({ code, message })),
+        };
+
     try {
-      await deps.fetchImpl(url, {
+      const response = (await deps.fetchImpl(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          text,
-          // Slack renders only `text`; the structured copy is for webhooks
-          // that do parse it (Discord ignores unknown fields too).
-          alerts: critical.map(({ code, message }) => ({ code, message })),
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-      });
+      })) as { ok?: boolean; status?: number } | undefined;
+      if (response && response.ok === false) {
+        deps.log?.warn(
+          { status: response.status },
+          "Critical owner alert webhook returned non-OK status",
+        );
+        return "failed";
+      }
       return "sent";
     } catch (error) {
       deps.log?.warn(

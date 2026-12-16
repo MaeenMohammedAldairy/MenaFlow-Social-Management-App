@@ -38,7 +38,11 @@ const contract = readFileSync(
   "utf8",
 );
 const mobileClient = read("product-catalog-api.ts");
-const mobileScreen = read("../components/products/ProductCatalogScreen.tsx");
+const mobileScreen = [
+  read("../components/products/ProductCatalogScreen.tsx"),
+  read("../components/products/ConnectedAccountsScanPanel.tsx"),
+  read("../components/products/product-catalog-helpers.ts"),
+].join("\n");
 const mobileCatalogTabs = read("../components/products/ProductCatalogTabs.tsx");
 const mobileQueueStrip = read(
   "../components/products/ProductExtractionQueueStrip.tsx",

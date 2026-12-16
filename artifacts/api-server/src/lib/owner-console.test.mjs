@@ -97,7 +97,7 @@ test("access resolves for the token, for an allowlisted clerk user, or not at al
       authorization: undefined,
       env,
     }),
-    { allowed: true, mode: "token", reason: "ok", userId: "user_second" },
+    { allowed: true, mode: "clerk", reason: "ok", userId: "user_second" },
   );
 
   assert.equal(

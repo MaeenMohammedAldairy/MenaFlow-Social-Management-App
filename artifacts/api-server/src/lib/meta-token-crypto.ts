@@ -125,7 +125,13 @@ export function decryptSensitiveValueForRotation(
   const currentKey = requireEncryptionSecret();
 
   try {
-    return { value: decryptWithSecret(payload, currentKey) };
+    const decrypted = decryptWithSecretDetailed(payload, currentKey);
+    return decrypted.legacy
+      ? {
+          value: decrypted.value,
+          rotatedCiphertext: encryptSensitiveValue(decrypted.value),
+        }
+      : { value: decrypted.value };
   } catch {
     const previousKey = process.env.ENCRYPTION_KEY_PREVIOUS;
     if (!previousKey || previousKey === currentKey) {
@@ -164,8 +170,16 @@ export function decryptMetaTokenForRotation(payload: string): DecryptedMetaToken
 }
 
 function decryptWithSecret(payload: string, secret: string): string {
+  return decryptWithSecretDetailed(payload, secret).value;
+}
+
+function decryptWithSecretDetailed(
+  payload: string,
+  secret: string,
+): { value: string; legacy: boolean } {
   const parts = payload.split(":");
   let key: Buffer;
+  let legacy = false;
   let ivValue: string | undefined;
   let tagValue: string | undefined;
   let encryptedValue: string | undefined;
@@ -176,11 +190,12 @@ function decryptWithSecret(payload: string, secret: string): string {
   } else if (parts.length === 3) {
     [ivValue, tagValue, encryptedValue] = parts;
     key = legacyKey(secret);
+    legacy = true;
   } else {
     throw new Error("INVALID_ENCRYPTED_TOKEN");
   }
 
-  if (!ivValue || !tagValue || !encryptedValue) {
+  if (!ivValue || !tagValue || encryptedValue === undefined) {
     throw new Error("INVALID_ENCRYPTED_TOKEN");
   }
   const decipher = createDecipheriv(
@@ -189,8 +204,9 @@ function decryptWithSecret(payload: string, secret: string): string {
     Buffer.from(ivValue, "base64url"),
   );
   decipher.setAuthTag(Buffer.from(tagValue, "base64url"));
-  return Buffer.concat([
+  const value = Buffer.concat([
     decipher.update(Buffer.from(encryptedValue, "base64url")),
     decipher.final(),
   ]).toString("utf8");
+  return { value, legacy };
 }

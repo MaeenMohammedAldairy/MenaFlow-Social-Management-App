@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { build as esbuild } from "esbuild";
+import { build as esbuild, context as esbuildContext } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
 import { rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -11,12 +11,16 @@ import { execFileSync } from "node:child_process";
 globalThis.require = createRequire(import.meta.url);
 
 const artifactDir = path.dirname(fileURLToPath(import.meta.url));
+const watchMode = process.argv.includes("--watch");
+const isProduction = process.env.NODE_ENV === "production";
 
 async function buildAll() {
   const distDir = path.resolve(artifactDir, "dist");
-  await rm(distDir, { recursive: true, force: true });
+  if (!watchMode) {
+    await rm(distDir, { recursive: true, force: true });
+  }
 
-  await esbuild({
+  const options = {
     entryPoints: [
       path.resolve(artifactDir, "src/index.ts"),
       path.resolve(artifactDir, "src/worker.ts"),
@@ -108,8 +112,9 @@ async function buildAll() {
     ],
     sourcemap: "linked",
     plugins: [
-      // pino relies on workers to handle logging, instead of externalizing it we use a plugin to handle it
-      esbuildPluginPino({ transports: ["pino-pretty"] }),
+      // pino relies on workers to handle logging; only bundle pino-pretty outside
+      // production because `src/lib/logger.ts` disables the transport in prod.
+      esbuildPluginPino({ transports: isProduction ? [] : ["pino-pretty"] }),
     ],
     // Make sure packages that are cjs only (e.g. express) but are bundled continue to work in our esm output file
     banner: {
@@ -122,7 +127,16 @@ globalThis.__filename = __bannerUrl.fileURLToPath(import.meta.url);
 globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     `,
     },
-  });
+  };
+
+  if (watchMode) {
+    const ctx = await esbuildContext(options);
+    await ctx.rebuild();
+    await ctx.watch();
+    return;
+  }
+
+  await esbuild(options);
 }
 
 // The owner console is served by this process (see `src/app.ts`), so it has to be
@@ -181,7 +195,9 @@ function buildOwnerConsole() {
 }
 
 buildAll()
-  .then(buildOwnerConsole)
+  .then(() => {
+    if (!watchMode) buildOwnerConsole();
+  })
   .catch((err) => {
     console.error(err);
     process.exit(1);

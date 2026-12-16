@@ -198,6 +198,32 @@ test("/readyz answers 503 with the missing columns while the schema is behind", 
   );
 });
 
+test("/readyz omits missingSchema details when NODE_ENV is production", async () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await withHealthRoute(
+      {
+        snapshots: [],
+        shouldRun: false,
+        missing: ["mena_posts.scheduled_at"],
+        execute: async () => ({ rows: [] }),
+      },
+      async (base) => {
+        const res = await fetch(`${base}/readyz`);
+        assert.equal(res.status, 503);
+        const body = await res.json();
+        assert.equal(body.reason, "schema-behind");
+        assert.equal("missingSchema" in body, false);
+        assert.equal(body.action, "apply migrations");
+      },
+    );
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
 test("/readyz answers 503 without detail when the database is unreachable", async () => {
   await withHealthRoute(
     {

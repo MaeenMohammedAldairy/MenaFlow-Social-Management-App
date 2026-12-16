@@ -114,26 +114,38 @@ export function resolvePublicMediaBaseUrl(input: {
 const SIGNED_MEDIA_URL_TTL_SECONDS = 3600;
 const SIGNED_MEDIA_URL_BUCKET_SECONDS = 1800;
 
-export function signedWhatsAppMediaUrl(
-  mediaId: string,
-  allowLocalHttp = false,
-  variant: "original" | "thumbnail" | "instagram-jpeg" = "original",
-  requestOrigin?: string,
-): string {
+export type SignedMediaScope = "whatsapp" | "product";
+export type SignedMediaVariant = "original" | "thumbnail" | "instagram-jpeg";
+
+function deriveSignedMediaKey(rootKey: Buffer, scope: SignedMediaScope): Buffer {
+  return createHmac("sha256", rootKey)
+    .update(`menaflow:public-media:${scope}`)
+    .digest();
+}
+
+function buildSignedMediaUrl(input: {
+  scope: SignedMediaScope;
+  mediaId: string;
+  pathname: string;
+  allowLocalHttp: boolean;
+  variant: SignedMediaVariant;
+  requestOrigin?: string;
+}): string {
   const development = process.env.NODE_ENV === "development";
   const publicBase = resolvePublicMediaBaseUrl({
     configuredBase: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
     allowDeploymentFallbacks: development,
-    ...(development && allowLocalHttp && requestOrigin
-      ? { requestOrigin }
+    ...(development && input.allowLocalHttp && input.requestOrigin
+      ? { requestOrigin: input.requestOrigin }
       : {}),
     ...(development
       ? { expoPublicDomain: process.env.EXPO_PUBLIC_DOMAIN }
       : {}),
   });
   const localBase = process.env.EXPO_PUBLIC_DOMAIN?.trim();
-  const base = publicBase ||
-    (allowLocalHttp && development && localBase
+  const base =
+    publicBase ||
+    (input.allowLocalHttp && development && localBase
       ? `${/^https?:\/\//i.test(localBase) ? "" : "http://"}${localBase}`
       : "");
   if (!base) throw new PublicMediaUrlError("PUBLIC_MEDIA_BASE_URL_REQUIRED");
@@ -145,20 +157,41 @@ export function signedWhatsAppMediaUrl(
       (nowSeconds + SIGNED_MEDIA_URL_TTL_SECONDS) /
         SIGNED_MEDIA_URL_BUCKET_SECONDS,
     ) * SIGNED_MEDIA_URL_BUCKET_SECONDS;
-  const signature = createHmac("sha256", metaTokenEncryptionKey())
-    .update(`${mediaId}:${expires}:${variant}`)
+  const signingKey = deriveSignedMediaKey(metaTokenEncryptionKey(), input.scope);
+  const signature = createHmac("sha256", signingKey)
+    .update(`${input.scope}:${input.mediaId}:${expires}:${input.variant}`)
     .digest("hex");
-  const url = new URL(`/api/social/whatsapp/public-media/${encodeURIComponent(mediaId)}`, base);
+  const url = new URL(input.pathname, base);
   url.searchParams.set("expires", String(expires));
   url.searchParams.set("signature", signature);
-  if (variant !== "original") url.searchParams.set("variant", variant);
+  if (input.variant !== "original") url.searchParams.set("variant", input.variant);
   if (url.protocol !== "https:") {
     const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
-    if (!allowLocalHttp || process.env.NODE_ENV !== "development" || !isLocalHost) {
+    if (
+      !input.allowLocalHttp ||
+      process.env.NODE_ENV !== "development" ||
+      !isLocalHost
+    ) {
       throw new PublicMediaUrlError("PUBLIC_MEDIA_URL_MUST_USE_HTTPS");
     }
   }
   return url.toString();
+}
+
+export function signedWhatsAppMediaUrl(
+  mediaId: string,
+  allowLocalHttp = false,
+  variant: SignedMediaVariant = "original",
+  requestOrigin?: string,
+): string {
+  return buildSignedMediaUrl({
+    scope: "whatsapp",
+    mediaId,
+    pathname: `/api/social/whatsapp/public-media/${encodeURIComponent(mediaId)}`,
+    allowLocalHttp,
+    variant,
+    requestOrigin,
+  });
 }
 
 /** True when a media row has a generated thumbnail ready to serve. */
@@ -189,15 +222,19 @@ export function resolveSignedWhatsAppMediaUrl(
 
 export function signedProductMediaUrl(
   mediaId: string,
-  variant: "original" | "thumbnail" | "instagram-jpeg",
+  variant: SignedMediaVariant,
   requestOrigin?: string,
+  allowLocalHttp = true,
 ): string | null {
   try {
-    const url = new URL(
-      signedWhatsAppMediaUrl(mediaId, true, variant, requestOrigin),
-    );
-    url.pathname = `/api/social/products/public-media/${encodeURIComponent(mediaId)}`;
-    return url.toString();
+    return buildSignedMediaUrl({
+      scope: "product",
+      mediaId,
+      pathname: `/api/social/products/public-media/${encodeURIComponent(mediaId)}`,
+      allowLocalHttp,
+      variant,
+      requestOrigin,
+    });
   } catch (error) {
     if (error instanceof PublicMediaUrlError) return null;
     throw error;
@@ -208,22 +245,22 @@ export function verifySignedMediaRequest(
   mediaId: string,
   expiresValue: string,
   signature: string,
-  variant: "original" | "thumbnail" | "instagram-jpeg" = "original",
+  variant: SignedMediaVariant = "original",
+  scope: SignedMediaScope = "whatsapp",
 ): boolean {
   const expires = Number(expiresValue);
   if (!Number.isSafeInteger(expires) || expires <= Math.floor(Date.now() / 1000)) return false;
+  if (!/^[0-9a-f]{64}$/i.test(signature)) return false;
   const supplied = Buffer.from(signature, "hex");
-  const signedPayloads = variant === "original"
-    ? [`${mediaId}:${expires}:original`, `${mediaId}:${expires}`]
-    : [`${mediaId}:${expires}:${variant}`];
+  const payload = `${scope}:${mediaId}:${expires}:${variant}`;
   const verificationKeys = metaTokenVerificationKeys();
-  return verificationKeys.some((key) =>
-    signedPayloads.some((payload) => {
-      const expected = createHmac("sha256", key).update(payload).digest();
-      return (
-        supplied.length === expected.length &&
-        timingSafeEqual(expected, supplied)
-      );
-    }),
-  );
+  return verificationKeys.some((key) => {
+    const expected = createHmac("sha256", deriveSignedMediaKey(key, scope))
+      .update(payload)
+      .digest();
+    return (
+      supplied.length === expected.length &&
+      timingSafeEqual(expected, supplied)
+    );
+  });
 }

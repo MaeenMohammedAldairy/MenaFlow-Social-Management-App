@@ -38,3 +38,30 @@ test("buildBackupArgs pins public schema and never includes raw credentials on a
     false,
   );
 });
+
+test("isSameDatabase matches direct and Supabase pooler URLs for the same project ref and supports optional supabase_migrations", async () => {
+  const { isSameDatabase, timestamp, MINIMUM_EXPECTED_TABLES } =
+    await import("./db-backup.mjs");
+  assert.ok(MINIMUM_EXPECTED_TABLES >= 55);
+  assert.equal(timestamp(new Date("2026-12-16T03:04:05Z")), "20261216-030405");
+  assert.equal(
+    isSameDatabase(
+      "postgresql://postgres:a@db.myprojref.supabase.co:5432/postgres",
+      "postgresql://postgres.myprojref:b@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+    ),
+    true,
+  );
+  assert.equal(
+    isSameDatabase(
+      "postgresql://postgres:a@db.myprojref.supabase.co:5432/postgres",
+      "postgresql://postgres.otherref:b@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
+    ),
+    false,
+  );
+  const withMigrations = buildBackupArgs(
+    "postgresql://postgres@db.myprojref.supabase.co:5432/postgres",
+    "/backups/out.dump",
+    { includeSupabaseMigrations: true },
+  );
+  assert.ok(withMigrations.includes("--schema=supabase_migrations"));
+});

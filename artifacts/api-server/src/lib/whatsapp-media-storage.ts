@@ -220,11 +220,33 @@ export async function createSignedMediaUrl(
   return resolvedUrl;
 }
 
-export async function readMediaObject(objectPath: string, signal?: AbortSignal): Promise<Buffer> {
-  const { stream } = await streamMediaObject(objectPath, undefined, signal);
+export const MAX_READ_MEDIA_BYTES = 25 * 1024 * 1024;
+
+export async function readMediaObject(
+  objectPath: string,
+  signal?: AbortSignal,
+  maxBytes: number = MAX_READ_MEDIA_BYTES,
+): Promise<Buffer> {
+  const { stream, contentLength } = await streamMediaObject(
+    objectPath,
+    undefined,
+    signal,
+  );
+  const declared = contentLength ? Number(contentLength) : NaN;
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    stream.destroy();
+    throw new Error("MEDIA_OBJECT_TOO_LARGE");
+  }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      stream.destroy();
+      throw new Error("MEDIA_OBJECT_TOO_LARGE");
+    }
+    chunks.push(buf);
   }
   return Buffer.concat(chunks);
 }
@@ -313,12 +335,14 @@ export async function createMediaJpeg(buffer: Buffer): Promise<Buffer> {
 
 export function thumbnailObjectPath(objectPath: string): string {
   const extension = path.posix.extname(objectPath);
-  return `${objectPath.slice(0, -extension.length)}.thumb.webp`;
+  const base = extension ? objectPath.slice(0, -extension.length) : objectPath;
+  return `${base}.thumb.webp`;
 }
 
 export function instagramJpegObjectPath(objectPath: string): string {
   const extension = path.posix.extname(objectPath);
-  return `${objectPath.slice(0, -extension.length)}.ig.jpg`;
+  const base = extension ? objectPath.slice(0, -extension.length) : objectPath;
+  return `${base}.ig.jpg`;
 }
 
 /**

@@ -168,8 +168,8 @@ test("a signed media URL verifies only for its own id, variant and unexpired win
       true,
     );
 
-    // The product variant reuses the same signature over a different path, so
-    // the same verification applies.
+    // The product variant uses a domain-separated HMAC scope ("product") so a
+    // product URL signature cannot verify on WhatsApp and vice versa.
     const product = new URL(signedProductMediaUrl("media-1", "thumbnail"));
     assert.equal(product.pathname, "/api/social/products/public-media/media-1");
     assert.equal(
@@ -178,8 +178,29 @@ test("a signed media URL verifies only for its own id, variant and unexpired win
         product.searchParams.get("expires"),
         product.searchParams.get("signature"),
         "thumbnail",
+        "product",
       ),
       true,
+    );
+    assert.equal(
+      verifySignedMediaRequest(
+        "media-1",
+        product.searchParams.get("expires"),
+        product.searchParams.get("signature"),
+        "thumbnail",
+        "whatsapp",
+      ),
+      false,
+    );
+    assert.equal(
+      verifySignedMediaRequest(
+        "media-1",
+        thumbnail.searchParams.get("expires"),
+        thumbnail.searchParams.get("signature"),
+        "thumbnail",
+        "product",
+      ),
+      false,
     );
   } finally {
     if (original.key === undefined) delete process.env.ENCRYPTION_KEY;

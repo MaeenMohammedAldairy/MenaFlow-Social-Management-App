@@ -58,7 +58,10 @@ import { notifyAutoReplyDraft } from "./push-notifications";
 import { planAutoReplyFailure } from "./auto-reply-failure";
 import { formatMetaOrderDraftReply } from "./meta-order-messages";
 import { processMetaOrderIntake } from "./meta-order-intake";
-import { signedWhatsAppMediaUrl } from "./public-media-url";
+import {
+  signedProductMediaUrl,
+  signedWhatsAppMediaUrl,
+} from "./public-media-url";
 import { workspaceMediaKey } from "./product-utils.ts";
 import {
   getMetaPublishedPosts,
@@ -434,11 +437,8 @@ async function publishedPostImageUrls(
   });
   const productImages = productMediaIds.flatMap((mediaId) => {
     try {
-      const url = new URL(
-        signedWhatsAppMediaUrl(mediaId, true, "instagram-jpeg"),
-      );
-      url.pathname = `/api/social/products/public-media/${encodeURIComponent(mediaId)}`;
-      return [url.toString()];
+      const url = signedProductMediaUrl(mediaId, "instagram-jpeg");
+      return url ? [url] : [];
     } catch (error) {
       logger.warn(
         {

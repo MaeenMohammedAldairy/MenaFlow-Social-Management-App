@@ -93,13 +93,6 @@ if (Platform.OS === "web" && typeof document !== "undefined") {
   // Safari throws when a style array reaches a DOM node; install the guard
   // before the first render so a library slip can never take the app down.
   installWebStyleSafety();
-  // Vercel Web Analytics: load the first-party tracker once on production web.
-  if (!__DEV__ && !document.querySelector('script[src="/_vercel/insights/script.js"]')) {
-    const analytics = document.createElement("script");
-    analytics.src = "/_vercel/insights/script.js";
-    analytics.defer = true;
-    document.head.appendChild(analytics);
-  }
   document.documentElement.lang = "ar";
   document.documentElement.dir = "rtl";
 }

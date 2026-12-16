@@ -231,3 +231,33 @@ test("the v2 key is derived with scrypt, not the raw SHA-256 used for legacy pay
     else process.env.ENCRYPTION_KEY = configuredKey;
   }
 });
+
+test("empty strings round-trip and legacy SHA-256 payloads rotate under the current key", async () => {
+  const { decryptSensitiveValueForRotation, encryptSensitiveValue } =
+    await import("./meta-token-crypto.ts");
+  const configuredKey = process.env.ENCRYPTION_KEY;
+  try {
+    process.env.ENCRYPTION_KEY = "rotation-test-encryption-key-value-32!!";
+    const emptyCipher = encryptSensitiveValue("");
+    assert.equal(decryptMetaToken(emptyCipher), "");
+    assert.equal(decryptSensitiveValueForRotation(emptyCipher).value, "");
+
+    const legacyKey = createHash("sha256")
+      .update(process.env.ENCRYPTION_KEY, "utf8")
+      .digest();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", legacyKey, iv);
+    const encrypted = Buffer.concat([
+      cipher.update("legacy-secret", "utf8"),
+      cipher.final(),
+    ]);
+    const legacyPayload = `${iv.toString("base64url")}:${cipher.getAuthTag().toString("base64url")}:${encrypted.toString("base64url")}`;
+    const rotated = decryptSensitiveValueForRotation(legacyPayload);
+    assert.equal(rotated.value, "legacy-secret");
+    assert.ok(rotated.rotatedCiphertext?.startsWith("v2:"));
+    assert.equal(decryptMetaToken(rotated.rotatedCiphertext), "legacy-secret");
+  } finally {
+    if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = configuredKey;
+  }
+});

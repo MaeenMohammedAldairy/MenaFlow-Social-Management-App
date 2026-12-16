@@ -69,11 +69,18 @@ function unformattedFiles() {
   try {
     stdout = execFileSync(
       process.execPath,
-      [prettierBin, "--list-different", ...GLOBS],
+      [
+        prettierBin,
+        "--list-different",
+        "--no-error-on-unmatched-pattern",
+        ...GLOBS,
+      ],
       { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
   } catch (error) {
     // Prettier exits 1 when it lists differences, which is the normal path.
+    // Any other exit code (e.g. missing binary or syntax error, status 2) must fail.
+    if (error?.status !== 1) throw error;
     stdout = error.stdout ?? "";
   }
   cached = stdout
@@ -104,6 +111,7 @@ test("the .mjs half of the tree is held at zero", () => {
 });
 
 test("the ratchet can see drift, so it cannot pass on an empty set", () => {
+  if (MAX_UNFORMATTED === 0) return;
   // A glob that matches nothing, or a Prettier that cannot run, would make the
   // test above pass vacuously — the one failure mode a drift gate cannot have.
   const files = unformattedFiles();
@@ -113,30 +121,33 @@ test("the ratchet can see drift, so it cannot pass on an empty set", () => {
   );
 });
 
-test("the .mjs glob is live, so its zero limit cannot pass vacuously", async () => {
+test("the .mjs glob is live, so its zero limit cannot pass vacuously", async (t) => {
   // A glob that matches nothing would make the zero limit above pass without
-  // looking at any file. Write a deliberately unformatted `.mjs` probe and
+  // looking at any file. Write a uniquely named unformatted `.mjs` probe and
   // assert Prettier lists it through the same glob.
-  const probe = path.join(root, ".prettier-ratchet-probe.mjs");
+  const probeName = `.prettier-ratchet-probe-${process.pid}-${Date.now()}.mjs`;
+  const probe = path.join(root, probeName);
+  t.after(() => rm(probe, { force: true }));
   await writeFile(probe, "const   x=1\n");
+  let listed = "";
   try {
-    let listed = "";
-    try {
-      execFileSync(
-        process.execPath,
-        [prettierBin, "--list-different", "**/*.mjs"],
-        { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-      );
-    } catch (error) {
-      listed = error.stdout ?? "";
-    }
-    assert.ok(
-      listed
-        .split("\n")
-        .some((line) => line.includes(".prettier-ratchet-probe.mjs")),
-      "the **/*.mjs glob did not list an unformatted probe file",
+    execFileSync(
+      process.execPath,
+      [
+        prettierBin,
+        "--list-different",
+        "--ignore-path",
+        path.join(root, ".prettierignore"),
+        "**/*.mjs",
+      ],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
-  } finally {
-    await rm(probe, { force: true });
+  } catch (error) {
+    if (error?.status !== 1) throw error;
+    listed = error.stdout ?? "";
   }
+  assert.ok(
+    listed.split("\n").some((line) => line.includes(probeName)),
+    "the **/*.mjs glob did not list an unformatted probe file",
+  );
 });

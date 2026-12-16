@@ -180,6 +180,13 @@ export default tseslint.config(
     rules: {
       "no-console": "error",
       "no-restricted-imports": ["error", noDirectAiProvider],
+      // Ratchet: keeps the largest server modules (whatsapp-sync ~2.65k,
+      // whatsapp-product-extraction ~2.46k) from growing without extracting
+      // cohesive helpers.
+      "max-lines": [
+        "error",
+        { max: 2700, skipBlankLines: true, skipComments: true },
+      ],
     },
   },
 
@@ -209,19 +216,13 @@ export default tseslint.config(
       "no-console": "off",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
-      // Ratchet: WhatsAppGroupWorkspaceModal (~3.8k code lines), SourcesScreen
-      // (~3.6k), ProductCatalogScreen (~3.3k) and WhatsAppMessageGroupCard
-      // (~3.1k) are the four largest and all sit close to this ceiling; new
-      // features must extract components or hooks rather than grow a screen
-      // past it. The numbers are the current non-blank, non-comment counts.
-      //
-      // The ceiling moved from 3800 to 4200 when this file was first run through
-      // Prettier: wrapping at 80 columns added lines without adding code. The
-      // ratchet exists to stop *growth*, so it is re-baselined once to the
-      // formatted file rather than relaxed to a round number with room to spare.
+      // Ratchet: WhatsAppGroupWorkspaceModal (~3.64k code lines after extracting
+      // its types/helpers), SourcesScreen (~3.27k), and ProductCatalogScreen
+      // (~2.90k) are the largest screens; new features must extract components
+      // or hooks rather than grow a screen past this ceiling.
       "max-lines": [
         "error",
-        { max: 4200, skipBlankLines: true, skipComments: true },
+        { max: 3650, skipBlankLines: true, skipComments: true },
       ],
     },
   },

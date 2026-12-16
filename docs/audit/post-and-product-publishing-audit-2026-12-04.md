@@ -583,7 +583,7 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 **بهذا اكتملت المراحل الثلاث.** لم يبقَ سوى تشغيل التطبيق فعلياً (لا `node_modules` في هذه البيئة) لتأكيد السلوك على جهاز.
 ### التطبيق على قاعدة البيانات (2026-12-04)
 
-طُبِّق `20261204010000_product_post_text.sql` على مشروع Supabase `MenaFlow` (`qznbujvanjvkfxpehcbq`). الترحيل كان **الوحيد** المعلّق: قوبلت أسماء الترحيلات في المستودع بتاريخ القاعدة فلم يبقَ غيره.
+طُبِّق `20261204010000_product_post_text.sql` على مشروع Supabase `MenaFlow` (`<redacted-project-ref>`). الترحيل كان **الوحيد** المعلّق: قوبلت أسماء الترحيلات في المستودع بتاريخ القاعدة فلم يبقَ غيره.
 
 - الأعمدة الأربعة موجودة: `post_text text`, `post_text_source text`, `post_text_meta jsonb`, `post_text_updated_at timestamptz` — كلها قابلة للـ`NULL`.
 - القيدان موجودان ويعملان: محاولة `post_text_source='manual'` بلا نص، ومحاولة `post_text_source='human'`، رُفضتا بـ`23514`.

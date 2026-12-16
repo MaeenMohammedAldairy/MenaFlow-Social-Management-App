@@ -13,7 +13,6 @@ import helmet from "helmet";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import pinoHttp from "pino-http";
 import { clerkMiddleware } from "@clerk/express";
-import { publishableKeyFromHost } from "@clerk/shared/keys";
 import router from "./routes";
 import healthRouter from "./routes/health";
 import workerTickRouter from "./routes/worker-tick";
@@ -28,9 +27,10 @@ import {
   requestOwnerId,
 } from "./lib/owner-access";
 import {
+  allowedClerkProxyHosts,
   CLERK_PROXY_PATH,
   clerkProxyMiddleware,
-  getClerkProxyHost,
+  resolveClerkPublishableKey,
 } from "./middlewares/clerkProxyMiddleware";
 
 assertProductionConfiguration();
@@ -88,8 +88,38 @@ const evolutionWebhookRateLimit = rateLimit({
     });
   },
 });
+// In-memory store so an unauthenticated flood of invalid-signature requests
+// drops in RAM without adding write pressure to PostgreSQL.
+const metaWebhookRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 1_200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: requestIpKey,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: "تجاوز ويبهوك ميتا الحد المؤقت للطلبات. أعد المحاولة لاحقًا.",
+      code: "META_WEBHOOK_RATE_LIMITED",
+    });
+  },
+});
+const workerTickRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: requestIpKey,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: "طلبات كثيرة على مسار تشغيل العمال. انتظر دقيقة ثم أعد المحاولة.",
+      code: "WORKER_TICK_RATE_LIMITED",
+    });
+  },
+});
+// In-memory store on purpose: during a PostgreSQL outage the owner console
+// (/api/owner/alerts, /api/owner/workers) must remain reachable instead of
+// failing closed with 503 inside the rate-limit store.
 const ownerConsoleRateLimit = rateLimit({
-  store: rateStore("owner-console"),
   windowMs: 60_000,
   limit: 120,
   standardHeaders: true,
@@ -99,6 +129,34 @@ const ownerConsoleRateLimit = rateLimit({
     res.status(429).json({
       error: "طلبات كثيرة على لوحة المالك. انتظر دقيقة ثم أعد المحاولة.",
       code: "OWNER_CONSOLE_RATE_LIMITED",
+    });
+  },
+});
+const workspaceExportRateLimit = rateLimit({
+  store: rateStore("workspace-export"),
+  windowMs: 60 * 60_000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: "تصدير البيانات محدود بخمس مرات في الساعة. حاول لاحقًا.",
+      code: "WORKSPACE_EXPORT_RATE_LIMITED",
+    });
+  },
+});
+const productMediaUploadRateLimit = rateLimit({
+  store: rateStore("product-media-upload"),
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: "رفعت الكثير من صور المنتجات خلال وقت قصير. انتظر قليلًا.",
+      code: "PRODUCT_MEDIA_UPLOAD_RATE_LIMITED",
     });
   },
 });
@@ -229,6 +287,8 @@ app.use("/api", healthRouter);
  * only move while a warm instance keeps its `setInterval` alive — which is how
  * media rows and extraction jobs sat past their own `next_run_at` on 2026-11-27.
  */
+app.use("/api/internal/worker-tick", workerTickRateLimit);
+app.use("/api/internal/worker-diagnostics", workerTickRateLimit);
 app.use("/api", workerTickRouter);
 /**
  * Legal pages, mounted before the session middleware for a reason that is not
@@ -240,35 +300,11 @@ app.use("/api", workerTickRouter);
  */
 app.use("/api", legalPagesRouter);
 
-if (!isLocalAuthDisabled()) {
-  app.use(
-    clerkMiddleware((req) => ({
-      publishableKey: publishableKeyFromHost(
-        getClerkProxyHost(req) ?? "",
-        process.env.CLERK_PUBLISHABLE_KEY ??
-          process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
-      ),
-    })),
-  );
-}
-app.use("/api/social/whatsapp/webhook", evolutionWebhookRateLimit);
-app.use("/api", apiRateLimit);
-app.use("/api/diagnostics/client-errors", clientDiagnosticsRateLimit);
-app.use("/api/ai/content", aiContentRateLimit);
-app.use(
-  "/api/social/meta/webhook",
-  express.raw({ type: "application/json", limit: "1mb" }),
-);
-app.use("/api/social/whatsapp/webhook", express.json({ limit: "1mb" }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
 /**
- * Owner console: an internal read-only dashboard, built from
- * `artifacts/owner-console` and served by this same process so it needs neither
- * a second host nor a second domain. The page itself is public HTML with a
- * noindex header; every number behind it requires the owner credentials checked
- * in `routes/owner.ts`.
+ * Owner console: an internal dashboard (read-only UI; the API also exposes one
+ * audited manual plan activation endpoint), built from `artifacts/owner-console`
+ * and served before `clerkMiddleware` so static assets skip session handling.
+ * Every `/api/owner/*` route still enforces owner credentials in `routes/owner.ts`.
  */
 const ownerConsoleDir =
   process.env.MENA_OWNER_CONSOLE_DIST?.trim() ||
@@ -313,6 +349,41 @@ if (ownerConsoleAvailable) {
       );
   });
 }
+
+if (!isLocalAuthDisabled()) {
+  const allowedClerkHosts = allowedClerkProxyHosts();
+  app.use(
+    clerkMiddleware((req) => ({
+      publishableKey: resolveClerkPublishableKey(
+        req,
+        process.env.CLERK_PUBLISHABLE_KEY ??
+          process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+        process.env,
+        allowedClerkHosts,
+      ),
+    })),
+  );
+}
+app.use("/api/social/meta/webhook", metaWebhookRateLimit);
+app.use("/api/social/whatsapp/webhook", evolutionWebhookRateLimit);
+app.use("/api", apiRateLimit);
+app.use("/api/diagnostics/client-errors", clientDiagnosticsRateLimit);
+app.use("/api/ai/content", aiContentRateLimit);
+app.use("/api/workspaces/current/export", workspaceExportRateLimit);
+app.use("/api/social/products/media", (req, res, next) => {
+  if (req.method === "POST") {
+    productMediaUploadRateLimit(req, res, next);
+    return;
+  }
+  next();
+});
+app.use(
+  "/api/social/meta/webhook",
+  express.raw({ type: "application/json", limit: "1mb" }),
+);
+app.use("/api/social/whatsapp/webhook", express.json({ limit: "1mb" }));
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 app.use("/api/owner", ownerConsoleRateLimit);
 app.use("/api", router);
