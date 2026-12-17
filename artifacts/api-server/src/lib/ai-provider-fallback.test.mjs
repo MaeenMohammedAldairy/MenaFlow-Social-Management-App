@@ -243,3 +243,22 @@ test("no-attempt retry considers only configured cooling providers", async () =>
   assert.equal(error.message, "OPENAI_HTTP_429");
   assert.equal(error.retryAtMs, now + 90_000);
 });
+
+test("503 enters standard provider cooldown while 502/504 enter a shorter cooldown", () => {
+  assert.equal(isThrottledProviderReason("OPENAI_HTTP_503"), true);
+  assert.equal(isThrottledProviderReason("GEMINI_HTTP_503"), true);
+  assert.equal(
+    providerCooldownMs("OPENAI_HTTP_503", {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
+  assert.equal(providerCooldownMs("OPENAI_HTTP_500", {}), 0);
+
+  const gw502 = providerCooldownMs("OPENAI_HTTP_502", {});
+  const gw504 = providerCooldownMs("GEMINI_HTTP_504", {});
+  assert.equal(gw502, gw504);
+  assert.ok(gw502 >= 15_000 && gw502 < DEFAULT_AI_PROVIDER_COOLDOWN_MS);
+  assert.equal(
+    providerCooldownMs("OPENAI_HTTP_401", {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 6,
+  );
+});

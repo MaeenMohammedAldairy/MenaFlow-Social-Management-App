@@ -355,6 +355,9 @@ export function linkEvidenceChips(input: {
   if (evidence.note === "category_conflict") chips.unshift("نوع المنتج في الصورة يختلف عن الإعلان");
   if (evidence.note === "nearer_offer") chips.unshift("يوجد إعلان أقرب إلى وقت الصورة");
   if (evidence.note === "brand_only") chips.unshift("العلامة وحدها لا تؤكد المنتج");
+  if (evidence.note === "brand_not_in_text") chips.unshift("العلامة على الصورة غير مذكورة في النص");
+  if (evidence.note === "ambiguous_match") chips.unshift("يوجد أكثر من إعلان متقارب في النتيجة");
+  if (evidence.note === "weak_match") chips.unshift("تطابق بصري ضعيف — يحتاج تأكيدًا");
   if (evidence.note === "price_conflict") chips.unshift("أسعار مختلفة — تحقق من العرض");
   if (evidence.note === "incomplete_album") chips.unshift("تحليل الألبوم غير مكتمل — راجع الصور");
   if (typeof evidence.expectedImages === "number" && typeof evidence.analyzedImages === "number") {

@@ -43,10 +43,16 @@ function imageMessage(caption = null, extra = {}) {
   };
 }
 
-function plan(message, connection = CONNECTION, idPrefix = "media") {
+function plan(
+  message,
+  connection = CONNECTION,
+  idPrefix = "media",
+  scope = "group",
+) {
   const items = filterWhatsAppMediaItems(
     extractMediaItemsFromMessage(message),
     connection,
+    scope,
   );
   return items.map((item, mediaIndex) => {
     const sourceMetadata = whatsappDirectMediaSourceMetadata({
@@ -112,19 +118,28 @@ test("inline base64 and jpegThumbnail are stripped from stored metadata", () => 
   );
 });
 
-test("video, audio and document messages are each detected", () => {
-  const cases = [
-    ["videoMessage", "video/mp4", "video"],
-    ["audioMessage", "audio/ogg", "audio"],
-    ["documentMessage", "application/pdf", "document"],
-  ];
-  for (const [node, mimetype, expected] of cases) {
+test("video is detected while audio, document, and sticker media are excluded by default", () => {
+  const video = plan({
+    key: IDENTITY,
+    videoMessage: {
+      mimetype: "video/mp4",
+      directPath: "/media/videoMessage",
+      fileLength: 10,
+    },
+  });
+  assert.equal(video.length, 1);
+  assert.equal(video[0].row.mediaType, "video");
+
+  for (const [node, mimetype] of [
+    ["audioMessage", "audio/ogg"],
+    ["documentMessage", "application/pdf"],
+    ["stickerMessage", "image/webp"],
+  ]) {
     const planned = plan({
       key: IDENTITY,
       [node]: { mimetype, directPath: `/media/${node}`, fileLength: 10 },
     });
-    assert.equal(planned.length, 1, node);
-    assert.equal(planned[0].row.mediaType, expected, node);
+    assert.deepEqual(planned, [], node);
   }
 });
 
@@ -276,5 +291,63 @@ test("an album yields one idempotency identity per media node", () => {
   assert.equal(
     new Set(planned.map((entry) => entry.row.sourceMetadata.mediaIndex)).size,
     2,
+  );
+});
+
+test("direct scope allows audio and PDF documents, rejects stickers/docx/image-docs, and exposes clear failure labels", () => {
+  const audio = plan(
+    {
+      key: IDENTITY,
+      audioMessage: { mimetype: "audio/ogg; codecs=opus", directPath: "/a/1" },
+    },
+    CONNECTION,
+    "a",
+    "direct",
+  );
+  assert.equal(audio.length, 1);
+  assert.equal(audio[0].row.mediaType, "audio");
+
+  const pdf = plan(
+    {
+      key: IDENTITY,
+      documentMessage: { mimetype: "application/pdf", directPath: "/d/1" },
+    },
+    CONNECTION,
+    "p",
+    "direct",
+  );
+  assert.equal(pdf.length, 1);
+  assert.equal(pdf[0].row.mediaType, "document");
+
+  for (const [node, mimetype] of [
+    ["stickerMessage", "image/webp"],
+    ["documentMessage", "image/jpeg"],
+    ["documentMessage", "application/msword"],
+  ]) {
+    assert.deepEqual(
+      plan(
+        { key: IDENTITY, [node]: { mimetype, directPath: "/x/1" } },
+        CONNECTION,
+        "x",
+        "direct",
+      ),
+      [],
+      `${node}:${mimetype}`,
+    );
+  }
+
+  assert.match(
+    whatsappDirectMediaFailureLabel(
+      "document",
+      "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE",
+    ),
+    /غير مدعوم.*WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE/,
+  );
+  assert.match(
+    whatsappDirectMediaFailureLabel(
+      "image",
+      "WHATSAPP_MEDIA_SIGNATURE_MISMATCH",
+    ),
+    /صيغة.*WHATSAPP_MEDIA_SIGNATURE_MISMATCH/,
   );
 });

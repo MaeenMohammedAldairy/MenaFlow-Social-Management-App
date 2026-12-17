@@ -68,7 +68,7 @@ export function prepareAlbumFoldedSources(input: {
 
   for (const source of input.sources) {
     const meta = input.messageMetaById.get(source.id);
-    if (meta && isEmptyWhatsAppAlbumContainer(meta)) {
+    if (meta && isEmptyWhatsAppAlbumContainer(meta) && !visionSet.has(source.id)) {
       excludedContainerIds.push(source.id);
       continue;
     }

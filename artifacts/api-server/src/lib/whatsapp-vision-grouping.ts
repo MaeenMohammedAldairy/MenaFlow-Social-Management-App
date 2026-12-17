@@ -65,6 +65,7 @@ import {
   conflictingOfferPrices,
   explicitCategory, extractProductIdentifiers, printedModelCode,
   isOfferDetail,
+  isSkippedWhatsAppAlbumVideo,
   incompleteWhatsAppAlbumMembers,
   whatsAppSuggestionGroupKey,
   whatsAppSuggestionMessageTimeMs,
@@ -392,17 +393,20 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         { analyzedImages: number; expectedImages: number }
       >();
       const tracked = new Set(media.map((row) => row.messageId));
+      const nonImageAlbumItems = new Map<string, number>();
       for (const row of media) {
         const msg = byMessage.get(row.messageId);
-        if (
-          !msg ||
-          !(
-            row.mediaType?.toLowerCase() === "image" ||
-            row.mimeType?.toLowerCase().startsWith("image/")
-          )
-        )
-          continue;
+        if (!msg) continue;
         const key = whatsAppSuggestionGroupKey(msg);
+        const isImage =
+          row.mediaType?.toLowerCase() === "image" ||
+          row.mimeType?.toLowerCase().startsWith("image/");
+        if (!isImage) {
+          if (key.startsWith("album:")) {
+            nonImageAlbumItems.set(key, (nonImageAlbumItems.get(key) ?? 0) + 1);
+          }
+          continue;
+        }
         const count = counts.get(key) ?? {
           analyzedImages: 0,
           expectedImages: 0,
@@ -413,15 +417,34 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
       }
       // An announced attachment can precede its media row. Metadata-only
       // album containers have no mediaAvailable flag and do not count.
+      const declaredAlbumExpected = new Map<string, number>();
       for (const msg of input.messages) {
-        if (!msg.mediaAvailable || tracked.has(msg.id)) continue;
         const key = whatsAppSuggestionGroupKey(msg);
+        if (key.startsWith("album:")) {
+          declaredAlbumExpected.set(
+            key,
+            Math.max(declaredAlbumExpected.get(key) ?? 0, msg.mediaGroupExpectedCount ?? 0),
+          );
+          if (isSkippedWhatsAppAlbumVideo(msg)) {
+            nonImageAlbumItems.set(key, (nonImageAlbumItems.get(key) ?? 0) + 1);
+          }
+        }
+        if (!msg.mediaAvailable || tracked.has(msg.id)) continue;
         const count = counts.get(key) ?? {
           analyzedImages: 0,
           expectedImages: 0,
         };
         count.expectedImages++;
         counts.set(key, count);
+      }
+      // Reflect missing protocol-declared album attachments in `expectedImages`
+      // so an album missing 1 of 4 photos reports `3/4` instead of `3/3` with
+      // `incomplete_album` (excluding stored or skipped non-image siblings).
+      for (const [key, declared] of declaredAlbumExpected) {
+        const count = counts.get(key);
+        if (!count || declared <= 0) continue;
+        const expectedImageSlots = Math.max(0, declared - (nonImageAlbumItems.get(key) ?? 0));
+        count.expectedImages = Math.max(count.expectedImages, expectedImageSlots);
       }
       for (const msg of input.messages) {
         const key = whatsAppSuggestionGroupKey(msg);
@@ -1122,6 +1145,11 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         )
           note = "price_conflict";
       }
+      // `note` is the local veto/blocking reason applied below. Clearing it to
+      // `null` leaves `group.decision.note` intact so informational review notes
+      // (`ambiguous_match`, `weak_match`, `brand_not_in_text`) reach
+      // `visionReviewSuggestions` without adding members to `reviewOnlyIds` or
+      // demoting an `auto` decision that only carries `brand_not_in_text`.
       if (note !== "separate_offers" && note !== "time_gap" && !REVIEW_CONFLICTS.has(note ?? "")) {
         note = evidence?.note ?? (note === "weak_album_identity" ? note : null);
       }

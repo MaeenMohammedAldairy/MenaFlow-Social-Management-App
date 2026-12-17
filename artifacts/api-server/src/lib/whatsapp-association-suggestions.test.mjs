@@ -7,7 +7,13 @@ import {
   hasConflictingProductModels,
   hasPendingWhatsAppSuggestionMedia,
   hasWhatsAppSuggestionMedia,
+  incompleteWhatsAppAlbumMembers,
+  MAX_AMBIGUOUS_NAME_SUGGESTIONS_PER_MESSAGE,
+  MAX_PROXIMITY_FALLBACK_CANDIDATES_PER_MESSAGE,
+  MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN,
   selectAutoAcceptableProductBundleSuggestions,
+  WHATSAPP_BUNDLE_REASON,
+  whatsAppBundleReasonStrength,
 } from "./whatsapp-association-suggestions.ts";
 
 function message(overrides) {
@@ -322,7 +328,7 @@ test("Yemeni price corrections block auto-linking across number and currency spe
   assert.equal(conflictingOfferPrices(["4000 YER", "السعر 25 SAR"]), false);
 });
 
-test("twenty loose images stay review-only under one ad in either order", () => {
+test("twenty loose images stay review-only and bounded under one ad in either order", () => {
   const photos = Array.from({ length: 20 }, (_, i) =>
     message({ id: `img-${i}`, mediaAvailable: true, mediaCount: 1 }),
   );
@@ -331,7 +337,10 @@ test("twenty loose images stay review-only under one ad in either order", () => 
       ...photos,
       message({ id, textBody: "قاعدة ثلاجة عمودين بسعر 4000 ريال" }),
     ]);
-    assert.equal(results.get(id).length, 20);
+    assert.equal(
+      results.get(id).length,
+      1 + MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN,
+    );
     assert.equal(
       selectAutoAcceptableProductBundleSuggestions(results).length,
       0,
@@ -440,4 +449,389 @@ test("missing declared attachments block proximity even without vision and canno
     selectAutoAcceptableProductBundleSuggestions(complete).length,
     1,
   );
+});
+
+test("skipped videos satisfy album arrival when video sync is disabled, while pending or failed videos still block", () => {
+  const photo = offerPart("p1", 10, {
+    ...albumPhoto,
+    mediaGroupExpectedCount: 2,
+  });
+  const skippedVideo = offerPart("v1", 11, {
+    ...albumPhoto,
+    mediaAvailable: false,
+    mediaCount: 0,
+    storedMediaCount: 0,
+    messageType: "videoMessage",
+    mediaDownloadStatus: "not_required",
+  });
+  assert.equal(incompleteWhatsAppAlbumMembers([photo, skippedVideo]).size, 0);
+  const autoLinks = selectAutoAcceptableProductBundleSuggestions(
+    findWhatsAppProductBundleSuggestions([offer, photo, skippedVideo]),
+  );
+  assert.equal(autoLinks.length, 1);
+
+  for (const status of ["pending", "failed"]) {
+    const blocked = incompleteWhatsAppAlbumMembers([
+      photo,
+      { ...skippedVideo, mediaDownloadStatus: status },
+    ]);
+    assert.equal(
+      blocked.has("p1"),
+      true,
+      `${status} video must keep album incomplete`,
+    );
+  }
+});
+
+test("visionMatch ranks strictly above proximity and productName in reason strength", () => {
+  assert.ok(
+    whatsAppBundleReasonStrength(WHATSAPP_BUNDLE_REASON.reply) >
+      whatsAppBundleReasonStrength(
+        WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum,
+      ),
+  );
+  assert.ok(
+    whatsAppBundleReasonStrength(
+      WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum,
+    ) > whatsAppBundleReasonStrength(WHATSAPP_BUNDLE_REASON.visionMatch),
+  );
+  assert.ok(
+    whatsAppBundleReasonStrength(WHATSAPP_BUNDLE_REASON.visionMatch) >
+      whatsAppBundleReasonStrength(WHATSAPP_BUNDLE_REASON.productName),
+  );
+  assert.ok(
+    whatsAppBundleReasonStrength(WHATSAPP_BUNDLE_REASON.productName) >
+      whatsAppBundleReasonStrength(WHATSAPP_BUNDLE_REASON.mediaAfterProduct),
+  );
+});
+
+test("ten-second proximity fallback caps non-reply candidates per message while keeping explicit replies", () => {
+  const anchor = message({
+    id: "txt",
+    textBody: "طقم أواني ستانلس 12 قطعة بسعر 18000 ريال",
+  });
+  const photos = Array.from({ length: 12 }, (_, i) =>
+    message({
+      id: `p-${i}`,
+      mediaAvailable: true,
+      mediaCount: 1,
+      messageTimestamp: `2026-12-08T10:00:0${Math.min(i, 9)}.000Z`,
+      createdAt: `2026-12-08T10:00:0${Math.min(i, 9)}.000Z`,
+    }),
+  );
+  const replyPhoto = message({
+    id: "p-reply",
+    mediaAvailable: true,
+    mediaCount: 1,
+    replyToRemoteId: "remote-txt",
+    messageTimestamp: "2026-12-08T10:00:09.500Z",
+    createdAt: "2026-12-08T10:00:09.500Z",
+  });
+  const items = findWhatsAppAssociationSuggestions([
+    anchor,
+    ...photos,
+    replyPhoto,
+  ]).get("txt");
+  assert.equal(items.length, MAX_PROXIMITY_FALLBACK_CANDIDATES_PER_MESSAGE + 1);
+  assert.ok(items.some((item) => item.candidateMessageId === "p-reply"));
+});
+
+test("ambiguousName ignores single generic shared tokens and caps matches per message", () => {
+  const ads = Array.from({ length: 8 }, (_, i) =>
+    message({
+      id: `ad-${i}`,
+      textBody: `مضخة برونزية غاطسة إصدار ${i + 1} بسعر ${5000 + i * 100} ريال`,
+      messageTimestamp: `2026-12-08T10:0${i}:00.000Z`,
+      createdAt: `2026-12-08T10:0${i}:00.000Z`,
+    }),
+  );
+  const followUp = message({
+    id: "fu",
+    caption: "مضخة برونزية غاطسة",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    messageTimestamp: "2026-12-08T10:08:30.000Z",
+    createdAt: "2026-12-08T10:08:30.000Z",
+  });
+  const results = findWhatsAppProductBundleSuggestions([...ads, followUp]);
+  const ambiguous = [...results.values()]
+    .flat()
+    .filter(
+      (item) =>
+        item.candidateMessageId === "fu" &&
+        item.reason === WHATSAPP_BUNDLE_REASON.ambiguousName,
+    );
+  assert.ok(
+    ambiguous.length > 0 &&
+      ambiguous.length <= MAX_AMBIGUOUS_NAME_SUGGESTIONS_PER_MESSAGE,
+  );
+
+  const singleWordAds = [
+    message({ id: "s1", textBody: "ثلاجة منزلية بابين 90000 ريال" }),
+    message({
+      id: "s2",
+      textBody: "ثلاجة رحلات صغيرة 25000 ريال",
+      messageTimestamp: "2026-12-08T10:01:00.000Z",
+      createdAt: "2026-12-08T10:01:00.000Z",
+    }),
+    message({
+      id: "s3",
+      textBody: "ثلاجة ممتازة",
+      mediaAvailable: true,
+      mediaCount: 1,
+      messageTimestamp: "2026-12-08T10:02:00.000Z",
+      createdAt: "2026-12-08T10:02:00.000Z",
+    }),
+  ];
+  const singleTokenResults =
+    findWhatsAppProductBundleSuggestions(singleWordAds);
+  const singleAmbiguous = [...singleTokenResults.values()]
+    .flat()
+    .filter(
+      (item) =>
+        item.candidateMessageId === "s3" &&
+        item.reason === WHATSAPP_BUNDLE_REASON.ambiguousName,
+    );
+  assert.equal(singleAmbiguous.length, 0);
+});
+
+test("isOfferDetail accepts conservative closed forms with diacritics, tatweel, emoji, and edge punctuation", async () => {
+  const { isOfferDetail } =
+    await import("./whatsapp-association-suggestions.ts");
+  const cases = [
+    // Availability
+    "متوفر",
+    "متوفرة",
+    "متوفر بالجملة",
+    "متوفر بالجملة والقطاعي",
+    "متوفر بالتجزئة",
+    "متوفر الآن",
+    "متوفر حالياً",
+    "متوفر تسليم فوري",
+    "متوفر بكمية محدودة",
+    "الكمية محدودة",
+    "متاح لدينا",
+    "موجود في المخزن",
+    "Available now",
+    "in stock",
+    // Warranty
+    "ضمان سنة",
+    "ضمان سنة وكالة",
+    "ضمان 6 أشهر",
+    "ضمان 12 شهر رسمي",
+    "ضمان سنتين",
+    "ضمان فحص",
+    "مع ضمان تشغيل",
+    "1 year warranty",
+    "warranty 6 months",
+    // Price
+    "السعر: 5000 ريال",
+    "السعر 15,000 ريال يمني فقط",
+    "بسعر 2500 ريال",
+    "سعر الحبة 150 ريال سعودي",
+    "سعر الجملة 25 دولار",
+    "السعر الجديد 12000",
+    "السعر ٥٠٠٠ ريال",
+    "2500 ريال",
+    "150 SAR",
+    "$25",
+    "25$",
+    "5 ألف ريال",
+    // Common colors
+    "اللون أسود",
+    "باللون الأبيض",
+    "متوفر باللون الأزرق",
+    "الألوان: أسود، أبيض، رمادي",
+    "الألوان المتوفرة: وردي وبني وبنفسجي",
+    "ألوان: برتقالي / ذهبي / فضي / تيتانيوم",
+    "متوفر بجميع الألوان",
+    "كل الألوان",
+    "Colors: black, white, blue",
+    // Diacritics, tatweel, formatting, emoji, edge punctuation
+    "مُتَوَفِّرٌ بِالجُملَة",
+    "ســـعر 150 دولار",
+    "*متوفر الآن* 🔥✨",
+    "— «السعر: 3,500 ريال!» —",
+  ];
+  for (const textBody of cases) {
+    assert.equal(
+      isOfferDetail(message({ id: `ok-${textBody}`, textBody })),
+      true,
+      `expected isOfferDetail=true for ${JSON.stringify(textBody)}`,
+    );
+  }
+});
+
+test("isOfferDetail rejects open sentences, product names/models, phone numbers, plain numbers, links, multiline, media, replies, and overly long text", async () => {
+  const { isOfferDetail } =
+    await import("./whatsapp-association-suggestions.ts");
+  const rejected = [
+    "",
+    "   ",
+    // Plain numbers (could be model/code)
+    "2500",
+    "15",
+    "2026",
+    // Phone numbers (local, international, spaced, zero-prefixed)
+    "771234567",
+    "+967 771 234 567",
+    "00967771234567",
+    "0501234567",
+    "السعر 771234567",
+    "السعر 0501234567",
+    // Links & handles
+    "https://wa.me/967771234567",
+    "wa.me/967771234567",
+    "تواصل @shop",
+    // Open sentences / cross-product bridges / product names & models
+    "متوفر آيفون 15 برو ماكس",
+    "متوفر أيضاً شاحن سامسونج",
+    "متوفر لدينا ثلاجة رحلات جديدة",
+    "ضمان على شاشة سامسونج S24",
+    "سعر سماعة ايربودز 5000 ريال",
+    "اللون أسود لهاتف شاومي نوت 13",
+    "أسود",
+    "المنتج الأول انتهى وهذا الثاني",
+    "متوفر ولكن بموديل مختلف تماماً عن السابق",
+    // Multiline
+    "السعر 5000 ريال\nمتوفر الآن",
+    // Too long (> 60 chars)
+    "الألوان المتوفرة: أبيض، أسود، أحمر، أزرق، أخضر، أصفر، رمادي، بنفسجي، برتقالي",
+    // Question / not a detail
+    "متوفر؟",
+    "السعر 5000 ريال؟",
+    "كم السعر؟",
+    "هل متوفر؟",
+  ];
+  for (const textBody of rejected) {
+    assert.equal(
+      isOfferDetail(message({ id: `no-${textBody.slice(0, 12)}`, textBody })),
+      false,
+      `expected isOfferDetail=false for ${JSON.stringify(textBody)}`,
+    );
+  }
+  // Media, pending media, and replies are always rejected.
+  assert.equal(
+    isOfferDetail(
+      message({ id: "m-media", textBody: "متوفر الآن", mediaAvailable: true }),
+    ),
+    false,
+  );
+  assert.equal(
+    isOfferDetail(
+      message({
+        id: "m-pending",
+        textBody: "متوفر الآن",
+        pendingMediaCount: 1,
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isOfferDetail(
+      message({
+        id: "m-reply",
+        textBody: "متوفر الآن",
+        replyToRemoteId: "OTHER_1",
+      }),
+    ),
+    false,
+  );
+});
+
+test("M4-1: isOfferDetail rejects formatted phone numbers, zero/malformed amounts, and zero warranties while preserving valid Latin and Arabic prices", async () => {
+  const { isOfferDetail } =
+    await import("./whatsapp-association-suggestions.ts");
+  const rejected = [
+    // Phone numbers (dot/comma/dash/space/parens/international/Arabic-Indic)
+    "771.234.567",
+    "السعر 771.234.567",
+    "771,234,567 ريال",
+    "price 771.234.567",
+    "price 771,234,567",
+    "771-234-567",
+    "771 234 567",
+    "050.123.4567",
+    "السعر 050.123.4567",
+    "050-123-4567",
+    "price 050-123-4567",
+    "(050) 123-4567",
+    "00967 771 234 567",
+    "+967-771-234-567",
+    "967.771.234.567",
+    "01-234-567",
+    "010 1234 5678",
+    "السعر 771.234.56",
+    "12,345,678 ريال",
+    "٧٧١.٢٣٤.٥٦٧ ريال",
+    "السعر ٧٧١٬٢٣٤٬٥٦٧",
+    // Zero and malformed amounts
+    "0.00",
+    "السعر 0.00",
+    "السعر 0.0",
+    "السعر 0,00",
+    "$0.00",
+    "0 ريال",
+    "السعر ٠٫٠٠",
+    "1,2,3",
+    "السعر 1,2,3",
+    "1.2.3 ريال",
+    "1,23 ريال",
+    "1،234,567 ريال",
+    "السعر 0500 ريال",
+    // Zero warranty durations
+    "ضمان 0 أشهر",
+    "ضمان 00 يوم",
+    "ضمان 0 سنة",
+    "0 months warranty",
+    "warranty 0 years",
+    // Bare numbers without price label or currency
+    "3,500",
+    "1,250,000",
+    "25.50",
+    "٢٥٠٠",
+  ];
+  for (const textBody of rejected) {
+    assert.equal(
+      isOfferDetail(message({ id: `m4-no-${textBody}`, textBody })),
+      false,
+      `expected isOfferDetail=false for ${JSON.stringify(textBody)}`,
+    );
+  }
+
+  const accepted = [
+    "2500 ريال",
+    "3,500 ريال",
+    "$25",
+    "$25.99",
+    "$0.50",
+    "25.00 ريال",
+    "1,250.50 ريال",
+    "1,500,000 ريال",
+    "1,500,000.50 ريال",
+    "4.500 ريال",
+    "price 3,500 SAR",
+    "السعر 15,000 ريال",
+    "السعر 0.75 دولار",
+    // Arabic-Indic digits and separators
+    "٢٥٠٠ ريال",
+    "٣٬٥٠٠ ريال",
+    "١٥،٠٠٠ ريال",
+    "٢٥٫٥٠ دولار",
+    "السعر ٠٫٥٠ دولار",
+    "١٬٢٥٠٬٠٠٠ ريال",
+    "السعر ٥٠٠٠ ريال سعودي",
+    // Positive warranty
+    "ضمان 1 شهر",
+    "ضمان 6 أشهر",
+    "warranty 12 months",
+  ];
+  for (const textBody of accepted) {
+    assert.equal(
+      isOfferDetail(message({ id: `m4-ok-${textBody}`, textBody })),
+      true,
+      `expected isOfferDetail=true for ${JSON.stringify(textBody)}`,
+    );
+  }
 });

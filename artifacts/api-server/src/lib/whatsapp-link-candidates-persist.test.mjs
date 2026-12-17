@@ -235,3 +235,100 @@ test("persistWhatsAppLinkCandidates skips unchanged/decided rows and batches new
     ["p-chg", "p-new"],
   );
 });
+
+test("persistWhatsAppLinkCandidates never downgrades a pending vision match to proximity, but upgrades proximity to vision", async () => {
+  const t1 = makeMsg("t1", { textBody: "خلاط كهربائي 12000 ريال" });
+  const pVision = makeMsg("p-vis", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+  });
+  const pProx = makeMsg("p-prox", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+  });
+  const messagesById = new Map([
+    ["t1", t1],
+    ["p-vis", pVision],
+    ["p-prox", pProx],
+  ]);
+  const { mod, ops } = await loadPersistFixture({
+    existingRows: [
+      {
+        id: "cand-vis",
+        sourceMessageId: "t1",
+        candidateMessageId: "p-vis",
+        candidateGroupKey: "message:p-vis",
+        reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+        status: "pending",
+        evidence: { rule: "vision", visionScore: 3.5, matchedWords: ["خلاط"] },
+      },
+      {
+        id: "cand-prox",
+        sourceMessageId: "t1",
+        candidateMessageId: "p-prox",
+        candidateGroupKey: "message:p-prox",
+        reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+        status: "pending",
+        evidence: { rule: "proximity", confidence: 0.4 },
+      },
+    ],
+  });
+
+  const result = await mod.persistWhatsAppLinkCandidates({
+    workspaceId: "ws-1",
+    instanceName: "inst-1",
+    groupId: "g-1",
+    suggestionsByMessage: new Map([
+      [
+        "t1",
+        [
+          {
+            sourceMessageId: "t1",
+            candidateMessageId: "p-vis",
+            candidateGroupKey: "message:p-vis",
+            candidateMediaGroupId: null,
+            sourceText: t1.textBody,
+            candidateText: null,
+            candidateMediaCount: 1,
+            reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+            evidence: {
+              rule: "proximity",
+              confidence: 0.4,
+              autoAcceptable: false,
+            },
+          },
+          {
+            sourceMessageId: "t1",
+            candidateMessageId: "p-prox",
+            candidateGroupKey: "message:p-prox",
+            candidateMediaGroupId: null,
+            sourceText: t1.textBody,
+            candidateText: null,
+            candidateMediaCount: 1,
+            reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+            evidence: {
+              rule: "vision",
+              confidence: 0.75,
+              autoAcceptable: false,
+              visionScore: 3.5,
+            },
+          },
+        ],
+      ],
+    ]),
+    messagesById,
+    decisions: new Map(),
+  });
+
+  assert.equal(result.upserted, 1);
+  assert.equal(ops.inserts.length, 1);
+  assert.deepEqual(
+    ops.inserts[0].batch.map((row) => ({
+      id: row.candidateMessageId,
+      reason: row.reason,
+    })),
+    [{ id: "p-prox", reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW" }],
+  );
+});

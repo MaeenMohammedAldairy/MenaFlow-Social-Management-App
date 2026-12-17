@@ -527,6 +527,15 @@ export function WhatsAppMessageGroupCard({
 
   const skippedVideos = videosDisabled && group.messages.some(m =>
     ["video", "videomessage"].includes(m.messageType?.toLowerCase() ?? "") && m.mediaDownloadStatus === "not_required" && !m.mediaAvailable);
+  const unsupportedMediaLabel = (() => {
+    const match = group.messages.find(m => m.mediaDownloadStatus === "not_required" && !m.mediaAvailable &&
+      ["audio", "audiomessage", "pttmessage", "voicemessage", "document", "documentmessage", "documentwithcaptionmessage", "sticker", "stickermessage"].includes(m.messageType?.toLowerCase() ?? ""));
+    const kind = match?.messageType?.toLowerCase() ?? "";
+    if (!kind) return null;
+    if (kind.includes("audio") || kind === "pttmessage" || kind === "voicemessage") return "رسالة صوتية · التنزيل غير مدعوم في المجموعات.";
+    if (kind.includes("document")) return "مستند مرفق · التنزيل غير مدعوم في المجموعات.";
+    return "ملصق · التنزيل غير مدعوم في المجموعات.";
+  })();
   const correction = /(?:تعديل|تصحيح|تحديث)\s+(?:ال)?سعر|السعر الجديد|بدل السعر السابق/u.test(group.text);
   const readings = group.associationSuggestions.map(s => hydratedLinkReviewsByPair?.get(
     undirectedMessagePairKey(s.sourceMessageId,s.candidateMessageId))?.evidence);
@@ -882,6 +891,7 @@ export function WhatsAppMessageGroupCard({
         <StatusPill label={analysisStatus.extractionLabel} tone="blue" />
       ) : null}
       {skippedVideos ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>مزامنة الفيديو معطّلة في إعدادات الاتصال.</Text> : null}
+      {unsupportedMediaLabel ? <Text style={[styles.savedAssociationPreview,{color:colors.mutedForeground}]}>{unsupportedMediaLabel}</Text> : null}
       {correction ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>تعديل سعر محتمل · راجع المنتج السابق قبل إنشاء منتج جديد.</Text> : null}
       {/* Layer 2: Adaptive Visual Media Grid (Photos + Videos) */}
 

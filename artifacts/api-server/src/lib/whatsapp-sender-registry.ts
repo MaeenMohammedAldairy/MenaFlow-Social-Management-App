@@ -182,6 +182,55 @@ export async function getWhatsAppSenderAliasMap(
   return map;
 }
 
+const NUMERIC_LID_PATTERN = /^[0-9]{14,15}$/;
+
+/**
+ * Resolve a sender when Evolution's history endpoint omits `key.participant`
+ * and puts the raw 14–15 digit LID into `pushName` (`senderName`). Only returns
+ * a canonical sender ID when the exact `(workspaceId, instanceName, groupId)`
+ * registry resolves to a single unambiguous `phone:<digits>` (or, if no phone
+ * has ever been observed for that LID in this group, `lid:<digits>`).
+ */
+export async function resolveWhatsAppSenderByNumericLid(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  numericLid: string;
+}): Promise<string | null> {
+  const trimmed = input.numericLid.trim();
+  if (!NUMERIC_LID_PATTERN.test(trimmed)) return null;
+  let rows: { senderKey: string; phoneDigits: string | null }[];
+  try {
+    rows = await db
+      .select({
+        senderKey: menaWhatsAppSenders.senderKey,
+        phoneDigits: menaWhatsAppSenders.phoneDigits,
+      })
+      .from(menaWhatsAppSenders)
+      .where(and(
+        eq(menaWhatsAppSenders.workspaceId, input.workspaceId),
+        eq(menaWhatsAppSenders.instanceName, input.instanceName),
+        eq(menaWhatsAppSenders.groupId, input.groupId),
+        eq(menaWhatsAppSenders.lidId, trimmed),
+      ));
+  } catch (error) {
+    if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
+    return null;
+  }
+  if (rows.length === 0) return null;
+  const distinctPhones = new Set(
+    rows
+      .map((row) => row.phoneDigits)
+      .filter((phone): phone is string => Boolean(phone)),
+  );
+  if (distinctPhones.size === 1) {
+    return `phone:${[...distinctPhones][0]}`;
+  }
+  if (distinctPhones.size > 1) return null;
+  const lidKey = `lid:${trimmed}`;
+  return rows.some((row) => row.senderKey === lidKey) ? lidKey : null;
+}
+
 export type SenderPolicy = {
   senderKey: string;
   role: WhatsAppSenderRole;

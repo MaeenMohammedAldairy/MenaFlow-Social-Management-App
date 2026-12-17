@@ -4,9 +4,20 @@ import test from "node:test";
 const {
   DEFAULT_EXTRACTION_QUOTA_PAUSE_MS,
   EXTRACTION_BASE_RETRY_DELAY_MS,
+  EXTRACTION_COOLING_DOWN_MIN_DELAY_MS,
+  EXTRACTION_GATEWAY_MAX_ATTEMPTS,
+  EXTRACTION_GATEWAY_RETRY_BASE_MS,
   EXTRACTION_MAX_ATTEMPTS,
   EXTRACTION_MAX_RETRY_DELAY_MS,
+  EXTRACTION_PROVIDER_BACKOFF_BASE_MS,
+  EXTRACTION_PROVIDER_BACKOFF_MAX_MS,
+  EXTRACTION_PROVIDER_MAX_ATTEMPTS,
+  extractCoolingDownRetryAtMs,
+  extractionProviderBackoffDelayMs,
+  isGatewayProviderFailureReason,
+  isProviderAuthFailureReason,
   isQuotaExhaustedReason,
+  isTransientProviderFailureReason,
   resolveExtractionQuotaPauseMs,
   extractionRetryDelayMs,
   planExtractionFailure,
@@ -178,4 +189,190 @@ test("an estimate tolerates nonsense input", () => {
   assert.equal(estimate.used, 0);
   assert.equal(estimate.remaining, 10);
   assert.equal(estimate.fitsWithinQuota, true);
+});
+
+test("transient 429/503/cooldown reasons are distinct from subscription quota exhaustion", () => {
+  for (const reason of [
+    "OPENAI_HTTP_429",
+    "GEMINI_HTTP_429",
+    "OPENAI_HTTP_503",
+    "GEMINI_HTTP_503",
+    "GEMINI_429",
+    "OPENAI_503",
+    "AI_PROVIDER_COOLING_DOWN",
+    "  GEMINI_HTTP_503  ",
+  ]) {
+    assert.equal(isTransientProviderFailureReason(reason), true, reason);
+    assert.equal(isQuotaExhaustedReason(reason), false, reason);
+  }
+  for (const reason of [
+    "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
+    "OPENAI_HTTP_401",
+    "OPENAI_HTTP_403",
+    "OPENAI_HTTP_500",
+    "PRODUCT_EXTRACTION_INVALID_JSON",
+    "DATABASE_ERROR:22P02",
+    "",
+    null,
+    undefined,
+  ]) {
+    assert.equal(
+      isTransientProviderFailureReason(reason),
+      false,
+      String(reason),
+    );
+  }
+});
+
+test("transient 429/503 failures back off slowly, postpone the workspace queue, and stop at the ceiling", () => {
+  const delays = [1, 2, 3, 4, 5, 6, 7].map((attempts) =>
+    extractionProviderBackoffDelayMs(attempts),
+  );
+  assert.deepEqual(delays, [
+    EXTRACTION_PROVIDER_BACKOFF_BASE_MS,
+    30 * 60_000,
+    60 * 60_000,
+    2 * 60 * 60_000,
+    4 * 60 * 60_000,
+    EXTRACTION_PROVIDER_BACKOFF_MAX_MS,
+    EXTRACTION_PROVIDER_BACKOFF_MAX_MS,
+  ]);
+
+  const first = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: 1,
+    now,
+  });
+  assert.equal(first.kind, "provider_backoff");
+  assert.equal(first.status, "pending");
+  assert.equal(first.consumeAttempt, true);
+  assert.equal(first.pauseWorkspaceQueue, true);
+  assert.equal(
+    first.nextRunAt.getTime(),
+    now.getTime() + EXTRACTION_PROVIDER_BACKOFF_BASE_MS,
+  );
+
+  // Survives past the ordinary 5-attempt cap without failing prematurely.
+  const fifth = planExtractionFailure({
+    reason: "GEMINI_HTTP_503",
+    attempts: EXTRACTION_MAX_ATTEMPTS,
+    now,
+  });
+  assert.equal(fifth.kind, "provider_backoff");
+  assert.equal(fifth.status, "pending");
+
+  // Hard ceiling prevents endless looping when the upstream never recovers.
+  const exhausted = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: EXTRACTION_PROVIDER_MAX_ATTEMPTS,
+    now,
+  });
+  assert.equal(exhausted.kind, "attempts_exhausted");
+  assert.equal(exhausted.status, "failed");
+  assert.equal(exhausted.pauseWorkspaceQueue, false);
+});
+
+test("AiProvidersCoolingDownError defers to its deadline without burning an attempt, and respects ceiling", () => {
+  const futureMs = now.getTime() + 5 * 60_000;
+  const coolingError = Object.assign(new Error("OPENAI_HTTP_429"), {
+    name: "AiProvidersCoolingDownError",
+    retryAtMs: futureMs,
+  });
+  assert.equal(extractCoolingDownRetryAtMs(coolingError), futureMs);
+  assert.equal(extractCoolingDownRetryAtMs(new Error("OPENAI_HTTP_429")), null);
+
+  const plan = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: 2,
+    now,
+    coolingDownRetryAtMs: futureMs,
+  });
+  assert.equal(plan.kind, "provider_backoff");
+  assert.equal(plan.status, "pending");
+  assert.equal(plan.consumeAttempt, false);
+  assert.equal(plan.pauseWorkspaceQueue, true);
+  assert.equal(plan.nextRunAt.getTime(), futureMs);
+
+  // Near-past cooldown deadlines are floored so the worker does not spin.
+  const floored = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: 2,
+    now,
+    coolingDownRetryAtMs: now.getTime() - 10_000,
+  });
+  assert.equal(
+    floored.nextRunAt.getTime(),
+    now.getTime() + EXTRACTION_COOLING_DOWN_MIN_DELAY_MS,
+  );
+
+  // Even a synthetic cooldown cannot loop past the provider attempt ceiling.
+  const capped = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: EXTRACTION_PROVIDER_MAX_ATTEMPTS + 1,
+    now,
+    coolingDownRetryAtMs: futureMs,
+  });
+  assert.equal(capped.kind, "attempts_exhausted");
+  assert.equal(capped.status, "failed");
+});
+
+test("auth errors fail immediately, 502/504/unavailable use short retry, and workspaceBackoffUntilMs holds parallel jobs", () => {
+  for (const authReason of [
+    "OPENAI_HTTP_401",
+    "GEMINI_HTTP_403",
+    "MISSING_AI_PROVIDER_KEY",
+  ]) {
+    assert.equal(isProviderAuthFailureReason(authReason), true, authReason);
+    const plan = planExtractionFailure({
+      reason: authReason,
+      attempts: 1,
+      now,
+      coolingDownRetryAtMs: now.getTime() + 600_000,
+    });
+    assert.equal(plan.status, "failed", authReason);
+    assert.equal(plan.pauseWorkspaceQueue, false, authReason);
+    assert.equal(plan.nextRunAt.getTime(), now.getTime(), authReason);
+  }
+
+  for (const gwReason of [
+    "OPENAI_HTTP_502",
+    "GEMINI_HTTP_504",
+    "AI_PROVIDER_UNAVAILABLE",
+  ]) {
+    assert.equal(isGatewayProviderFailureReason(gwReason), true, gwReason);
+    const retry = planExtractionFailure({ reason: gwReason, attempts: 1, now });
+    assert.equal(retry.kind, "retry", gwReason);
+    assert.equal(retry.pauseWorkspaceQueue, false, gwReason);
+    assert.equal(
+      retry.nextRunAt.getTime(),
+      now.getTime() + EXTRACTION_GATEWAY_RETRY_BASE_MS,
+    );
+    const done = planExtractionFailure({
+      reason: gwReason,
+      attempts: EXTRACTION_GATEWAY_MAX_ATTEMPTS,
+      now,
+    });
+    assert.equal(done.status, "failed", gwReason);
+  }
+
+  // Parallel sibling hitting a shorter cooldown cannot wake before workspaceBackoffUntilMs.
+  const workspaceFloor = now.getTime() + 25 * 60_000;
+  const sibling = planExtractionFailure({
+    reason: "OPENAI_HTTP_503",
+    attempts: 1,
+    now,
+    coolingDownRetryAtMs: now.getTime() + 5 * 60_000,
+    workspaceBackoffUntilMs: workspaceFloor,
+  });
+  assert.equal(sibling.kind, "provider_backoff");
+  assert.equal(sibling.consumeAttempt, false);
+  assert.equal(sibling.nextRunAt.getTime(), workspaceFloor);
+
+  const direct503 = planExtractionFailure({
+    reason: "GEMINI_HTTP_503",
+    attempts: 1,
+    now,
+    workspaceBackoffUntilMs: workspaceFloor,
+  });
+  assert.equal(direct503.nextRunAt.getTime(), workspaceFloor);
 });

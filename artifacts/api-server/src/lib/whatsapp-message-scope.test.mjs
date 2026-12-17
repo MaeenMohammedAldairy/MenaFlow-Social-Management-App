@@ -4,6 +4,7 @@ import {
   extractMediaItemsFromMessage,
   extractWhatsAppReplyToRemoteId,
   extractWhatsAppTextFromMessage,
+  extractWhatsAppWebhookBatch,
   extractWhatsAppWebhookMessageId,
   filterHistoryRecordsForGroup,
   getWhatsAppRecordRemoteJids,
@@ -215,4 +216,113 @@ test("history reply variants never substitute the current or quoted content key"
     }),
     null,
   );
+});
+
+test("classifies stickerMessage (even image/webp), documentMessage, and audio/ptt/voice nodes accurately", () => {
+  const sticker = extractMediaItemsFromMessage({
+    stickerMessage: { mimetype: "image/webp", directPath: "/s/1" },
+  });
+  assert.equal(sticker.length, 1);
+  assert.equal(sticker[0].mediaType, "sticker");
+
+  const docWithImageMime = extractMediaItemsFromMessage({
+    documentMessage: {
+      mimetype: "image/jpeg",
+      fileName: "scan.jpg",
+      directPath: "/d/1",
+    },
+  });
+  assert.equal(docWithImageMime.length, 1);
+  assert.equal(docWithImageMime[0].mediaType, "document");
+
+  for (const key of ["audioMessage", "pttMessage", "voiceMessage"]) {
+    const audio = extractMediaItemsFromMessage({
+      [key]: { mimetype: "audio/ogg; codecs=opus", directPath: `/a/${key}` },
+    });
+    assert.equal(audio.length, 1, key);
+    assert.equal(audio[0].mediaType, "audio", key);
+  }
+});
+
+test("classifies imageMessage and videoMessage without mimetype without inventing a MIME type", () => {
+  const img = extractMediaItemsFromMessage({
+    imageMessage: { directPath: "/i/no-mime", fileLength: 1024 },
+  });
+  assert.equal(img.length, 1);
+  assert.equal(img[0].mediaType, "image");
+  assert.equal(img[0].mimeType, null);
+
+  const vid = extractMediaItemsFromMessage({
+    videoMessage: { directPath: "/v/no-mime", fileLength: 2048 },
+  });
+  assert.equal(vid.length, 1);
+  assert.equal(vid[0].mediaType, "video");
+  assert.equal(vid[0].mimeType, null);
+
+  // An imageMessage claiming a video MIME still keeps mediaType "image" so
+  // download-time validation catches the mediaType/mimeType mismatch.
+  const spoofed = extractMediaItemsFromMessage({
+    imageMessage: { mimetype: "video/mp4", directPath: "/i/spoof" },
+  });
+  assert.equal(spoofed[0].mediaType, "image");
+  assert.equal(spoofed[0].mimeType, "video/mp4");
+});
+
+test("extracts ptvMessage as video with caption and reply reference, and merges distinct captions with direct text", () => {
+  const ptv = {
+    ptvMessage: {
+      mimetype: "video/mp4",
+      url: "https://mmg.whatsapp.net/ptv-1",
+      caption: "شرح سريع للساعة 150 ريال",
+      contextInfo: { stanzaId: "ORIG-PTV-1" },
+    },
+  };
+  assert.equal(extractWhatsAppTextFromMessage(ptv), "شرح سريع للساعة 150 ريال");
+  assert.equal(extractWhatsAppReplyToRemoteId({ message: ptv }), "ORIG-PTV-1");
+  const media = extractMediaItemsFromMessage(ptv);
+  assert.equal(media.length, 1);
+  assert.equal(media[0].mediaType, "video");
+
+  // Distinct direct text and caption are merged without dropping either.
+  assert.equal(
+    extractWhatsAppTextFromMessage({
+      text: "عرض اليوم",
+      videoMessage: { caption: "سعر خاص 2500 ريال" },
+    }),
+    "عرض اليوم\nسعر خاص 2500 ريال",
+  );
+
+  // Identical text and caption are deduplicated.
+  assert.equal(
+    extractWhatsAppTextFromMessage({
+      conversation: "عرض اليوم",
+      videoMessage: { caption: "عرض اليوم" },
+    }),
+    "عرض اليوم",
+  );
+});
+
+test("extractWhatsAppWebhookBatch expands data.keys delete batches and inherits remoteJid", () => {
+  const expanded = extractWhatsAppWebhookBatch({
+    event: "messages.delete",
+    data: {
+      remoteJid: "123@g.us",
+      keys: [
+        { id: "m1", fromMe: false },
+        { id: "m2", remoteJid: "456@g.us" },
+        { key: { id: "m3", remoteJid: "789@g.us" } },
+      ],
+    },
+  });
+  assert.equal(expanded?.length, 3);
+  assert.deepEqual(expanded?.[0].key, {
+    id: "m1",
+    fromMe: false,
+    remoteJid: "123@g.us",
+  });
+  assert.equal(expanded?.[0].remoteJid, "123@g.us");
+  assert.equal(expanded?.[1].remoteJid, "456@g.us");
+  assert.deepEqual(expanded?.[2], { key: { id: "m3", remoteJid: "789@g.us" } });
+
+  assert.deepEqual(extractWhatsAppWebhookBatch({ data: { keys: [] } }), []);
 });

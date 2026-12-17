@@ -17,17 +17,73 @@
 
 export const QUOTA_EXHAUSTED_REASON_PREFIX = "SUBSCRIPTION_LIMIT_REACHED";
 export const EXTRACTION_MAX_ATTEMPTS = 5;
+export const EXTRACTION_PROVIDER_MAX_ATTEMPTS = 10;
 export const EXTRACTION_BASE_RETRY_DELAY_MS = 30_000;
 export const EXTRACTION_MAX_RETRY_DELAY_MS = 60 * 60_000;
+export const EXTRACTION_PROVIDER_BACKOFF_BASE_MS = 15 * 60_000;
+export const EXTRACTION_PROVIDER_BACKOFF_MAX_MS = 6 * 60 * 60_000;
+export const EXTRACTION_GATEWAY_RETRY_BASE_MS = 2 * 60_000;
+export const EXTRACTION_GATEWAY_RETRY_MAX_MS = 30 * 60_000;
+export const EXTRACTION_GATEWAY_MAX_ATTEMPTS = 6;
+export const EXTRACTION_COOLING_DOWN_MIN_DELAY_MS = 60_000;
 export const DEFAULT_EXTRACTION_QUOTA_PAUSE_MS = 6 * 60 * 60_000;
 
 const MIN_EXTRACTION_QUOTA_PAUSE_MS = 5 * 60_000;
+const TRANSIENT_PROVIDER_REASON_PATTERN =
+  /^(?:OPENAI|GEMINI)_(?:HTTP_)?(?:429|503)$/;
+const GATEWAY_PROVIDER_REASON_PATTERN =
+  /^(?:OPENAI|GEMINI)_(?:HTTP_)?(?:502|504)$/;
+const PROVIDER_AUTH_REASON_PATTERN =
+  /^(?:(?:OPENAI|GEMINI)_(?:HTTP_)?40(?:1|3)|MISSING_(?:AI_PROVIDER|OPENAI|GEMINI)_KEY)$/;
 
 /** True when the reason is the subscription quota, not a provider fault. */
 export function isQuotaExhaustedReason(
   reason: string | null | undefined,
 ): boolean {
   return Boolean(reason?.trim().startsWith(QUOTA_EXHAUSTED_REASON_PREFIX));
+}
+
+/** True when an upstream AI provider failed authentication/authorization or lacks a key. */
+export function isProviderAuthFailureReason(
+  reason: string | null | undefined,
+): boolean {
+  const normalized = reason?.trim();
+  return Boolean(normalized && PROVIDER_AUTH_REASON_PATTERN.test(normalized));
+}
+
+/** True when an upstream AI provider hit a brief gateway/availability error (502/504/unavailable). */
+export function isGatewayProviderFailureReason(
+  reason: string | null | undefined,
+): boolean {
+  const normalized = reason?.trim();
+  if (!normalized) return false;
+  return (
+    normalized === "AI_PROVIDER_UNAVAILABLE" ||
+    GATEWAY_PROVIDER_REASON_PATTERN.test(normalized)
+  );
+}
+
+/** True when an upstream AI provider signaled transient throttling or overload (429/503/cooldown). */
+export function isTransientProviderFailureReason(
+  reason: string | null | undefined,
+): boolean {
+  const normalized = reason?.trim();
+  if (!normalized) return false;
+  return (
+    normalized === "AI_PROVIDER_COOLING_DOWN" ||
+    TRANSIENT_PROVIDER_REASON_PATTERN.test(normalized)
+  );
+}
+
+/** Reads `retryAtMs` from `AiProvidersCoolingDownError` without importing the dispatcher. */
+export function extractCoolingDownRetryAtMs(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  const { name, retryAtMs } = error as { name?: unknown; retryAtMs?: unknown };
+  return name === "AiProvidersCoolingDownError" &&
+    typeof retryAtMs === "number" &&
+    Number.isFinite(retryAtMs)
+    ? retryAtMs
+    : null;
 }
 
 /** How long the queue waits after the quota runs out. */
@@ -53,6 +109,23 @@ export function extractionRetryDelayMs(attempts: number): number {
   );
 }
 
+/** Exponential backoff for transient provider throttling: 15m, 30m, 1h, 2h, 4h, capped at 6h. */
+export function extractionProviderBackoffDelayMs(attempts: number): number {
+  const attempt = Number.isFinite(attempts) ? Math.max(1, attempts) : 1;
+  return Math.min(
+    EXTRACTION_PROVIDER_BACKOFF_MAX_MS,
+    EXTRACTION_PROVIDER_BACKOFF_BASE_MS * 2 ** (attempt - 1),
+  );
+}
+
+export function extractionGatewayRetryDelayMs(attempts: number): number {
+  const attempt = Number.isFinite(attempts) ? Math.max(1, attempts) : 1;
+  return Math.min(
+    EXTRACTION_GATEWAY_RETRY_MAX_MS,
+    EXTRACTION_GATEWAY_RETRY_BASE_MS * 2 ** (attempt - 1),
+  );
+}
+
 export type ExtractionFailurePlan =
   | {
       kind: "quota_pause";
@@ -61,6 +134,15 @@ export type ExtractionFailurePlan =
       /** The attempt counter is given back; the quota, not the job, failed. */
       consumeAttempt: false;
       /** Other pending jobs of the workspace would fail identically. */
+      pauseWorkspaceQueue: true;
+    }
+  | {
+      kind: "provider_backoff";
+      status: "pending";
+      nextRunAt: Date;
+      /** False when the dispatcher was already cooling down and skipped the call. */
+      consumeAttempt: boolean;
+      /** Postpone sibling pending jobs without marking them quota-paused. */
       pauseWorkspaceQueue: true;
     }
   | {
@@ -84,7 +166,12 @@ export function planExtractionFailure(input: {
   attempts: number;
   now?: Date;
   maxAttempts?: number;
+  gatewayMaxAttempts?: number;
+  providerMaxAttempts?: number;
   quotaPauseMs?: number;
+  coolingDownRetryAtMs?: number | null;
+  /** Latest in-process workspace backoff deadline so concurrent batch jobs never wake earlier. */
+  workspaceBackoffUntilMs?: number | null;
 }): ExtractionFailurePlan {
   const now = input.now ?? new Date();
   if (isQuotaExhaustedReason(input.reason)) {
@@ -97,8 +184,87 @@ export function planExtractionFailure(input: {
       pauseWorkspaceQueue: true,
     };
   }
-  const maxAttempts = input.maxAttempts ?? EXTRACTION_MAX_ATTEMPTS;
+  // Authentication/credential failures (401/403/missing key) are configuration
+  // faults, never transient throttles — fail immediately instead of spinning,
+  // even when wrapped in `AiProvidersCoolingDownError`.
+  if (isProviderAuthFailureReason(input.reason)) {
+    return {
+      kind: "attempts_exhausted",
+      status: "failed",
+      nextRunAt: now,
+      consumeAttempt: true,
+      pauseWorkspaceQueue: false,
+    };
+  }
   const attempts = Number.isFinite(input.attempts) ? input.attempts : 0;
+  const providerMaxAttempts =
+    input.providerMaxAttempts ?? EXTRACTION_PROVIDER_MAX_ATTEMPTS;
+  const workspaceFloorMs =
+    typeof input.workspaceBackoffUntilMs === "number" &&
+    Number.isFinite(input.workspaceBackoffUntilMs)
+      ? input.workspaceBackoffUntilMs
+      : 0;
+  if (
+    typeof input.coolingDownRetryAtMs === "number" &&
+    Number.isFinite(input.coolingDownRetryAtMs) &&
+    attempts <= providerMaxAttempts
+  ) {
+    const minResume = now.getTime() + EXTRACTION_COOLING_DOWN_MIN_DELAY_MS;
+    return {
+      kind: "provider_backoff",
+      status: "pending",
+      nextRunAt: new Date(
+        Math.max(minResume, input.coolingDownRetryAtMs, workspaceFloorMs),
+      ),
+      consumeAttempt: false,
+      pauseWorkspaceQueue: true,
+    };
+  }
+  if (isTransientProviderFailureReason(input.reason)) {
+    if (attempts < providerMaxAttempts) {
+      const targetMs = Math.max(
+        now.getTime() + extractionProviderBackoffDelayMs(attempts),
+        workspaceFloorMs,
+      );
+      return {
+        kind: "provider_backoff",
+        status: "pending",
+        nextRunAt: new Date(targetMs),
+        consumeAttempt: true,
+        pauseWorkspaceQueue: true,
+      };
+    }
+    return {
+      kind: "attempts_exhausted",
+      status: "failed",
+      nextRunAt: now,
+      consumeAttempt: true,
+      pauseWorkspaceQueue: false,
+    };
+  }
+  if (isGatewayProviderFailureReason(input.reason)) {
+    const gatewayMax =
+      input.gatewayMaxAttempts ?? EXTRACTION_GATEWAY_MAX_ATTEMPTS;
+    if (attempts < gatewayMax) {
+      return {
+        kind: "retry",
+        status: "pending",
+        nextRunAt: new Date(
+          now.getTime() + extractionGatewayRetryDelayMs(attempts),
+        ),
+        consumeAttempt: true,
+        pauseWorkspaceQueue: false,
+      };
+    }
+    return {
+      kind: "attempts_exhausted",
+      status: "failed",
+      nextRunAt: now,
+      consumeAttempt: true,
+      pauseWorkspaceQueue: false,
+    };
+  }
+  const maxAttempts = input.maxAttempts ?? EXTRACTION_MAX_ATTEMPTS;
   if (attempts < maxAttempts) {
     return {
       kind: "retry",

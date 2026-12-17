@@ -151,12 +151,19 @@ test("a small PNG passes through and a large phone JPEG is re-encoded and bounde
 // a group, carrying its text and its images together, grounded in the visible
 // text the model reports — and no database identifier in it.
 const sent = [];
+const visionAnswerQueue = [];
 const realMetered = await import("./metered-ai-provider.ts");
 mock.module("./metered-ai-provider.ts", {
   namedExports: {
     callMeteredAiProvider: async (_workspaceId, options) => {
       sent.push(options);
-      return { model: "vision-test-model", content: visionAnswer };
+      const next =
+        visionAnswerQueue.length > 0 ? visionAnswerQueue.shift() : null;
+      return {
+        model: "vision-test-model",
+        provider: next?.provider ?? "gemini",
+        content: next?.content ?? visionAnswer,
+      };
     },
     // `textAiProviderOptions` is the request shape, not a transport detail —
     // faking it here is what let a `{system, user}` object pass every assertion
@@ -481,4 +488,42 @@ test("a request without images asks for no transcription", async () => {
     assert.doesNotMatch(instruction, /visibleText/);
   }
   assert.ok(options.maxTokens < 6000, "a text-only answer needs less room");
+});
+
+test("H3: alternate-provider retry appends a concise correction hint without altering the system prompt", async () => {
+  sent.length = 0;
+  visionAnswerQueue.length = 0;
+  const prevOpenAiKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-openai-key";
+  try {
+    const badAnswer = JSON.parse(visionAnswer);
+    badAnswer.products[0].imageIndexes = [99];
+    visionAnswerQueue.push(
+      { provider: "gemini", content: JSON.stringify(badAnswer) },
+      { provider: "openai", content: visionAnswer },
+    );
+    const result = await extractWhatsAppProductCandidates(
+      "workspace-a",
+      [groupSource({ text: "" })],
+      {
+        images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
+        imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
+      },
+    );
+    assert.equal(result.candidates.length, 1);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].preferredProvider, "openai");
+    const firstBody = buildOpenAiRequestBody(sent[0]);
+    const retryBody = buildOpenAiRequestBody(sent[1]);
+    assert.equal(firstBody.messages[0].content, retryBody.messages[0].content);
+    assert.match(JSON.stringify(retryBody.messages[1].content), /imageIndexes/);
+    assert.match(
+      JSON.stringify(retryBody.messages[1].content),
+      /تصحيح من المحاولة السابقة/,
+    );
+  } finally {
+    visionAnswerQueue.length = 0;
+    if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenAiKey;
+  }
 });

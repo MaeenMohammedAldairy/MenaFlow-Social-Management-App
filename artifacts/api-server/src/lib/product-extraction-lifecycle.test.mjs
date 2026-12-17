@@ -33,6 +33,7 @@ import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
 const {
   PRODUCT_EXTRACTION_STATUSES,
   CLAIMABLE_JOB_STATUSES,
+  deadLetterAtForJobTransition,
   describeProductExtractionStatus,
   productExtractionStuckStatuses,
   FRESH_WORK_JOB_STATUS,
@@ -257,8 +258,8 @@ test("settled media wakes the bundle, not only the message that finished", () =>
   const calls = source.match(/requeueWhatsAppProductBundle\(/g) ?? [];
   assert.equal(
     calls.length,
-    4,
-    "the media worker has four settle points (already stored, deduplicated, newly stored, terminal failure), each must wake the bundle",
+    5,
+    "the media worker has five settle points (already stored, deduplicated, newly stored, terminal failure, filtered-out not_required), each must wake the bundle",
   );
   assert.doesNotMatch(
     source,
@@ -271,7 +272,11 @@ test("manual requests are queued and the worker waits for incomplete provider al
   const source = read("./whatsapp-product-extraction.ts");
   // The worker still refuses to read a short album as if it were whole: the
   // wait lives in the `else` of this comparison.
-  assert.match(source, /mediaTimestamps\.length >= expectedAlbumMedia/);
+  assert.match(
+    source,
+    /albumStored = mediaTimestamps\.length \+ skippedAlbumVideos/,
+  );
+  assert.match(source, /albumStored >= expectedAlbumMedia/);
   assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
   const request = read("./whatsapp-product-group-request.ts");
   assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);
@@ -439,4 +444,129 @@ test("the manual reprocess route requests a manual rerun rather than group growt
   );
   assert.ok(start >= 0 && end > start);
   assert.match(route.slice(start, end), /requestWhatsAppProductGroupReview\(/);
+});
+
+test("waiting_association parking backs off with job age instead of fixed 1-minute/1-hour spins", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  assert.match(source, /export function waitingAssociationNextRunAt\(/);
+  assert.match(source, /ageMs >= 72 \* 60 \* 60_000/);
+  assert.match(source, /ageMs >= 24 \* 60 \* 60_000/);
+  const matches =
+    source.match(/waitingAssociationNextRunAt\(job\.createdAt\)/g) ?? [];
+  assert.equal(matches.length, 8);
+});
+
+test("deadLetterAtForJobTransition stamps only terminal failed transitions and clears on requeue", async () => {
+  const { planExtractionFailure } =
+    await import("./extraction-quota-policy.ts");
+  const now = new Date("2026-12-16T10:00:00.000Z");
+  const earlier = new Date("2026-12-15T08:00:00.000Z");
+  const explicit = new Date("2026-12-16T12:00:00.000Z");
+
+  assert.equal(deadLetterAtForJobTransition("failed", { now }), now);
+  assert.equal(
+    deadLetterAtForJobTransition("failed", { existing: earlier, now }),
+    earlier,
+  );
+  assert.equal(
+    deadLetterAtForJobTransition("failed", { existing: earlier, explicit }),
+    explicit,
+  );
+  assert.equal(
+    deadLetterAtForJobTransition("failed", { explicit: null, now }),
+    null,
+  );
+  assert.equal(deadLetterAtForJobTransition(undefined, { now }), undefined);
+  assert.equal(deadLetterAtForJobTransition(null, { now }), undefined);
+
+  for (const status of PRODUCT_EXTRACTION_STATUSES.filter(
+    (item) => item !== "failed",
+  )) {
+    assert.equal(
+      deadLetterAtForJobTransition(status, { existing: earlier, now }),
+      null,
+      `transition to ${status} must clear deadLetterAt`,
+    );
+  }
+
+  // Transient failure plans (retry, provider_backoff, quota_pause) never dead-letter.
+  for (const plan of [
+    planExtractionFailure({
+      reason: "OPENAI_HTTP_502",
+      attempts: 1,
+      quotaPauseMs: 60_000,
+      now,
+    }),
+    planExtractionFailure({
+      reason: "OPENAI_HTTP_429",
+      attempts: 1,
+      quotaPauseMs: 60_000,
+      now,
+    }),
+    planExtractionFailure({
+      reason: "AI_QUOTA_EXCEEDED",
+      attempts: 1,
+      quotaPauseMs: 60_000,
+      now,
+    }),
+  ]) {
+    assert.equal(plan.status, "pending");
+    assert.equal(deadLetterAtForJobTransition(plan.status, { now }), null);
+  }
+
+  // Terminal failure plans (auth error and exhausted retries) set deadLetterAt.
+  for (const plan of [
+    planExtractionFailure({
+      reason: "OPENAI_HTTP_401",
+      attempts: 1,
+      quotaPauseMs: 60_000,
+      now,
+    }),
+    planExtractionFailure({
+      reason: "PRODUCT_EXTRACTION_INVALID_JSON",
+      attempts: 5,
+      quotaPauseMs: 60_000,
+      now,
+    }),
+    planExtractionFailure({
+      reason: "OPENAI_HTTP_429",
+      attempts: 10,
+      quotaPauseMs: 60_000,
+      now,
+    }),
+  ]) {
+    assert.equal(plan.status, "failed");
+    assert.equal(deadLetterAtForJobTransition(plan.status, { now }), now);
+  }
+});
+
+test("every job status update across extraction modules handles deadLetterAt", () => {
+  const files = [
+    "./whatsapp-product-extraction.ts",
+    "./whatsapp-product-group-reopen.ts",
+    "./whatsapp-content-associations.ts",
+    "./whatsapp-product-extraction-maintenance.ts",
+    "./whatsapp-product-group-claim.ts",
+  ];
+  for (const file of files) {
+    const source = read(file);
+    const matches = [
+      ...source.matchAll(
+        /\.update\(whatsappProductExtractionJobs\)\s*\.set\(([\s\S]{0,650}?)\)\s*\.where\(/g,
+      ),
+    ];
+    for (const match of matches) {
+      const setBody = match[1];
+      if (!/\bstatus\s*:/.test(setBody) && !/\.\.\.columns\b/.test(setBody)) {
+        continue;
+      }
+      assert.match(
+        setBody,
+        /\bdeadLetterAt\b/,
+        `${file} updates job status without handling deadLetterAt: ${setBody.slice(0, 120)}`,
+      );
+    }
+  }
+  const mainSource = read("./whatsapp-product-extraction.ts");
+  assert.match(mainSource, /deadLetterAtForJobTransition\(columns\.status/);
 });

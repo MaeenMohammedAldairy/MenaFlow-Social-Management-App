@@ -332,3 +332,29 @@ test("album siblings unified under the same bundle id resolve cleanly without co
     "photo-3",
   ]);
 });
+
+test("deleted album and bundle members are excluded from memberIds while preserving deletedMemberIds and bridging", async () => {
+  reset();
+  seedMessage({
+    id: "img-1",
+    mediaGroupId: "album-del",
+    mediaGroupSource: "protocol_association",
+    messageStatus: "received",
+  });
+  seedMessage({
+    id: "img-2",
+    mediaGroupId: "album-del",
+    mediaGroupSource: "protocol_association",
+    messageStatus: "deleted",
+  });
+  const albumOnly = await resolveProductGroup(workspaceId, "img-1");
+  assert.deepEqual(albumOnly?.memberIds, ["img-1"]);
+  assert.deepEqual(albumOnly?.deletedMemberIds, ["img-2"]);
+
+  seedMessage({ id: "cap", messageStatus: "received" });
+  seedAssociation("cap", "img-2", "accepted", "bundle-del");
+  const bridged = await resolveProductGroup(workspaceId, "cap");
+  assert.equal(bridged?.bundleId, "bundle-del");
+  assert.deepEqual(bridged?.memberIds, ["cap", "img-1"]);
+  assert.deepEqual(bridged?.deletedMemberIds, ["img-2"]);
+});

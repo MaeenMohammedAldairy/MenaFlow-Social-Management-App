@@ -48,6 +48,17 @@ import {
 
 export const WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION = "v2";
 
+function reasonStrengthSql(column: ReturnType<typeof sql>) {
+  return sql`case ${column}
+    when ${WHATSAPP_BUNDLE_REASON.reply} then 7
+    when ${WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum} then 6
+    when ${WHATSAPP_BUNDLE_REASON.visionMatch} then 5
+    when ${WHATSAPP_BUNDLE_REASON.productName} then 4
+    when ${WHATSAPP_BUNDLE_REASON.continuation} then 3
+    when ${WHATSAPP_BUNDLE_REASON.mediaAfterProduct} then 2
+    else 1 end`;
+}
+
 function fallbackRule(reason: string): WhatsAppLinkEvidence["rule"] {
   if (reason.includes("REPLY")) return "reply";
   if (reason.includes("UNAMBIGUOUS")) return "unambiguous_album";
@@ -470,9 +481,19 @@ export async function persistWhatsAppLinkCandidates(input: {
         continue;
       }
       const existing = existingByDirectedKey.get(directedKey);
+      // Never let a weaker pass (e.g. proximity rules) overwrite a stronger
+      // pending candidate (e.g. a vision match). Both passes run back to back
+      // on the same group, so without this guard they bounce the same row back
+      // and forth on every worker tick and wipe visual evidence.
+      const existingStronger =
+        existing !== undefined &&
+        existing.status === "pending" &&
+        whatsAppBundleReasonStrength(row.reason) <
+          whatsAppBundleReasonStrength(existing.reason);
       const unchangedOrDecided =
         existing !== undefined &&
         (existing.status !== "pending" ||
+          existingStronger ||
           (existing.candidateMessageId === row.candidateMessageId &&
             existing.reason === row.reason &&
             canonicalJson(existing.evidence) === canonicalJson(row.evidence)));
@@ -522,12 +543,16 @@ export async function persistWhatsAppLinkCandidates(input: {
             menaWhatsAppLinkCandidates.engineVersion,
           ],
           // A cached pass must not move unchanged rows to the front of the
-          // inbox or overwrite a decision made while vision was in flight.
+          // inbox, overwrite a decision made while vision was in flight, or
+          // downgrade a stronger pending candidate in a concurrent race.
           setWhere: sql`${menaWhatsAppLinkCandidates.status} in ('pending','superseded') and (
-            ${menaWhatsAppLinkCandidates.status} = 'superseded' or
-            ${menaWhatsAppLinkCandidates.candidateMessageId} is distinct from excluded.candidate_message_id or
-            ${menaWhatsAppLinkCandidates.reason} is distinct from excluded.reason or
-            ${menaWhatsAppLinkCandidates.evidence} is distinct from excluded.evidence)`,
+            ${menaWhatsAppLinkCandidates.status} = 'superseded' or (
+              ${reasonStrengthSql(sql`excluded.reason`)} >= ${reasonStrengthSql(sql`${menaWhatsAppLinkCandidates.reason}`)} and (
+                ${menaWhatsAppLinkCandidates.candidateMessageId} is distinct from excluded.candidate_message_id or
+                ${menaWhatsAppLinkCandidates.reason} is distinct from excluded.reason or
+                ${menaWhatsAppLinkCandidates.evidence} is distinct from excluded.evidence
+              )
+            ))`,
           set: {
             candidateMessageId: sql`excluded.candidate_message_id`,
             candidateMediaGroupId: sql`excluded.candidate_media_group_id`,

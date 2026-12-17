@@ -131,6 +131,195 @@ export function extractionReasonFor(input: {
   return input.reason;
 }
 
+/** Remove NUL bytes and unpaired UTF-16 surrogates so PostgreSQL UTF-8/JSONB accepts the text. */
+export function sanitizePostgresText(value: string): string {
+  return value
+    .replaceAll("\u0000", "")
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+}
+
+const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export type JsonbSanitizeStats = {
+  droppedUnsafeKeys: number;
+  renamedCollisions: number;
+  strippedTextCount: number;
+  nonFiniteNumbers: number;
+};
+
+export function createJsonbSanitizeStats(): JsonbSanitizeStats {
+  return {
+    droppedUnsafeKeys: 0,
+    renamedCollisions: 0,
+    strippedTextCount: 0,
+    nonFiniteNumbers: 0,
+  };
+}
+
+function nextCollisionKey(target: Record<string, unknown>, base: string): string {
+  let suffix = 1;
+  while (Object.hasOwn(target, `${base}__dup_${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}__dup_${suffix}`;
+}
+
+function defineDataProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/**
+ * Recursively sanitize a JSONB payload without mutating prototypes or silently
+ * overwriting colliding keys:
+ * - Strips NUL bytes and unpaired UTF-16 surrogates from strings and keys.
+ * - Drops `__proto__`, `constructor`, and `prototype` keys (even after cleanup).
+ * - On key collision after cleanup, keeps an already-clean exact key under its
+ *   original name (regardless of property order) and preserves colliding values
+ *   under deterministic `${key}__dup_N` suffixes.
+ * - Converts non-finite numbers and invalid Dates to `null`, omits `undefined`,
+ *   and breaks reference cycles with `null`.
+ */
+export function sanitizeJsonbValue<T>(value: T, stats?: JsonbSanitizeStats): T {
+  const seen = new WeakSet<object>();
+  const visit = (current: unknown): unknown => {
+    if (typeof current === "string") {
+      const clean = sanitizePostgresText(current);
+      if (stats && clean !== current) stats.strippedTextCount += 1;
+      return clean;
+    }
+    if (typeof current === "number") {
+      if (Number.isFinite(current)) return current;
+      if (stats) stats.nonFiniteNumbers += 1;
+      return null;
+    }
+    if (current === null || typeof current === "boolean") return current;
+    if (current instanceof Date) {
+      return Number.isFinite(current.getTime()) ? current.toISOString() : null;
+    }
+    if (typeof current !== "object") return undefined;
+    if (seen.has(current)) return null;
+    seen.add(current);
+    try {
+      if (Array.isArray(current)) {
+        return current.map((item) => {
+          const cleaned = visit(item);
+          return cleaned === undefined ? null : cleaned;
+        });
+      }
+      const output: Record<string, unknown> = {};
+      const dirtyKeys = new Set<string>();
+      for (const [key, entry] of Object.entries(current)) {
+        const cleaned = visit(entry);
+        if (cleaned === undefined) continue;
+        const cleanKey = sanitizePostgresText(key);
+        const isDirty = cleanKey !== key;
+        if (stats && isDirty) stats.strippedTextCount += 1;
+        if (UNSAFE_JSON_KEYS.has(cleanKey)) {
+          if (stats) stats.droppedUnsafeKeys += 1;
+          continue;
+        }
+        if (Object.hasOwn(output, cleanKey)) {
+          if (stats) stats.renamedCollisions += 1;
+          if (!isDirty && dirtyKeys.has(cleanKey)) {
+            const movedKey = nextCollisionKey(output, cleanKey);
+            defineDataProperty(output, movedKey, output[cleanKey]);
+            defineDataProperty(output, cleanKey, cleaned);
+            dirtyKeys.delete(cleanKey);
+          } else {
+            const targetKey = nextCollisionKey(output, cleanKey);
+            defineDataProperty(output, targetKey, cleaned);
+          }
+        } else {
+          defineDataProperty(output, cleanKey, cleaned);
+          if (isDirty) dirtyKeys.add(cleanKey);
+        }
+      }
+      return output;
+    } finally {
+      seen.delete(current);
+    }
+  };
+  return visit(value) as T;
+}
+
+/**
+ * Sanitize a `Record<string, number>` confidence map so stored JSONB entries
+ * strictly match the TypeScript/schema numeric contract (`[0, 1]` finite only):
+ * invalid entries are omitted (not stored as `null` or fake `0`) and counted.
+ */
+export function sanitizeConfidenceRecord(
+  input: Record<string, unknown>,
+  stats?: JsonbSanitizeStats,
+): Record<string, number> {
+  const output: Record<string, number> = {};
+  for (const [key, value] of Object.entries(input)) {
+    const cleanKey = sanitizePostgresText(key);
+    if (UNSAFE_JSON_KEYS.has(cleanKey)) {
+      if (stats) stats.droppedUnsafeKeys += 1;
+      continue;
+    }
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+      if (stats) stats.nonFiniteNumbers += 1;
+      continue;
+    }
+    const targetKey = Object.hasOwn(output, cleanKey)
+      ? nextCollisionKey(output, cleanKey)
+      : cleanKey;
+    if (stats && targetKey !== cleanKey) stats.renamedCollisions += 1;
+    defineDataProperty(output, targetKey, Object.is(value, -0) ? 0 : value);
+  }
+  return output;
+}
+
+/**
+ * Validate a `[0, 1]` match score for `numeric(5, 4)` without silently turning
+ * `NaN`, `Infinity`, or out-of-range numbers into misleading valid scores.
+ */
+export function normalizeMatchScore(value: unknown): {
+  formatted: string | null;
+  invalid: boolean;
+  reason?: "non_finite" | "out_of_range";
+} {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return { formatted: null, invalid: true, reason: "non_finite" };
+  }
+  if (value < 0 || value > 1) {
+    return { formatted: null, invalid: true, reason: "out_of_range" };
+  }
+  const rounded = Number(value.toFixed(4));
+  return { formatted: Object.is(rounded, -0) ? "0" : String(rounded), invalid: false };
+}
+
+/** Format a numeric column value safely with `Number.isFinite` and optional clamping. */
+export function formatFiniteNumeric(
+  value: unknown,
+  options: { fallback?: string; min?: number; max?: number; scale?: number } = {},
+): string {
+  const fallback = options.fallback ?? "0";
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  let bounded = value;
+  if (typeof options.min === "number" && Number.isFinite(options.min)) {
+    bounded = Math.max(options.min, bounded);
+  }
+  if (typeof options.max === "number" && Number.isFinite(options.max)) {
+    bounded = Math.min(options.max, bounded);
+  }
+  const rounded =
+    typeof options.scale === "number" && Number.isInteger(options.scale) && options.scale >= 0
+      ? Number(bounded.toFixed(options.scale))
+      : bounded;
+  return Object.is(rounded, -0) ? "0" : String(rounded);
+}
+
 /** Avoid persisting SQL and bound message data from Drizzle's query errors. */
 export function safeExtractionFailureMessage(error: unknown): string {
   if (!(error instanceof Error)) return "PRODUCT_EXTRACTION_FAILED";
@@ -138,7 +327,9 @@ export function safeExtractionFailureMessage(error: unknown): string {
   const cause = error.cause;
   const code = cause && typeof cause === "object" && "code" in cause
     ? cause.code
-    : null;
+    : "code" in error
+      ? error.code
+      : null;
   return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)
     ? `DATABASE_ERROR:${code}`
     : "DATABASE_ERROR";
@@ -159,6 +350,7 @@ export function extractionDatabaseDiagnostic(error: unknown): {
     "mena_whatsapp_image_fingerprints", "mena_whatsapp_content_associations",
     "mena_whatsapp_product_extraction_jobs", "mena_product_extraction_suggestions",
     "mena_product_extraction_sources", "mena_product_match_candidates", "mena_products",
+    "mena_product_extraction_events",
     "mena_workspace_subscriptions", "mena_workspace_subscription_usage",
   ];
   // Return an allowlisted constant, never a substring from SQL or parameters.
@@ -167,9 +359,24 @@ export function extractionDatabaseDiagnostic(error: unknown): {
   ) ?? null;
   const cause = error.cause;
   const message = cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string"
-    ? cause.message : "";
-  const types = ["integer", "bigint", "numeric", "boolean", "uuid", "json", "double precision", "real"];
-  const inputType = types.find((type) => message.startsWith(`invalid input syntax for type ${type}:`)) ?? null;
+    ? cause.message
+    : "";
+  const types = [
+    "integer", "bigint", "numeric", "boolean", "uuid",
+    "jsonb", "json", "double precision", "real",
+    "timestamp with time zone", "timestamp without time zone", "timestamp", "date",
+  ];
+  let inputType = types.find((type) => message.startsWith(`invalid input syntax for type ${type}:`)) ?? null;
+  if (!inputType) {
+    if (
+      message.startsWith("unsupported Unicode escape sequence") ||
+      message.startsWith("Unicode escape values cannot be used")
+    ) {
+      inputType = "unicode_escape";
+    } else if (message.startsWith("invalid byte sequence for encoding")) {
+      inputType = "encoding";
+    }
+  }
   return { operation, table, inputType };
 }
 
@@ -192,6 +399,7 @@ export function reasonCodeFromLastError(lastError: string | null | undefined): E
     lastError.startsWith("PRODUCT_VISION_") ||
     lastError.startsWith("GEMINI_") ||
     lastError.startsWith("OPENAI_") ||
+    lastError.startsWith("AI_PROVIDER_") ||
     lastError.startsWith("MISSING_OPENAI_KEY") ||
     lastError.startsWith("MISSING_GEMINI_KEY")
   ) {

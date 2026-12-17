@@ -260,3 +260,28 @@ test("bounded recovery rotates across workspaces including those without a selec
   await recoverStaleExtractionQuotaPauses(new Date(now.getTime() + 60_000));
   assert.equal(rows.jobs.filter((row) => row.reasonCode === null).length, 22);
 });
+
+test("quota recovery never wakes jobs backed off for transient 429/503 provider throttling", async () => {
+  reset("pro", 10);
+  rows.jobs = [
+    {
+      id: "throttled",
+      workspaceId: "ws",
+      status: "pending",
+      reasonCode: "FAILED_MODEL_RESPONSE",
+      lastError: "OPENAI_HTTP_429",
+      nextRunAt: later,
+    },
+    {
+      id: "sibling-deferred",
+      workspaceId: "ws",
+      status: "pending",
+      reasonCode: null,
+      lastError: "GEMINI_HTTP_503",
+      nextRunAt: later,
+    },
+  ];
+  assert.equal(await hasActiveExtractionQuotaPause("ws", now), false);
+  assert.equal(rows.jobs[0].nextRunAt, later);
+  assert.equal(rows.jobs[1].nextRunAt, later);
+});

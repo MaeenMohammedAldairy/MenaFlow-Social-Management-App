@@ -51,10 +51,13 @@ import {
   type SenderPolicy,
 } from "./whatsapp-sender-registry.ts";
 
-// Hide only distant time-only suggestions; never suppress a conflict review.
+// Hide distant time-only suggestions (including unconflicted album/non-conflict
+// notes); never suppress an explicit conflict review. Mirrors
+// `PROXIMITY_CONFLICT_NOTES` in `whatsapp-association-suggestions.ts`.
 function usefulCandidate() {
   const c = menaWhatsAppLinkCandidates;
-  return sql`case when ${c.rule} = 'proximity' and ${c.candidateMediaGroupId} is null and ${c.evidence}->>'note' is null
+  return sql`case when ${c.rule} = 'proximity'
+    and (${c.evidence}->>'note' is null or ${c.evidence}->>'note' not in ('price_conflict','model_conflict','category_conflict','vision_conflict','mixed_album','separate_offers'))
     and jsonb_typeof(${c.evidence}->'gapMs') = 'number'
     then abs((${c.evidence}->>'gapMs')::numeric) <= ${MAX_PROXIMITY_REVIEW_MS} else true end`;
 }

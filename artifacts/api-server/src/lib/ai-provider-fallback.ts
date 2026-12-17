@@ -63,7 +63,7 @@ export function coolingDownRetryAt(
  */
 export function isThrottledProviderReason(reason: string | undefined): boolean {
   if (!reason) return false;
-  return /(?:^|_)(?:429|402)(?:$|[^0-9])/.test(reason) ||
+  return /(?:^|_)(?:429|402|503)(?:$|[^0-9])/.test(reason) ||
     /^(?:OPENAI|GEMINI)_HTTP_4(?:01|03|29)$/.test(reason) ||
     reason.startsWith("SUBSCRIPTION_LIMIT_REACHED");
 }
@@ -76,7 +76,8 @@ function positiveInteger(value: string | undefined, fallback: number): number {
 /**
  * Cooldown window for a throttle reason. Credential failures get a longer
  * window than plain rate limits because retrying them cannot succeed until an
- * operator changes the key.
+ * operator changes the key. Brief upstream gateway glitches (502/504) get a
+ * short cooldown so fallback runs without locking out a provider for 5 minutes.
  */
 export function providerCooldownMs(
   reason: string | undefined,
@@ -89,6 +90,9 @@ export function providerCooldownMs(
   if (!reason) return 0;
   if (/^(?:OPENAI|GEMINI)_HTTP_4(?:01|03)$/.test(reason)) {
     return positiveInteger(env.AI_PROVIDER_CREDENTIAL_COOLDOWN_MS, base * 6);
+  }
+  if (/^(?:OPENAI|GEMINI)_HTTP_50(?:2|4)$/.test(reason)) {
+    return Math.max(15_000, Math.floor(base / 5));
   }
   return isThrottledProviderReason(reason) ? base : 0;
 }

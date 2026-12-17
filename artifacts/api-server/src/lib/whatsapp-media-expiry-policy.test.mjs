@@ -132,3 +132,29 @@ test("stored or pending media is never treated as expired", () => {
     );
   }
 });
+
+test("policy rejection reasons are never rewritten to expired regardless of message age", () => {
+  const preserved = [
+    "WHATSAPP_MEDIA_UNSUPPORTED_TYPE",
+    "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE",
+    "WHATSAPP_MEDIA_SIGNATURE_MISMATCH",
+    "WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED",
+  ];
+  for (const errorCode of preserved) {
+    assert.equal(
+      mediaDownloadFailureReason({ messageAgeMs: days(90), errorCode }),
+      errorCode,
+      errorCode,
+    );
+    assert.equal(
+      isExpiredWhatsAppMediaFailure({
+        downloadStatus: "failed",
+        failureReason: errorCode,
+        messageTimestamp: new Date("2026-08-01T12:00:00Z"),
+        now,
+      }),
+      false,
+      errorCode,
+    );
+  }
+});

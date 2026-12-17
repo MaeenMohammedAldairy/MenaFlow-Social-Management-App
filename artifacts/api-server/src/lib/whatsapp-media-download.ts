@@ -29,7 +29,10 @@ import {
   type WhatsAppMediaDetails,
 } from "./whatsapp-message-scope";
 import { evolutionRequest } from "./whatsapp-evolution";
-import { filterWhatsAppMediaItems } from "./whatsapp-sync-options";
+import {
+  filterWhatsAppMediaItems,
+  type WhatsAppMediaScope,
+} from "./whatsapp-sync-options";
 import { assertWorkspaceContext } from "./workspace-record-access";
 import {
   mediaDownloadAttemptLimit,
@@ -60,6 +63,169 @@ const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 15 * 60_000;
 const MAX_WHATSAPP_MEDIA_BYTES = 20 * 1024 * 1024;
 const MAX_EVOLUTION_MEDIA_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+export const ALLOWED_WHATSAPP_MIME_BY_TYPE: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  image: new Set([
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+  ]),
+  video: new Set(["video/mp4", "video/3gpp", "video/quicktime", "video/webm"]),
+  audio: new Set([
+    "audio/ogg",
+    "audio/opus",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/amr",
+    "audio/wav",
+    "audio/webm",
+    "audio/x-m4a",
+  ]),
+  document: new Set(["application/pdf"]),
+};
+
+const ALLOWED_MEDIA_TYPES_BY_SCOPE: Readonly<
+  Record<WhatsAppMediaScope, ReadonlySet<string>>
+> = {
+  group: new Set(["image", "video"]),
+  direct: new Set(["image", "video", "audio", "document"]),
+};
+
+export const ALLOWED_WHATSAPP_MEDIA_MIME_TYPES = new Set([
+  ...ALLOWED_WHATSAPP_MIME_BY_TYPE.image,
+  ...ALLOWED_WHATSAPP_MIME_BY_TYPE.video,
+]);
+
+export function isAllowedWhatsAppMediaType(
+  mediaType: unknown,
+  scope: WhatsAppMediaScope = "group",
+): boolean {
+  if (typeof mediaType !== "string") return false;
+  return ALLOWED_MEDIA_TYPES_BY_SCOPE[scope].has(
+    mediaType.trim().toLowerCase(),
+  );
+}
+
+export function isAllowedWhatsAppMediaMimeType(
+  value: unknown,
+  mediaType?: unknown,
+  scope: WhatsAppMediaScope = "group",
+): boolean {
+  const normalized = normalizeMimeType(value);
+  if (normalized === null) return false;
+  if (mediaType !== undefined) {
+    if (typeof mediaType !== "string") return false;
+    const kind = mediaType.trim().toLowerCase();
+    if (!ALLOWED_MEDIA_TYPES_BY_SCOPE[scope].has(kind)) return false;
+    return ALLOWED_WHATSAPP_MIME_BY_TYPE[kind]?.has(normalized) ?? false;
+  }
+  for (const kind of ALLOWED_MEDIA_TYPES_BY_SCOPE[scope]) {
+    if (ALLOWED_WHATSAPP_MIME_BY_TYPE[kind]?.has(normalized)) return true;
+  }
+  return false;
+}
+
+/** Verifies binary magic bytes match the claimed allowlisted MIME type before storing. */
+export function matchesWhatsAppMediaSignature(
+  buffer: Buffer,
+  mimeType: string,
+): boolean {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return false;
+  const ascii = (start: number, end: number) =>
+    buffer.length >= end ? buffer.toString("ascii", start, end) : "";
+  switch (mimeType) {
+    case "image/jpeg":
+    case "image/jpg":
+      return (
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff
+      );
+    case "image/png":
+      return (
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        ascii(1, 4) === "PNG" &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+      );
+    case "image/gif": {
+      const head = ascii(0, 6);
+      return head === "GIF87a" || head === "GIF89a";
+    }
+    case "image/webp":
+      return ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP";
+    case "image/heic":
+    case "image/heif":
+    case "image/avif":
+    case "video/mp4":
+    case "video/3gpp":
+    case "audio/mp4":
+    case "audio/x-m4a":
+      return ascii(4, 8) === "ftyp";
+    case "video/quicktime": {
+      const box = ascii(4, 8);
+      return (
+        box === "ftyp" ||
+        box === "moov" ||
+        box === "mdat" ||
+        box === "wide" ||
+        box === "free"
+      );
+    }
+    case "video/webm":
+    case "audio/webm":
+      return (
+        buffer.length >= 4 &&
+        buffer[0] === 0x1a &&
+        buffer[1] === 0x45 &&
+        buffer[2] === 0xdf &&
+        buffer[3] === 0xa3
+      );
+    case "audio/ogg":
+    case "audio/opus":
+      return ascii(0, 4) === "OggS";
+    case "audio/mpeg":
+      return (
+        ascii(0, 3) === "ID3" ||
+        (buffer.length >= 2 &&
+          buffer[0] === 0xff &&
+          (buffer[1] & 0xe0) === 0xe0)
+      );
+    case "audio/aac":
+      return (
+        ascii(0, 4) === "ADIF" ||
+        (buffer.length >= 2 &&
+          buffer[0] === 0xff &&
+          (buffer[1] & 0xf6) === 0xf0)
+      );
+    case "audio/amr":
+      return ascii(0, 5) === "#!AMR";
+    case "audio/wav":
+      return ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE";
+    case "application/pdf":
+      return ascii(0, 5) === "%PDF-";
+    default:
+      return false;
+  }
+}
+
+const UNSUPPORTED_MEDIA_REASONS = new Set([
+  "WHATSAPP_MEDIA_UNSUPPORTED_TYPE",
+  "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE",
+  "WHATSAPP_MEDIA_SIGNATURE_MISMATCH",
+]);
 
 type WhatsAppMessage = typeof WhatsAppMessageTable.$inferSelect;
 type MediaEntry = Record<string, unknown>;
@@ -261,11 +427,27 @@ async function acquireAndStoreMediaBuffer(input: {
   workspaceId: string;
   ownerId: string;
   storageScope: string;
+  scope: WhatsAppMediaScope;
   details: WhatsAppMediaDetails;
   sourceMessage: Record<string, unknown>;
   messageKey: Record<string, unknown>;
   findReusable?: (hash: string) => Promise<ReusableMedia | null>;
 }): Promise<AcquiredMedia> {
+  const normalizedMediaType = input.details.mediaType.trim().toLowerCase();
+  if (!isAllowedWhatsAppMediaType(normalizedMediaType, input.scope)) {
+    throw new Error("WHATSAPP_MEDIA_UNSUPPORTED_TYPE");
+  }
+  if (
+    input.details.mimeType !== null &&
+    input.details.mimeType.trim().length > 0 &&
+    !isAllowedWhatsAppMediaMimeType(
+      input.details.mimeType,
+      normalizedMediaType,
+      input.scope,
+    )
+  ) {
+    throw new Error("WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE");
+  }
   if (
     input.details.sizeBytes !== null &&
     input.details.sizeBytes > MAX_WHATSAPP_MEDIA_BYTES
@@ -278,6 +460,11 @@ async function acquireAndStoreMediaBuffer(input: {
     const reusable = await input.findReusable(advertisedHash);
     if (
       reusable &&
+      isAllowedWhatsAppMediaMimeType(
+        reusable.mimeType,
+        normalizedMediaType,
+        input.scope,
+      ) &&
       (!input.details.sizeBytes ||
         !reusable.sizeBytes ||
         input.details.sizeBytes === reusable.sizeBytes) &&
@@ -310,16 +497,17 @@ async function acquireAndStoreMediaBuffer(input: {
   const mimeType = normalizeMimeType(
     downloaded.mimeType ?? input.details.mimeType,
   );
-  const mimeExtension = mimeType?.split("/")[1];
-  const fileExtension = input.details.fileName?.slice(
-    input.details.fileName.lastIndexOf("."),
-  );
-  const extension =
-    mimeExtension && /^[a-z0-9.+-]{1,20}$/i.test(mimeExtension)
-      ? `.${mimeExtension}`
-      : fileExtension && /^\.[a-z0-9]{1,12}$/i.test(fileExtension)
-        ? fileExtension
-        : ".bin";
+  if (
+    !mimeType ||
+    !isAllowedWhatsAppMediaMimeType(mimeType, normalizedMediaType, input.scope)
+  ) {
+    throw new Error("WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE");
+  }
+  if (!matchesWhatsAppMediaSignature(downloaded.buffer, mimeType)) {
+    throw new Error("WHATSAPP_MEDIA_SIGNATURE_MISMATCH");
+  }
+  const mimeExtension = mimeType.split("/")[1];
+  const extension = `.${mimeExtension}`;
   const hash = createHash("sha256").update(downloaded.buffer).digest("hex");
   if (advertisedHash && hash !== advertisedHash) {
     throw new Error("MEDIA_SOURCE_HASH_MISMATCH");
@@ -335,7 +523,7 @@ async function acquireAndStoreMediaBuffer(input: {
   const provider = await storeMediaObject(
     objectPath,
     downloaded.buffer,
-    mimeType ?? "application/octet-stream",
+    mimeType,
   );
   const uploadMs = Math.round(performance.now() - uploadStartedAt);
   const storagePath =
@@ -406,7 +594,7 @@ async function acquireAndStoreMediaBuffer(input: {
 async function storeMedia(
   message: WhatsAppMessage,
   entry: MediaEntry,
-): Promise<"stored" | "pending" | "failed"> {
+): Promise<"stored" | "pending" | "failed" | "not_required"> {
   if (!message.groupId) throw new Error("WHATSAPP_GROUP_IDENTITY_REQUIRED");
   const sourceMessage = asRecord(entry.sourceMessage);
   if (!sourceMessage) throw new Error("MEDIA_SOURCE_UNAVAILABLE");
@@ -546,6 +734,7 @@ async function storeMedia(
       workspaceId: message.workspaceId,
       ownerId: message.ownerId,
       storageScope: message.groupJid,
+      scope: "group",
       details,
       sourceMessage,
       messageKey: key,
@@ -644,7 +833,10 @@ async function storeMedia(
       messageAgeMs: messageAgeMs(message.messageTimestamp, new Date()),
       errorCode,
     });
+    const unsupported = UNSUPPORTED_MEDIA_REASONS.has(failureReason);
+    const terminalStatus = unsupported ? "not_required" : "failed";
     const retry =
+      !unsupported &&
       isRetryableMediaError(failureReason) &&
       attempt.downloadAttempts < attemptLimit;
     const retryAt = retry
@@ -653,7 +845,7 @@ async function storeMedia(
     const [settledRow] = await db
       .update(menaWhatsAppMessageMedia)
       .set({
-        downloadStatus: retry ? "pending" : "failed",
+        downloadStatus: retry ? "pending" : terminalStatus,
         failureReason,
         lastError: failureReason,
         nextAttemptAt: retryAt,
@@ -681,9 +873,11 @@ async function storeMedia(
         localWriteMs,
         totalMs: Math.round(performance.now() - startedAt),
       },
-      "WhatsApp media download attempt failed",
+      unsupported
+        ? "WhatsApp media skipped due to unsupported type or signature"
+        : "WhatsApp media download attempt failed",
     );
-    return retry ? "pending" : "failed";
+    return retry ? "pending" : terminalStatus;
   }
 }
 
@@ -814,6 +1008,7 @@ async function storeDirectMedia(
       workspaceId: media.workspaceId,
       ownerId: media.ownerId,
       storageScope: media.remoteJidHash,
+      scope: "direct",
       details,
       sourceMessage,
       messageKey: key,
@@ -1079,9 +1274,10 @@ export async function retryWhatsAppMediaDownload(
     connection,
   );
   if (selected.length === 0) {
-    await db
+    const [transitioned] = await db
       .update(menaWhatsAppMessages)
       .set({
+        mediaAvailable: false,
         mediaDownloadStatus: "not_required",
         mediaDownloadError: null,
         sourceMediaPayload: null,
@@ -1091,12 +1287,17 @@ export async function retryWhatsAppMediaDownload(
         and(
           eq(menaWhatsAppMessages.id, message.id),
           eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
         ),
-      );
+      )
+      .returning({ id: menaWhatsAppMessages.id });
+    if (!transitioned) return false;
+    await requeueWhatsAppProductBundle(message.workspaceId, message.id);
     return true;
   }
 
-  const outcomes: Array<"stored" | "pending" | "failed"> = [];
+  const outcomes: Array<"stored" | "pending" | "failed" | "not_required"> = [];
   for (const value of selected) {
     const entry = asRecord(value);
     if (!entry) {
@@ -1116,15 +1317,19 @@ export async function retryWhatsAppMediaDownload(
     ? "pending"
     : outcomes.includes("failed")
       ? "failed"
-      : "stored";
+      : outcomes.every((item) => item === "not_required")
+        ? "not_required"
+        : "stored";
   const error =
     status === "failed" ? "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW" : null;
   await db
     .update(menaWhatsAppMessages)
     .set({
+      ...(status === "not_required" ? { mediaAvailable: false } : {}),
       mediaDownloadStatus: status,
       mediaDownloadError: error,
-      sourceMediaPayload: status === "stored" ? null : selected,
+      sourceMediaPayload:
+        status === "stored" || status === "not_required" ? null : selected,
       updatedAt: new Date(),
     })
     .where(

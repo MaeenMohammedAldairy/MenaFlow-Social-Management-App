@@ -271,7 +271,7 @@ test("a one-to-one proximity suggestion remains for review", () => {
   assert.equal((ambiguousSources.get("text-two") ?? []).length, 1);
 });
 
-test("a greeting beside a captioned product still shows one suggestion", () => {
+test("a pure greeting beside a captioned product is suppressed unless replied to", () => {
   const time = Date.parse("2026-10-27T00:00:00.000Z");
   const greeting = suggestionMessage({
     id: "greeting",
@@ -288,10 +288,16 @@ test("a greeting beside a captioned product still shows one suggestion", () => {
     createdAt: new Date(time + 500).toISOString(),
   });
   const suggestions = findWhatsAppAssociationSuggestions([greeting, product]);
-  assert.equal(suggestions.get("greeting")?.length, 1);
+  assert.equal(suggestions.get("greeting")?.length ?? 0, 0);
+
+  const replied = findWhatsAppAssociationSuggestions([
+    greeting,
+    { ...product, replyToRemoteId: "greeting-remote" },
+  ]);
+  assert.equal(replied.get("greeting")?.length, 1);
 });
 
-test("a full Arabic greeting remains a time-only review candidate, not a product anchor", () => {
+test("a full Arabic greeting is suppressed from time-only review and is not a product anchor", () => {
   const baseTime = Date.parse("2026-12-02T03:10:00.000Z");
   const greeting = suggestionMessage({
     id: "full-greeting",
@@ -311,13 +317,7 @@ test("a full Arabic greeting remains a time-only review candidate, not a product
     createdAt: new Date(baseTime + 1000).toISOString(),
   });
   const suggestions = findWhatsAppProductBundleSuggestions([greeting, photo]);
-  const proposal = suggestions
-    .get(greeting.id)
-    ?.find((item) => item.candidateMessageId === photo.id);
-  assert.equal(
-    proposal?.reason,
-    "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
-  );
+  assert.equal(suggestions.get(greeting.id)?.length ?? 0, 0);
   assert.deepEqual(
     selectAutoAcceptableProductBundleSuggestions(suggestions),
     [],

@@ -1,0 +1,607 @@
+import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import {
+  db,
+  menaWhatsAppMessageMedia,
+  menaWhatsAppMessages,
+} from "@workspace/db";
+import { logger } from "./logger.ts";
+import { asRecord } from "./value-utils.ts";
+import {
+  extractWhatsAppWebhookMessageId,
+  isWhatsAppRevokeProtocolMessage,
+} from "./whatsapp-message-scope.ts";
+import { requeueWhatsAppProductBundle } from "./whatsapp-product-extraction.ts";
+
+export type WhatsAppDeleteRequeueBatch = Map<
+  string,
+  { workspaceId: string; messageId: string }
+>;
+
+export interface MarkWhatsAppGroupMessagesDeletedInput {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  groupJid: string;
+  remoteMessageIds: readonly string[];
+  source: "webhook" | "history_sync";
+  now?: Date;
+  pendingRequeue?: WhatsAppDeleteRequeueBatch;
+  requeueBundle?: (
+    workspaceId: string,
+    messageId: string,
+  ) => Promise<number | void>;
+  log?: Pick<typeof logger, "warn" | "info">;
+  dbClient?: Pick<typeof db, "select" | "update">;
+}
+
+export interface MarkWhatsAppGroupMessagesDeletedResult {
+  requested: number;
+  markedDeletedIds: string[];
+  alreadyDeletedIds: string[];
+  cleanedMediaMessageIds: string[];
+  unmatchedRemoteMessageIds: string[];
+  requeuedCount: number;
+}
+
+export function createWhatsAppDeleteRequeueBatch(): WhatsAppDeleteRequeueBatch {
+  return new Map();
+}
+
+export async function applyWhatsAppHistoryRevokes(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  groupJid: string;
+  revokedIds: ReadonlySet<string>;
+}): Promise<void> {
+  if (input.revokedIds.size === 0) return;
+  await markWhatsAppGroupMessagesDeleted({
+    workspaceId: input.workspaceId,
+    instanceName: input.instanceName,
+    groupId: input.groupId,
+    groupJid: input.groupJid,
+    remoteMessageIds: [...input.revokedIds],
+    source: "history_sync",
+  });
+}
+
+export async function runWithWhatsAppDeleteRequeueBatch(
+  existingBatch: WhatsAppDeleteRequeueBatch | undefined,
+  work: (batch: WhatsAppDeleteRequeueBatch) => Promise<void>,
+): Promise<void> {
+  const batch = existingBatch ?? createWhatsAppDeleteRequeueBatch();
+  try {
+    await work(batch);
+  } finally {
+    if (!existingBatch) await flushWhatsAppDeleteRequeueBatch(batch);
+  }
+}
+
+export async function handleWhatsAppWebhookGroupDelete(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  groupJid: string;
+  eventName: string | null;
+  eventKey: Record<string, unknown> | null;
+  eventPayload: Record<string, unknown> | null;
+  messageCandidate: Record<string, unknown> | null;
+  pendingRequeue?: WhatsAppDeleteRequeueBatch;
+}): Promise<void> {
+  const deleteMessageId = extractWhatsAppDeleteTargetId(
+    input.eventName,
+    input.eventKey,
+    input.eventPayload,
+    input.messageCandidate,
+  );
+  if (!deleteMessageId) return;
+  await markWhatsAppGroupMessagesDeleted({
+    workspaceId: input.workspaceId,
+    instanceName: input.instanceName,
+    groupId: input.groupId,
+    groupJid: input.groupJid,
+    remoteMessageIds: [deleteMessageId],
+    source: "webhook",
+    pendingRequeue: input.pendingRequeue,
+  });
+}
+
+export function prepareWhatsAppHistoryImportPayload(
+  candidate: Record<string, unknown>,
+  candidateId: string | null,
+  revokedIds: ReadonlySet<string>,
+  archive?: { automation: boolean },
+): Record<string, unknown> {
+  if (archive) {
+    return { ...candidate, source: archive.automation ? "history" : "archive" };
+  }
+  if (candidateId && revokedIds.has(candidateId)) {
+    return { ...candidate, messageStatus: "deleted" };
+  }
+  return candidate;
+}
+
+export interface WhatsAppMessageUpsertMediaInput {
+  messageStatus: string;
+  mediaAvailable: boolean;
+  mediaDownloadStatus: string;
+  mediaDownloadError: string | null;
+  sourceMediaPayload: Array<Record<string, unknown>> | null;
+}
+
+/**
+ * Builds the `onConflictDoUpdate` media/status column updates for
+ * `mena_whatsapp_messages` so replaying an older `UPSERT` can never revive a
+ * deleted message's status, flip its media back to `pending` / `available`,
+ * or restore a cleared `source_media_payload`, while preserving normal
+ * non-deleted `UPSERT` semantics (including `stored` and preserved errors).
+ */
+export function buildWhatsAppMessageUpsertMediaSet(
+  incoming: WhatsAppMessageUpsertMediaInput,
+  preservedErrors: readonly string[],
+) {
+  if (incoming.messageStatus === "deleted") {
+    return {
+      mediaAvailable: sql<boolean>`CASE
+        WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN false
+        ELSE ${menaWhatsAppMessages.mediaAvailable}
+      END`,
+      mediaDownloadStatus: sql<string>`CASE
+        WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN 'not_required'
+        ELSE ${menaWhatsAppMessages.mediaDownloadStatus}
+      END`,
+      mediaDownloadError: sql<string | null>`CASE
+        WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN NULL
+        ELSE ${menaWhatsAppMessages.mediaDownloadError}
+      END`,
+      sourceMediaPayload: null,
+      messageStatus: "deleted",
+    };
+  }
+
+  return {
+    mediaAvailable: sql<boolean>`CASE
+      WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN CASE
+        WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN false
+        ELSE ${menaWhatsAppMessages.mediaAvailable}
+      END
+      ELSE ${menaWhatsAppMessages.mediaAvailable} OR ${incoming.mediaAvailable}
+    END`,
+    mediaDownloadStatus: incoming.mediaAvailable
+      ? sql<string>`CASE
+          WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN CASE
+            WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN 'not_required'
+            ELSE ${menaWhatsAppMessages.mediaDownloadStatus}
+          END
+          WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored' THEN 'stored'
+          WHEN ${menaWhatsAppMessages.mediaDownloadStatus} IN ('failed', 'not_required')
+            AND ${inArray(menaWhatsAppMessages.mediaDownloadError, [...preservedErrors])}
+            THEN ${menaWhatsAppMessages.mediaDownloadStatus}
+          ELSE ${incoming.mediaDownloadStatus}
+        END`
+      : incoming.sourceMediaPayload !== null
+        ? sql<string>`CASE
+            WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN CASE
+              WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN 'not_required'
+              ELSE ${menaWhatsAppMessages.mediaDownloadStatus}
+            END
+            ELSE ${incoming.mediaDownloadStatus}
+          END`
+        : sql<string>`CASE
+            WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted'
+              AND ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending'
+              THEN 'not_required'
+            ELSE ${menaWhatsAppMessages.mediaDownloadStatus}
+          END`,
+    mediaDownloadError: incoming.mediaAvailable
+      ? sql<string | null>`CASE
+          WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN CASE
+            WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN NULL
+            ELSE ${menaWhatsAppMessages.mediaDownloadError}
+          END
+          WHEN ${menaWhatsAppMessages.mediaDownloadStatus} IN ('failed', 'not_required')
+            AND ${inArray(menaWhatsAppMessages.mediaDownloadError, [...preservedErrors])}
+            THEN ${menaWhatsAppMessages.mediaDownloadError}
+          ELSE ${incoming.mediaDownloadError}
+        END`
+      : incoming.sourceMediaPayload !== null
+        ? sql<string | null>`CASE
+            WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN CASE
+              WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN NULL
+              ELSE ${menaWhatsAppMessages.mediaDownloadError}
+            END
+            ELSE ${incoming.mediaDownloadError}
+          END`
+        : sql<string | null>`CASE
+            WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted'
+              AND ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending'
+              THEN NULL
+            ELSE ${menaWhatsAppMessages.mediaDownloadError}
+          END`,
+    sourceMediaPayload:
+      incoming.sourceMediaPayload !== null
+        ? sql`CASE
+            WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted'
+              OR ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored'
+              THEN ${menaWhatsAppMessages.sourceMediaPayload}
+            ELSE ${JSON.stringify(incoming.sourceMediaPayload)}::jsonb
+          END`
+        : sql`${menaWhatsAppMessages.sourceMediaPayload}`,
+    messageStatus: sql<string>`${menaWhatsAppMessages.messageStatus}`,
+  };
+}
+
+function enqueueDeleteRequeue(
+  batch: WhatsAppDeleteRequeueBatch,
+  workspaceId: string,
+  messageId: string,
+  mediaGroupId: string | null,
+): void {
+  const dedupeKey = mediaGroupId
+    ? `${workspaceId}\0g:${mediaGroupId}`
+    : `${workspaceId}\0m:${messageId}`;
+  if (!batch.has(dedupeKey)) {
+    batch.set(dedupeKey, { workspaceId, messageId });
+  }
+}
+
+export async function flushWhatsAppDeleteRequeueBatch(
+  batch: WhatsAppDeleteRequeueBatch,
+  options: {
+    requeueBundle?: (
+      workspaceId: string,
+      messageId: string,
+    ) => Promise<number | void>;
+    log?: Pick<typeof logger, "warn">;
+  } = {},
+): Promise<number> {
+  if (batch.size === 0) return 0;
+  const requeue = options.requeueBundle ?? requeueWhatsAppProductBundle;
+  const log = options.log ?? logger;
+  const entries = [...batch.values()];
+  batch.clear();
+  let requeued = 0;
+  for (const entry of entries) {
+    try {
+      await requeue(entry.workspaceId, entry.messageId);
+      requeued += 1;
+    } catch (error) {
+      log.warn(
+        {
+          workspaceId: entry.workspaceId,
+          messageId: entry.messageId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "WHATSAPP_DELETE_BUNDLE_REQUEUE_FAILED",
+      );
+    }
+  }
+  return requeued;
+}
+
+function nonEmptyId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function hasDeletedStatus(record: Record<string, unknown> | null): boolean {
+  if (!record) return false;
+  for (const raw of [record.status, record.messageStatus]) {
+    if (typeof raw === "string" && raw.trim().toLowerCase() === "deleted") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractProtocolRevokeKeyId(
+  value: Record<string, unknown> | null,
+): string | null {
+  if (!value) return null;
+  const visited = new Set<object>();
+  const queue: unknown[] = [value];
+  while (queue.length > 0) {
+    const current = asRecord(queue.shift());
+    if (!current || visited.has(current)) continue;
+    visited.add(current);
+    const protocol = asRecord(current.protocolMessage);
+    if (protocol) {
+      const isRevoke =
+        protocol.type === 0 ||
+        (typeof protocol.type === "string" &&
+          protocol.type.trim().toUpperCase() === "REVOKE");
+      if (isRevoke) {
+        const keyId = nonEmptyId(asRecord(protocol.key)?.id);
+        if (keyId) return keyId;
+      }
+    }
+    for (const wrapperKey of [
+      "message",
+      "ephemeralMessage",
+      "viewOnceMessage",
+      "viewOnceMessageV2",
+      "viewOnceMessageV2Extension",
+      "editedMessage",
+      "documentWithCaptionMessage",
+    ]) {
+      const nested = current[wrapperKey];
+      if (nested && typeof nested === "object") queue.push(nested);
+    }
+  }
+  return null;
+}
+
+export function isWhatsAppDeleteOrRevokeEvent(
+  eventName: string | null,
+  eventPayload: Record<string, unknown> | null,
+  messageCandidate: Record<string, unknown> | null,
+): boolean {
+  if (eventName === "MESSAGES_DELETE") return true;
+  if (hasDeletedStatus(eventPayload) || hasDeletedStatus(messageCandidate)) {
+    return true;
+  }
+  return isWhatsAppRevokeProtocolMessage(messageCandidate ?? eventPayload);
+}
+
+export function extractWhatsAppDeleteTargetId(
+  eventName: string | null,
+  eventKey: Record<string, unknown> | null,
+  eventPayload: Record<string, unknown> | null,
+  messageCandidate: Record<string, unknown> | null,
+): string | null {
+  const candidate = messageCandidate ?? eventPayload;
+  if (isWhatsAppRevokeProtocolMessage(candidate)) {
+    // For REVOKE protocol messages, eventKey.id identifies the revoke envelope
+    // itself rather than the target message; only protocolMessage.key.id is valid.
+    return extractProtocolRevokeKeyId(candidate);
+  }
+  if (
+    eventName === "MESSAGES_DELETE" ||
+    hasDeletedStatus(eventPayload) ||
+    hasDeletedStatus(messageCandidate)
+  ) {
+    return extractWhatsAppWebhookMessageId(
+      eventKey,
+      eventPayload,
+      messageCandidate,
+    );
+  }
+  return null;
+}
+
+export function isWhatsAppHistoryRevokeRecord(record: unknown): boolean {
+  const envelope = asRecord(record);
+  if (!envelope) return false;
+  const message = asRecord(envelope.message) ?? envelope;
+  return isWhatsAppRevokeProtocolMessage(message);
+}
+
+export function collectWhatsAppHistoryRevokeTargetIds(
+  records: readonly unknown[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const record of records) {
+    const envelope = asRecord(record);
+    if (!envelope) continue;
+    const message = asRecord(envelope.message) ?? envelope;
+    if (isWhatsAppRevokeProtocolMessage(message)) {
+      const targetId = extractProtocolRevokeKeyId(message);
+      if (targetId) ids.add(targetId);
+      continue;
+    }
+    if (hasDeletedStatus(envelope) || hasDeletedStatus(message)) {
+      const targetId = extractWhatsAppWebhookMessageId(
+        asRecord(envelope.key),
+        envelope,
+        message,
+      );
+      if (targetId) ids.add(targetId);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Marks known group messages deleted without inserting synthetic tombstone rows.
+ *
+ * When a delete arrives before its upsert, `mena_whatsapp_messages` has no
+ * separate tombstone table/flag and default list queries do not hide synthetic
+ * rows; we therefore leave `mena_whatsapp_messages` untouched and emit a
+ * structured warning so the out-of-order gap stays visible until Stage 3.
+ */
+export async function markWhatsAppGroupMessagesDeleted(
+  input: MarkWhatsAppGroupMessagesDeletedInput,
+): Promise<MarkWhatsAppGroupMessagesDeletedResult> {
+  const uniqueRemoteIds = [
+    ...new Set(
+      input.remoteMessageIds
+        .map((id) => nonEmptyId(id))
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  if (uniqueRemoteIds.length === 0) {
+    return {
+      requested: 0,
+      markedDeletedIds: [],
+      alreadyDeletedIds: [],
+      cleanedMediaMessageIds: [],
+      unmatchedRemoteMessageIds: [],
+      requeuedCount: 0,
+    };
+  }
+
+  const client = input.dbClient ?? db;
+  const log = input.log ?? logger;
+  const now = input.now ?? new Date();
+
+  // Atomic transition via UPDATE ... RETURNING prevents TOCTOU races between
+  // concurrent workers: only the worker that actually flips a row into
+  // `deleted` receives it back and is allowed to enqueue a bundle requeue.
+  const clearPendingMediaFields = {
+    mediaAvailable: sql<boolean>`CASE
+      WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN false
+      ELSE ${menaWhatsAppMessages.mediaAvailable}
+    END`,
+    sourceMediaPayload: null,
+    mediaDownloadStatus: sql<string>`CASE
+      WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN 'not_required'
+      ELSE ${menaWhatsAppMessages.mediaDownloadStatus}
+    END`,
+    mediaDownloadError: sql<string | null>`CASE
+      WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'pending' THEN NULL
+      ELSE ${menaWhatsAppMessages.mediaDownloadError}
+    END`,
+    updatedAt: now,
+  };
+
+  const newlyDeletedRows = await client
+    .update(menaWhatsAppMessages)
+    .set({
+      messageStatus: "deleted",
+      ...clearPendingMediaFields,
+    })
+    .where(
+      and(
+        eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+        eq(menaWhatsAppMessages.instanceName, input.instanceName),
+        eq(menaWhatsAppMessages.groupId, input.groupId),
+        inArray(menaWhatsAppMessages.remoteMessageId, uniqueRemoteIds),
+        ne(menaWhatsAppMessages.messageStatus, "deleted"),
+      ),
+    )
+    .returning({
+      id: menaWhatsAppMessages.id,
+      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+    });
+
+  const markedDeletedIds = newlyDeletedRows.map((row) => row.id);
+  const newlyDeletedRemoteIds = new Set(
+    newlyDeletedRows.map((row) => row.remoteMessageId),
+  );
+  const remainingRemoteIds = uniqueRemoteIds.filter(
+    (remoteId) => !newlyDeletedRemoteIds.has(remoteId),
+  );
+
+  let alreadyDeletedIds: string[] = [];
+  let unmatchedRemoteMessageIds: string[] = [];
+  if (remainingRemoteIds.length > 0) {
+    const alreadyDeletedRows = await client
+      .select({
+        id: menaWhatsAppMessages.id,
+        remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+      })
+      .from(menaWhatsAppMessages)
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+          eq(menaWhatsAppMessages.instanceName, input.instanceName),
+          eq(menaWhatsAppMessages.groupId, input.groupId),
+          inArray(menaWhatsAppMessages.remoteMessageId, remainingRemoteIds),
+          eq(menaWhatsAppMessages.messageStatus, "deleted"),
+        ),
+      );
+    alreadyDeletedIds = alreadyDeletedRows.map((row) => row.id);
+    const alreadyDeletedRemoteIds = new Set(
+      alreadyDeletedRows.map((row) => row.remoteMessageId),
+    );
+    unmatchedRemoteMessageIds = remainingRemoteIds.filter(
+      (remoteId) => !alreadyDeletedRemoteIds.has(remoteId),
+    );
+    if (unmatchedRemoteMessageIds.length > 0) {
+      log.warn(
+        {
+          workspaceId: input.workspaceId,
+          instanceName: input.instanceName,
+          groupId: input.groupId,
+          groupJid: input.groupJid,
+          source: input.source,
+          unmatchedCount: unmatchedRemoteMessageIds.length,
+          unmatchedRemoteMessageIds,
+        },
+        "WHATSAPP_DELETE_TARGET_NOT_FOUND",
+      );
+    }
+    if (alreadyDeletedIds.length > 0) {
+      // Sweep any leftover pending media/payload without requeuing bundles,
+      // since these rows were already in `deleted` prior to this call.
+      await client
+        .update(menaWhatsAppMessages)
+        .set(clearPendingMediaFields)
+        .where(
+          and(
+            eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+            eq(menaWhatsAppMessages.instanceName, input.instanceName),
+            eq(menaWhatsAppMessages.groupId, input.groupId),
+            inArray(menaWhatsAppMessages.id, alreadyDeletedIds),
+            eq(menaWhatsAppMessages.messageStatus, "deleted"),
+            or(
+              eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
+              isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+            ),
+          ),
+        );
+    }
+  }
+
+  const matchedIds = [...markedDeletedIds, ...alreadyDeletedIds];
+  if (matchedIds.length === 0) {
+    return {
+      requested: uniqueRemoteIds.length,
+      markedDeletedIds: [],
+      alreadyDeletedIds: [],
+      cleanedMediaMessageIds: [],
+      unmatchedRemoteMessageIds,
+      requeuedCount: 0,
+    };
+  }
+
+  const cleanedMediaRows = await client
+    .update(menaWhatsAppMessageMedia)
+    .set({
+      downloadStatus: "not_required",
+      nextAttemptAt: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
+        eq(menaWhatsAppMessageMedia.instanceName, input.instanceName),
+        inArray(menaWhatsAppMessageMedia.messageId, matchedIds),
+        eq(menaWhatsAppMessageMedia.downloadStatus, "pending"),
+      ),
+    )
+    .returning({ messageId: menaWhatsAppMessageMedia.messageId });
+
+  const cleanedMediaMessageIds = [
+    ...new Set(cleanedMediaRows.map((row) => row.messageId)),
+  ];
+
+  // Only rows returned as actually transitioned to `deleted` trigger requeue.
+  const localBatch = input.pendingRequeue ?? createWhatsAppDeleteRequeueBatch();
+  for (const row of newlyDeletedRows) {
+    enqueueDeleteRequeue(
+      localBatch,
+      input.workspaceId,
+      row.id,
+      row.mediaGroupId,
+    );
+  }
+
+  const requeuedCount = input.pendingRequeue
+    ? 0
+    : await flushWhatsAppDeleteRequeueBatch(localBatch, {
+        requeueBundle: input.requeueBundle,
+        log,
+      });
+
+  return {
+    requested: uniqueRemoteIds.length,
+    markedDeletedIds,
+    alreadyDeletedIds,
+    cleanedMediaMessageIds,
+    unmatchedRemoteMessageIds,
+    requeuedCount,
+  };
+}

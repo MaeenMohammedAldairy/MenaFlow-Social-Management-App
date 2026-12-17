@@ -124,7 +124,7 @@ import {
 } from "../lib/whatsapp-history";
 import {
   isExpiredWhatsAppMediaFailure,
-  MEDIA_UPSTREAM_EXPIRED_REASON,
+  PRESERVED_MEDIA_DOWNLOAD_ERRORS,
 } from "../lib/whatsapp-media-expiry-policy";
 import {
   filterWhatsAppMediaItems,
@@ -162,7 +162,12 @@ import {
 } from "../lib/whatsapp-direct-messages";
 import { asRecord, queryString } from "./value-utils.ts";
 import { resolveMessageSenderId } from "./whatsapp-message-sender.ts";
-import { recordWhatsAppSenderObservation } from "./whatsapp-sender-registry.ts";
+import {
+  recordWhatsAppSenderObservation,
+  resolveWhatsAppSenderByNumericLid,
+} from "./whatsapp-sender-registry.ts";
+import * as waDelete from "./whatsapp-message-deletion";
+import type { WhatsAppDeleteRequeueBatch } from "./whatsapp-message-deletion";
 import { logger } from "./logger.ts";
 
 // Re-exported for the sync route: the per-group gate lives in its own module so
@@ -303,29 +308,43 @@ async function persistImportedMessage(
   // Always pass the linked line's phone: companion-device posts from the
   // merchant sometimes arrive with fromMe=false but carry the same phone JID.
   const businessPhone = connection.phoneNumber ?? null;
-  const senderId = resolveMessageSenderId(
-    {
-      fromMe: fromBusiness,
-      participant: key?.participant ?? payload.participant,
-      participantAlt: key?.participantAlt ?? payload.participantAlt,
-      senderPn: key?.senderPn ?? payload.senderPn,
-      sender: payload.sender,
-    },
-    businessPhone,
-  );
   const senderName =
     typeof payload.pushName === "string"
       ? payload.pushName
       : typeof payload.senderName === "string"
         ? payload.senderName
         : null;
+  // Evolution's `chat/findMessages` omits `key.participant` on history rows and
+  // places the raw 14–15 digit LID in `pushName`. Resolve it strictly through
+  // this group's sender registry to an unambiguous `phone:<digits>` (or `lid:`).
+  const senderId =
+    resolveMessageSenderId(
+      {
+        fromMe: fromBusiness,
+        participant: key?.participant ?? payload.participant,
+        participantAlt: key?.participantAlt ?? payload.participantAlt,
+        senderPn: key?.senderPn ?? payload.senderPn,
+        sender: payload.sender,
+      },
+      businessPhone,
+    ) ??
+    (!fromBusiness && groupId && senderName
+      ? await resolveWhatsAppSenderByNumericLid({
+          workspaceId,
+          instanceName,
+          groupId,
+          numericLid: senderName,
+        })
+      : null);
   const messageType = missingAlbumParentKey
     ? "albumMediaUnresolved"
     : typeof payload.messageType === "string"
       ? payload.messageType
       : mediaItems.length > 0
         ? mediaDetails.mediaType
-        : isWhatsAppAlbumContainer(message)
+        : extractedMediaItems.length > 0
+          ? extractedMediaItems[0]!.mediaType
+          : isWhatsAppAlbumContainer(message)
           ? "albumMessage"
           : textBody
             ? "text"
@@ -344,7 +363,8 @@ async function persistImportedMessage(
   const messageTimestamp = explicitMessageTimestamp ?? new Date();
 
   const caption = connection.syncMessagesEnabled
-    ? (mediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
+    ? (extractedMediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
+      mediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
       textBody ??
       (typeof payload.caption === "string" ? payload.caption : null))
     : null;
@@ -449,7 +469,7 @@ async function persistImportedMessage(
     mediaDownloadStatus: mediaItems.length > 0 ? "pending" : "not_required",
     mediaDownloadError: null,
     sourceMediaPayload:
-      extractedMediaItems.length > 0 && (!archive || archive.media) ? sourceMediaPayload : null,
+      mediaItems.length > 0 && (!archive || archive.media) ? sourceMediaPayload : null,
     messageStatus:
       payload.messageStatus === "deleted" || payload.status === "deleted"
         ? "deleted"
@@ -508,7 +528,15 @@ async function persistImportedMessage(
       selections.some((selection) => selection.productAutoExtract);
 
     let effectiveRow = row;
-    if (!sourceSelected && mediaItems.length > 0) {
+    if (effectiveRow.messageStatus === "deleted") {
+      effectiveRow = {
+        ...effectiveRow,
+        mediaAvailable: false,
+        mediaDownloadStatus: "not_required",
+        mediaDownloadError: null,
+        sourceMediaPayload: null,
+      };
+    } else if (!sourceSelected && mediaItems.length > 0) {
       effectiveRow = { ...effectiveRow, mediaDownloadStatus: "not_required" };
     }
 
@@ -578,39 +606,20 @@ async function persistImportedMessage(
           textBody:
             effectiveRow.textBody ?? sql`${menaWhatsAppMessages.textBody}`,
           caption: effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
-          mediaAvailable: sql`${menaWhatsAppMessages.mediaAvailable} OR ${effectiveRow.mediaAvailable}`,
           ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
-          mediaGroupIsAlbum: sql`${menaWhatsAppMessages.mediaGroupIsAlbum} OR ${effectiveRow.mediaGroupIsAlbum}`,
-          mediaDownloadStatus: effectiveRow.mediaAvailable
-            ? sql`CASE
-                WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored' THEN 'stored'
-                WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'failed'
-                  AND ${menaWhatsAppMessages.mediaDownloadError} = ${MEDIA_UPSTREAM_EXPIRED_REASON}
-                  THEN 'failed'
-                ELSE ${effectiveRow.mediaDownloadStatus}
-              END`
-            : effectiveRow.sourceMediaPayload !== null
-              ? effectiveRow.mediaDownloadStatus
-              : sql`${menaWhatsAppMessages.mediaDownloadStatus}`,
-          mediaDownloadError: effectiveRow.mediaAvailable
-            ? sql`CASE
-                WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'failed'
-                  AND ${menaWhatsAppMessages.mediaDownloadError} = ${MEDIA_UPSTREAM_EXPIRED_REASON}
-                  THEN ${menaWhatsAppMessages.mediaDownloadError}
-                ELSE ${effectiveRow.mediaDownloadError}
-              END`
-            : effectiveRow.sourceMediaPayload !== null
-              ? effectiveRow.mediaDownloadError
-              : sql`${menaWhatsAppMessages.mediaDownloadError}`,
-          sourceMediaPayload:
-            effectiveRow.sourceMediaPayload !== null
-              ? sql`CASE WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored' THEN ${menaWhatsAppMessages.sourceMediaPayload} ELSE ${JSON.stringify(effectiveRow.sourceMediaPayload)}::jsonb END`
-              : sql`${menaWhatsAppMessages.sourceMediaPayload}`,
-          messageStatus:
-            effectiveRow.messageStatus === "deleted"
-              ? "deleted"
-              : sql`${menaWhatsAppMessages.messageStatus}`,
-          source: sql`CASE WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive' ELSE ${effectiveRow.source} END`,
+          mediaGroupIsAlbum: sql`CASE
+            WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN ${menaWhatsAppMessages.mediaGroupIsAlbum}
+            ELSE ${menaWhatsAppMessages.mediaGroupIsAlbum} OR ${effectiveRow.mediaGroupIsAlbum}
+          END`,
+          ...waDelete.buildWhatsAppMessageUpsertMediaSet(
+            effectiveRow,
+            PRESERVED_MEDIA_DOWNLOAD_ERRORS,
+          ),
+          source: sql`CASE
+            WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive'
+            WHEN ${menaWhatsAppMessages.source} = 'webhook' AND ${effectiveRow.source} <> 'archive' THEN 'webhook'
+            ELSE ${effectiveRow.source}
+          END`,
           providerRemoteJid:
             effectiveRow.providerRemoteJid ??
             sql`${menaWhatsAppMessages.providerRemoteJid}`,
@@ -632,6 +641,7 @@ async function persistImportedMessage(
         mediaGroupId: menaWhatsAppMessages.mediaGroupId,
         mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
         mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
+        messageStatus: menaWhatsAppMessages.messageStatus,
       });
     await recordWhatsAppSenderObservation(
       {
@@ -666,6 +676,7 @@ async function persistImportedMessage(
     }
     if (
       saved &&
+      saved.messageStatus === "received" &&
       albumAssociation &&
       albumSource.mediaGroupId &&
       saved.mediaGroupId === albumSource.mediaGroupId
@@ -706,7 +717,7 @@ async function persistImportedMessage(
     }
     if (
       saved && saved.source !== "archive" &&
-      effectiveRow.messageStatus === "received" &&
+      saved.messageStatus === "received" &&
       shouldAutoExtractProducts &&
       !isEmptyWhatsAppAlbumContainer(effectiveRow)
     ) {
@@ -1270,6 +1281,7 @@ export async function syncGroupHistory(
         },
       },
     );
+    const historyRevokedIds = archive ? new Set<string>() : waDelete.collectWhatsAppHistoryRevokeTargetIds(history.records);
     let messages = archive ? history.records.filter(isRecordImportable) : history.records;
     nextCancelCheck = 0;
     historyBudgetReached = history.budgetReached;
@@ -1296,6 +1308,7 @@ export async function syncGroupHistory(
       return stats;
     }
     if (messages.length === 0) {
+      await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
       stats.status =
         historyBudgetReached || historyScanCapReached
           ? "partial"
@@ -1350,19 +1363,15 @@ export async function syncGroupHistory(
         break;
       }
       const candidate = asRecord(message);
-      if (!candidate) {
+      if (!candidate || waDelete.isWhatsAppHistoryRevokeRecord(candidate)) {
         stats.skipped += 1;
       } else {
         const messageTimestamp = getWhatsAppHistoryTimestamp(candidate);
         try {
           const result = await persistImportedMessage(
-            workspaceId,
-            instanceName,
-            groupJid,
-            groupId,
-            archive ? { ...candidate, source: archive.automation ? "history" : "archive" } : candidate,
-            connection,
-            archive,
+            workspaceId, instanceName, groupJid, groupId,
+            waDelete.prepareWhatsAppHistoryImportPayload(candidate, getWhatsAppHistoryMessageId(candidate), historyRevokedIds, archive),
+            connection, archive,
           );
           if (result.imported) {
             stats.imported += 1;
@@ -1434,6 +1443,7 @@ export async function syncGroupHistory(
       }
     }
 
+    await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
     nextCancelCheck = 0;
     if (await cancelIfStopped()) return stats;
 
@@ -2334,9 +2344,10 @@ function recordWhatsAppInboundOutcome(
 }
 
 /** Internal consumer for events authenticated before their durable enqueue. */
-export async function processAcceptedWhatsAppWebhookEvent(
-  body: unknown,
-): Promise<void> {
+export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promise<void> {
+  return processAcceptedWhatsAppWebhookEventInternal(body);
+}
+async function processAcceptedWhatsAppWebhookEventInternal(body: unknown, pendingDeleteRequeue?: WhatsAppDeleteRequeueBatch): Promise<void> {
   const payload = asRecord(body);
   if (!payload) {
     recordWhatsAppInboundOutcome(
@@ -2358,13 +2369,11 @@ export async function processAcceptedWhatsAppWebhookEvent(
 
   const webhookBatch = extractWhatsAppWebhookBatch(payload);
   if (webhookBatch) {
-    for (const message of webhookBatch) {
-      await processAcceptedWhatsAppWebhookEvent({
-        ...payload,
-        data: message,
-        messages: undefined,
-      });
-    }
+    await waDelete.runWithWhatsAppDeleteRequeueBatch(pendingDeleteRequeue, async (batchRequeue) => {
+      for (const message of webhookBatch) {
+        await processAcceptedWhatsAppWebhookEventInternal({ ...payload, data: message, messages: undefined }, batchRequeue);
+      }
+    });
     return;
   }
 
@@ -2430,6 +2439,7 @@ export async function processAcceptedWhatsAppWebhookEvent(
         remoteJid: remoteJid!,
         instanceName: instanceName!,
         connection,
+        pendingDeleteRequeue,
       });
     } catch (error) {
       fanoutFailures.push({ workspaceId: connection.workspaceId, error });
@@ -2472,8 +2482,9 @@ async function processWhatsAppWebhookForConnection(input: {
   remoteJid: string;
   instanceName: string;
   connection: typeof menaWhatsAppConnections.$inferSelect;
+  pendingDeleteRequeue?: WhatsAppDeleteRequeueBatch;
 }): Promise<void> {
-  const { payload, eventName, payloadData, key, remoteJid, instanceName, connection } = input;
+  const { payload, eventName, payloadData, key, remoteJid, instanceName, connection, pendingDeleteRequeue } = input;
 
   const eventPayload = asRecord(payloadData ?? payload) ?? payload;
   const eventKey =
@@ -2769,7 +2780,9 @@ async function processWhatsAppWebhookForConnection(input: {
     });
   }
 
-  if (!connection.autoSyncEnabled) return;
+  const messageCandidate = asRecord(eventPayload.message) ?? eventPayload;
+  const isDeleteEvent = waDelete.isWhatsAppDeleteOrRevokeEvent(eventName, eventPayload, messageCandidate);
+  if (!connection.autoSyncEnabled && !isDeleteEvent) return;
 
   const groupJidCandidates = getWhatsAppWebhookGroupJidCandidates(
     eventRemoteJid,
@@ -2790,37 +2803,17 @@ async function processWhatsAppWebhookForConnection(input: {
       ),
     )
     .limit(1);
-  if (!groupIdentity) return;
-
-  // Messages from known workspace groups are persisted even before selection;
-  // `persistImportedMessage` keeps media/extraction dormant until selected.
-
-  const messageCandidate = asRecord(eventPayload.message) ?? eventPayload;
-  const isRevoke = isWhatsAppRevokeProtocolMessage(
-    messageCandidate ?? eventPayload,
-  );
-  if (
-    eventName === "MESSAGES_DELETE" ||
-    eventPayload?.status === "deleted" ||
-    isRevoke
-  ) {
-    const deleteMessageId = extractWhatsAppWebhookMessageId(
-      eventKey,
-      eventPayload,
-      messageCandidate,
-    );
-    if (!deleteMessageId) return;
-    await db
-      .update(menaWhatsAppMessages)
-      .set({ messageStatus: "deleted", updatedAt: new Date() })
-      .where(
-        and(
-          eq(menaWhatsAppMessages.workspaceId, connection.workspaceId),
-          eq(menaWhatsAppMessages.instanceName, instanceName),
-          eq(menaWhatsAppMessages.groupId, groupIdentity.groupId),
-          eq(menaWhatsAppMessages.remoteMessageId, deleteMessageId),
-        ),
-      );
+  if (!groupIdentity) {
+    if (isDeleteEvent && isWhatsAppDirectPhoneJid(directRemoteJid)) {
+      logger.info({ workspaceId: connection.workspaceId, instanceName, eventName, conversationKey: directConversationKey }, "WHATSAPP_DIRECT_MESSAGE_DELETE_DEFERRED");
+    }
+    return;
+  }
+  if (isDeleteEvent) {
+    await waDelete.handleWhatsAppWebhookGroupDelete({
+      workspaceId: connection.workspaceId, instanceName, groupId: groupIdentity.groupId, groupJid: groupIdentity.groupJid,
+      eventName, eventKey, eventPayload, messageCandidate, pendingRequeue: pendingDeleteRequeue,
+    });
     return;
   }
 

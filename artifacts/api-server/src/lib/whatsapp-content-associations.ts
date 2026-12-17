@@ -146,7 +146,7 @@ async function resumeRejectedAssociationRequests(
     if (!waitingForDecision && !checking) continue;
     await transaction.update(whatsappProductExtractionJobs).set(waitingForDecision ? {
       status: "pending", stage: "received", lastError: null, reasonCode: null,
-      claimToken: null, nextRunAt: now, updatedAt: now,
+      deadLetterAt: null, claimToken: null, nextRunAt: now, updatedAt: now,
     } : {
       requestGeneration: job.requestGeneration + 1, updatedAt: now,
     }).where(and(

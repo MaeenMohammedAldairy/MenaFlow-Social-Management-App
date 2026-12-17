@@ -264,7 +264,7 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
         // generation before committing and put the latest request back in line.
         ...(running ? {} : {
           status: "pending" as const, stage: "received" as const, attempts: 0,
-          lastError: null, claimToken: null, nextRunAt: now, updatedAt: now,
+          lastError: null, deadLetterAt: null, claimToken: null, nextRunAt: now, updatedAt: now,
         }),
       }).where(and(
         eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),

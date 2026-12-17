@@ -158,17 +158,23 @@ mock.module("./product-vision-extraction.ts", {
       row.storageKey ? { provider: "supabase", locator: row.storageKey } : null,
   },
 });
+const acceptedLinks = [];
+const persistedCandidates = [];
 mock.module("./whatsapp-content-associations.ts", {
   namedExports: {
     resetWhatsAppContentAssociation: async () => ({ reset: false }),
-    decideWhatsAppContentAssociation: async () => {},
+    decideWhatsAppContentAssociation: async (input) => {
+      acceptedLinks.push(input);
+    },
     getWhatsAppContentAssociationDecisions: async () => new Map(),
     WhatsAppContentAssociationError: class extends Error {},
   },
 });
 mock.module("./whatsapp-link-candidates.ts", {
   namedExports: {
-    persistWhatsAppLinkCandidates: async () => {},
+    persistWhatsAppLinkCandidates: async (input) => {
+      persistedCandidates.push(input);
+    },
   },
 });
 mock.module("./whatsapp-media-storage.ts", {
@@ -745,4 +751,161 @@ test("one large album cannot crowd a second active supplier out of a paid batch"
     budget: { remainingCalls: 1 },
   });
   assert.deepEqual(readIds, ["m0", "m6", "m1", "m2"]);
+});
+
+test("informational review notes reach persisted candidates without entering reviewOnlyIds or demoting auto matches", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  const { WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION } =
+    await import("./whatsapp-image-fingerprint.ts");
+  const baseMs = Date.now() - 60_000;
+  const iso = (offsetMs) => new Date(baseMs + offsetMs).toISOString();
+  const makeMsg = (id, overrides = {}) => ({
+    id,
+    remoteMessageId: `r-${id}`,
+    senderId: "seller",
+    textBody: null,
+    caption: null,
+    mediaAvailable: false,
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    messageTimestamp: iso(0),
+    createdAt: iso(0),
+    replyToRemoteId: null,
+    mediaCount: 0,
+    storedMediaCount: 0,
+    pendingMediaCount: 0,
+    failedMediaCount: 0,
+    expiredMediaCount: 0,
+    workspaceId: scope.workspaceId,
+    instanceName: scope.instanceName,
+    groupId: scope.groupId,
+    groupJid: "group@g.us",
+    ...overrides,
+  });
+  const runCase = async (caseMessages, fingerprint, extra = {}) => {
+    resetWhatsAppVisionGroupingState();
+    acceptedLinks.length = 0;
+    persistedCandidates.length = 0;
+    mediaReadError =
+      meteredFailure =
+      storedPause =
+      storedHeadroom =
+      preCallHeadroom =
+        null;
+    const sha = (extra.shaChar ?? "b").repeat(64);
+    state.media = [
+      { ...mediaRow, id: "m-case", messageId: "img-1", sha256: sha },
+    ];
+    state.fingerprints = [
+      {
+        mediaId: "m-case",
+        hash: sha,
+        imageSha256: sha,
+        workspaceId: scope.workspaceId,
+        promptVersion: WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION,
+        provider: "test",
+        model: "stub",
+        fingerprint: {
+          isProduct: true,
+          isLogoOnly: false,
+          colors: [],
+          ...fingerprint,
+        },
+      },
+    ];
+    const result = await runWhatsAppVisionGroupingForGroup({
+      ...scope,
+      messages: caseMessages,
+      mode: "live",
+      senderAliases: new Map(),
+      budget: { remainingCalls: 0 },
+    });
+    const notes = persistedCandidates.flatMap((call) =>
+      [...call.suggestionsByMessage.values()]
+        .flat()
+        .map((item) => item.evidence.note),
+    );
+    return { result, notes, accepted: acceptedLinks.length };
+  };
+  const photo = makeMsg("img-1", {
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    messageTimestamp: iso(30_000),
+    createdAt: iso(30_000),
+  });
+
+  const ambiguous = await runCase(
+    [
+      makeMsg("t1", { textBody: "خلاط DSP موديل KM-100 بسعر 12000 ريال" }),
+      makeMsg("t2", { textBody: "خلاط DSP موديل KM-100 بسعر 13000 ريال" }),
+      photo,
+    ],
+    {
+      category: "خلاط",
+      brand: "DSP",
+      model: "KM-100",
+      visibleText: "DSP KM-100",
+    },
+  );
+  assert.deepEqual(ambiguous.notes, ["ambiguous_match"]);
+  assert.equal(ambiguous.result.reviewOnlyIds?.has("img-1"), false);
+  assert.equal(ambiguous.accepted, 0);
+
+  const weak = await runCase(
+    [makeMsg("t1", { textBody: "سخان مياه فوري بسعر 8000 ريال" }), photo],
+    { category: "سخان", brand: null, model: null, visibleText: "سخان" },
+  );
+  assert.deepEqual(weak.notes, ["weak_match"]);
+  assert.equal(weak.result.reviewOnlyIds?.has("img-1"), false);
+
+  const reviewBrand = await runCase(
+    [
+      makeMsg("t1", { textBody: "خلاط مطحنة بهارات Orion بسعر 9000 ريال" }),
+      photo,
+    ],
+    {
+      category: "خلاط",
+      brand: "AlexFirst",
+      model: null,
+      visibleText: "خلاط مطحنة AlexFirst",
+    },
+  );
+  assert.deepEqual(reviewBrand.notes, ["brand_not_in_text"]);
+  assert.equal(reviewBrand.result.reviewOnlyIds?.has("img-1"), false);
+  assert.equal(reviewBrand.accepted, 0);
+
+  const autoBrand = await runCase(
+    [
+      makeMsg("t1", { textBody: "خلاط مطحنة بهارات ستانلس بسعر 9000 ريال" }),
+      photo,
+    ],
+    {
+      category: "خلاط",
+      brand: "AlexFirst",
+      model: null,
+      visibleText: "خلاط مطحنة بهارات ستانلس AlexFirst",
+    },
+  );
+  assert.equal(autoBrand.result.auto, 1);
+  assert.equal(autoBrand.accepted, 1);
+  assert.deepEqual(autoBrand.notes, []);
+
+  // A blocking album note still overrides an informational note and vetoes auto-linking.
+  const incompleteAlbumPhoto = {
+    ...photo,
+    mediaGroupId: "alb-1",
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 2,
+  };
+  const incomplete = await runCase(
+    [
+      makeMsg("t1", { textBody: "سخان مياه فوري بسعر 8000 ريال" }),
+      incompleteAlbumPhoto,
+    ],
+    { category: "سخان", brand: null, model: null, visibleText: "سخان" },
+  );
+  assert.deepEqual(incomplete.notes, ["incomplete_album"]);
+  assert.equal(incomplete.result.reviewOnlyIds?.has("img-1"), true);
 });

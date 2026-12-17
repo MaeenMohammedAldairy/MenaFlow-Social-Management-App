@@ -7,6 +7,7 @@ import type {
   ProductExtractionContext,
   ProductExtractionSource,
 } from "./product-extraction.ts";
+import { isSettledWhatsAppMediaDownloadStatus } from "./product-extraction-media-policy.ts";
 import {
   prepareVisionImage,
   readStoredVisionMedia,
@@ -90,7 +91,7 @@ export async function collectStoredVisionImages(
     (row) => row.downloadStatus === "stored",
   );
   const pending = visualRows.filter(
-    (row) => row.downloadStatus !== "stored" && row.downloadStatus !== "failed",
+    (row) => !isSettledWhatsAppMediaDownloadStatus(row.downloadStatus),
   ).length;
   if (storedRows.length === 0) {
     return { ...empty, sent: visualRows.length, pending };
