@@ -1738,7 +1738,13 @@ test("manual reprocess reopens a group even when its sources were already read t
   assert.equal(suggestions()[1].version, 2);
 });
 
-test("manual reprocess leaves members of an already-created product frozen", async () => {
+test("manual reprocess re-reads a product-backed group without re-cutting the product", async () => {
+  // S11 — «إعادة فتح الألبوم 0/234». This test used to pin the opposite: the
+  // product freeze ate every member of a product-backed group, so an explicit
+  // merchant press returned `reopened: 0` and 234 live re-opens produced zero
+  // fresh readings. The freeze guards against SILENT re-cuts only; the merchant
+  // who presses re-open asked for a reading, and the extraction side answers it
+  // as a NEW suggestion version for review — the catalog row is still theirs.
   seed();
   await processProductExtractionJob(job());
   suggestions()[0].productId = "product-kept";
@@ -1748,9 +1754,10 @@ test("manual reprocess leaves members of an already-created product frozen", asy
     messageIds: [...ids],
     reason: "manual_reprocess",
   });
-  assert.equal(reopened.reopened, 0);
-  assert.equal(reopened.created, 0);
-  assert.equal(job().status, "complete");
+  assert.equal(reopened.reopened, 1);
+  assert.equal(reopened.created, 3);
+  assert.equal(job().status, "pending");
+  assert.equal(job().rulesetVersion, "v2");
   assert.equal(suggestions()[0].productId, "product-kept");
 });
 
