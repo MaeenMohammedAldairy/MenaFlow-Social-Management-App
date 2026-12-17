@@ -79,6 +79,7 @@ import {
   FRESH_WORK_JOB_STATUS,
 } from "./product-extraction-lifecycle.ts";
 import {
+  automationSafeAvailability,
   detectGroupDisagreement,
   extractWhatsAppProductCandidates,
   generatedProductSku,
@@ -183,7 +184,15 @@ export {
   waitingMediaSweepLimit,
 };
 
-function extractionProductInput(candidate: ProductExtractionCandidate) {
+/**
+ * The availability a product row may carry without a merchant's word — see
+ * `automationSafeAvailability` in product-extraction.ts: «لا نقص مخزون وهمي»,
+ * only a person or the tracked-stock math may say `out_of_stock`. The extracted
+ * claim stays on the suggestion as evidence and on the review card as a
+ * question; the auto-created product row answers «unknown» until answered.
+ */
+
+export function extractionProductInput(candidate: ProductExtractionCandidate) {
   // A price without a currency cannot be a product: the catalog checks it. The
   // number is still on the suggestion, with the merchant's words for it.
   const hasVerifiedPricePair = Boolean(
@@ -209,8 +218,7 @@ function extractionProductInput(candidate: ProductExtractionCandidate) {
     features: sanitizeJsonbValue(candidate.facts.features),
     specifications: sanitizeJsonbValue(candidate.facts.specifications),
     accessories: sanitizeJsonbValue(candidate.facts.accessories),
-    availability: (candidate.data.availability ??
-      "unknown") as ProductAvailability,
+    availability: automationSafeAvailability(candidate.data.availability),
     status: "draft" as const,
   };
 }

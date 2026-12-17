@@ -649,3 +649,143 @@ test(
     }
   },
 );
+
+test(
+  "B1b: rejection and re-open freeze work — they never touch a product card",
+  { timeout: 180_000 },
+  async () => {
+    // S8 completes with this promise: the 234 cards the photo-silence audit
+    // counted are the merchant's review queue. A group's trust transition is
+    // about FUTURE work — a rejection must not delete, mark, or rewrite a
+    // single suggestion or product row. «لا نقص مخزون وهمي»: a transition also
+    // never asserts stock. If this test ever fails, the freeze became a
+    // destructive path and the cards are gone.
+    const { admin, pool, schemaName } = await setupIsolatedSchema(
+      `mena_tristate_t4_${Date.now().toString(36)}`,
+    );
+    const mockDb = mock.module("@workspace/db", {
+      namedExports: {
+        ...schemaIndexNs,
+        db: drizzle(pool),
+        pool,
+      },
+    });
+    try {
+      const {
+        ensureWhatsAppGroupJidIdentity,
+        setWhatsAppGroupStatus,
+        loadWhatsAppGroupTrustStatuses,
+      } = await import("./whatsapp-group-identity.ts?run=t4");
+      await ensureWhatsAppGroupJidIdentity({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: "120363999000000001@g.us",
+      });
+      // The card rows a photo-silence group leaves behind: one suggestion and
+      // the product draft it created. (The harness already seeded workspace
+      // 'ws' + connection 'inst-1'.)
+      await admin.query(
+        `INSERT INTO ${schemaName}.mena_products
+           (id, owner_id, workspace_id, name, availability, status, updated_reason)
+         VALUES
+           ('prod-1', 'owner', 'ws', 'دواليب تخزين', 'unknown', 'draft', 'extraction'),
+           ('prod-2', 'owner', 'ws', 'طاولات', 'in_stock', 'active', 'manual')`,
+      );
+      await admin.query(
+        `INSERT INTO ${schemaName}.mena_product_extraction_suggestions
+           (id, owner_id, workspace_id, source_key, group_key, extracted_data, status, ai_model)
+         VALUES
+           ('sug-1', 'owner', 'ws', 'sk-1', 'gk-1', '{"name":"دواليب تخزين"}', 'draft_created',
+            'gpt-test'),
+           ('sug-2', 'owner', 'ws', 'sk-2', 'gk-2', '{"name":"طاولات"}', 'review',
+            'gpt-test')`,
+      );
+      const cardsSnapshot = async () =>
+        (
+          await admin.query(
+            `SELECT row_to_json(p) AS product
+             FROM ${schemaName}.mena_products p
+             UNION ALL
+             SELECT row_to_json(s)
+             FROM ${schemaName}.mena_product_extraction_suggestions s`,
+          )
+        ).rows.map((row) => JSON.stringify(row.product));
+      const before = await cardsSnapshot();
+
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: "120363999000000001@g.us",
+        toStatus: "rejected",
+        reason: "spam",
+        changedBy: "owner",
+      });
+      assert.deepEqual(
+        await cardsSnapshot(),
+        before,
+        "rejecting a group must not touch suggestion or product rows",
+      );
+
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: "120363999000000001@g.us",
+        toStatus: "discovered",
+        changedBy: "owner",
+      });
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: "120363999000000001@g.us",
+        toStatus: "verified",
+        changedBy: "user:owner",
+      });
+      assert.deepEqual(
+        await cardsSnapshot(),
+        before,
+        "re-open and re-verify must not touch suggestion or product rows either",
+      );
+
+      // The transitions themselves are audited — the freeze is silent for cards
+      // and loud for the trust log.
+      const events = await admin.query(
+        `SELECT from_status, to_status
+         FROM ${schemaName}.mena_whatsapp_group_status_events
+         ORDER BY created_at, id`,
+      );
+      assert.deepEqual(
+        events.rows.map((row) => `${row.from_status}->${row.to_status}`),
+        [
+          "null->discovered",
+          "discovered->rejected",
+          "rejected->discovered",
+          "discovered->verified",
+        ],
+      );
+
+      // دليل الواجهة: the read side the merchant's directory rows carry — the
+      // tri-state with who moved it last.
+      const trust = await loadWhatsAppGroupTrustStatuses({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJids: ["120363999000000001@g.us", "120363999000000002@g.us"],
+      });
+      const row = trust.get("120363999000000001@g.us");
+      assert.equal(row?.status, "verified");
+      assert.equal(row?.statusChangedBy, "user:owner");
+      assert.ok(
+        row?.statusChangedAt && !Number.isNaN(Date.parse(row.statusChangedAt)),
+        "statusChangedAt must be an ISO timestamp the UI can render",
+      );
+      assert.equal(trust.has("120363999000000002@g.us"), false);
+    } finally {
+      mockDb.restore();
+      await pool.end();
+      await admin.end();
+    }
+  },
+);

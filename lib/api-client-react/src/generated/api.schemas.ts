@@ -2371,6 +2371,18 @@ export const WhatsAppGroupOptionKind = {
   announcement: 'announcement',
 } as const;
 
+/**
+ * Directory trust tri-state (M1). Omitted when the schema predates the tri-state.
+ */
+export type WhatsAppGroupOptionStatus = typeof WhatsAppGroupOptionStatus[keyof typeof WhatsAppGroupOptionStatus];
+
+
+export const WhatsAppGroupOptionStatus = {
+  discovered: 'discovered',
+  verified: 'verified',
+  rejected: 'rejected',
+} as const;
+
 export interface WhatsAppGroupOption {
   /** Whether product analysis is automatic for this selected group. */
   productAutoExtract?: boolean;
@@ -2382,6 +2394,20 @@ export interface WhatsAppGroupOption {
   communityParentJid?: string;
   selected: boolean;
   verifiedAt?: string;
+  /** Directory trust tri-state (M1). Omitted when the schema predates the tri-state. */
+  status?: WhatsAppGroupOptionStatus;
+  /**
+     * Why the last trust transition happened (merchant-visible).
+     * @nullable
+     */
+  statusReason?: string | null;
+  /** @nullable */
+  statusChangedAt?: string | null;
+  /**
+     * Who moved the group (user:<id>, system:webhook, …).
+     * @nullable
+     */
+  statusChangedBy?: string | null;
 }
 
 export interface WhatsAppGroupsResponse {

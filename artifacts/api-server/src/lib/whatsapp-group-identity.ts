@@ -442,3 +442,69 @@ export async function setWhatsAppGroupStatus(input: {
     };
   });
 }
+
+export type WhatsAppGroupTrustStatus = {
+  status: "discovered" | "verified" | "rejected";
+  statusReason: string | null;
+  statusChangedAt: string | null;
+  statusChangedBy: string | null;
+};
+
+/**
+ * The trust tri-state for a set of group JIDs — the read side of M1, surfaced
+ * to the merchant (دليل الواجهة): every directory row can show WHY it is
+ * trusted or refused. Feature-detected like the write side, so a pre-M1 schema
+ * simply returns nothing and the API omits the fields.
+ */
+export async function loadWhatsAppGroupTrustStatuses(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupJids: readonly string[];
+  reader?: Pick<typeof db, "execute">;
+}): Promise<Map<string, WhatsAppGroupTrustStatus>> {
+  const out = new Map<string, WhatsAppGroupTrustStatus>();
+  if (input.groupJids.length === 0) return out;
+  const reader = input.reader ?? db;
+  const probe = await reader.execute(sql`
+    SELECT (to_regclass('mena_whatsapp_group_jids') IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'mena_whatsapp_group_jids'
+          AND column_name = 'status'
+      )) AS active
+  `);
+  const probeRows =
+    (probe as unknown as { rows?: Array<{ active: boolean }> }).rows ?? [];
+  if (!probeRows[0]?.active) return out;
+  const jidParams = sql.join(
+    [...input.groupJids].map((jid) => sql`${jid}`),
+    sql`, `,
+  );
+  const rows = await reader.execute(sql`
+    SELECT group_jid, status, status_reason, status_changed_at, status_changed_by
+    FROM mena_whatsapp_group_jids
+    WHERE workspace_id = ${input.workspaceId}
+      AND instance_name = ${input.instanceName}
+      AND group_jid IN (${jidParams})
+  `);
+  for (const row of (
+    rows as unknown as { rows?: Array<Record<string, unknown>> }
+  ).rows ?? []) {
+    const rawChangedAt = row.status_changed_at;
+    const statusChangedAt =
+      rawChangedAt instanceof Date
+        ? rawChangedAt.toISOString()
+        : typeof rawChangedAt === "string" &&
+            !Number.isNaN(Date.parse(rawChangedAt))
+          ? new Date(rawChangedAt).toISOString()
+          : null;
+    out.set(String(row.group_jid), {
+      status: row.status as WhatsAppGroupTrustStatus["status"],
+      statusReason: (row.status_reason as string | null) ?? null,
+      statusChangedAt,
+      statusChangedBy: (row.status_changed_by as string | null) ?? null,
+    });
+  }
+  return out;
+}

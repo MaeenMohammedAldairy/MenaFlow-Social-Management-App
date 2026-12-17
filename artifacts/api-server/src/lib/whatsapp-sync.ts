@@ -27,7 +27,6 @@ import {
 } from "@workspace/db";
 import { randomUUID } from "node:crypto";
 import { ensureSyncState } from "./whatsapp-sync-state.ts";
-import { ensureWhatsAppGroupJidIdentity } from "./whatsapp-group-identity.ts";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 import {
@@ -145,10 +144,7 @@ import {
   toWhatsAppAutoReplyProductContext,
 } from "../lib/auto-reply-catalog";
 import { isDirectIncomingWhatsAppMessage } from "../lib/whatsapp-auto-reply-policy";
-import {
-  notifyAutoReplyDraft,
-  notifyCustomerMessage,
-} from "./push-notifications";
+import { notifyAutoReplyDraft, notifyCustomerMessage } from "./push-notifications";
 import {
   buildWhatsAppDirectMessageContext,
   decryptWhatsAppDirectMessageValue,
@@ -187,6 +183,7 @@ import {
   trackActiveWhatsAppSyncStates,
   updateSyncState,
 } from "./whatsapp-sync-lifecycle.ts";
+import { ensureWhatsAppGroupJidIdentity } from "./whatsapp-group-identity.ts";
 
 export {
   ensureSyncState,
@@ -220,7 +217,7 @@ async function persistImportedMessage(
   groupId: string,
   payload: Record<string, unknown>,
   prefetchedConnection?: typeof menaWhatsAppConnections.$inferSelect,
-  archive?: { media: boolean; automation: boolean },
+  archive?: {media: boolean; automation: boolean},
 ): Promise<{
   imported: boolean;
   selected?: boolean;
@@ -279,23 +276,20 @@ async function persistImportedMessage(
   const extractedMediaItems = extractMediaItemsFromMessage(
     message as Record<string, unknown> | null,
   );
-  const mediaItems =
-    archive && !archive.media
-      ? []
-      : filterWhatsAppMediaItems(extractedMediaItems, {
-          syncMessagesEnabled: connection.syncMessagesEnabled,
-          syncImagesEnabled: connection.syncImagesEnabled,
-          syncVideosEnabled: connection.syncVideosEnabled,
-        });
+  const mediaItems = archive && !archive.media ? [] : filterWhatsAppMediaItems(extractedMediaItems, {
+    syncMessagesEnabled: connection.syncMessagesEnabled,
+    syncImagesEnabled: connection.syncImagesEnabled,
+    syncVideosEnabled: connection.syncVideosEnabled,
+  });
   const albumAssociation = extractWhatsAppAlbumAssociation(payload);
   const hasAlbumAssociation = hasWhatsAppAlbumAssociation(payload);
   const mediaGroupMarker = extractWhatsAppMediaGroupId(payload);
   const advertisedMediaCount = extractWhatsAppMediaGroupExpectedCount(payload);
   const hasAlbumStructure = Boolean(
     isWhatsAppAlbumContainer(message) ||
-    hasAlbumAssociation ||
-    mediaGroupMarker !== null ||
-    advertisedMediaCount !== null,
+      hasAlbumAssociation ||
+      mediaGroupMarker !== null ||
+      advertisedMediaCount !== null,
   );
   if (
     !shouldSyncWhatsAppMessage(
@@ -352,10 +346,10 @@ async function persistImportedMessage(
         : extractedMediaItems.length > 0
           ? extractedMediaItems[0]!.mediaType
           : isWhatsAppAlbumContainer(message)
-            ? "albumMessage"
-            : textBody
-              ? "text"
-              : "unknown";
+          ? "albumMessage"
+          : textBody
+            ? "text"
+            : "unknown";
   const explicitMessageTimestamp =
     [
       payload.timestamp,
@@ -370,9 +364,7 @@ async function persistImportedMessage(
   const messageTimestamp = explicitMessageTimestamp ?? new Date();
 
   const caption = connection.syncMessagesEnabled
-    ? (extractedMediaItems
-        .map((item) => item.caption)
-        .find((item) => Boolean(item)) ??
+    ? (extractedMediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
       mediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
       textBody ??
       (typeof payload.caption === "string" ? payload.caption : null))
@@ -478,9 +470,7 @@ async function persistImportedMessage(
     mediaDownloadStatus: mediaItems.length > 0 ? "pending" : "not_required",
     mediaDownloadError: null,
     sourceMediaPayload:
-      mediaItems.length > 0 && (!archive || archive.media)
-        ? sourceMediaPayload
-        : null,
+      mediaItems.length > 0 && (!archive || archive.media) ? sourceMediaPayload : null,
     messageStatus:
       payload.messageStatus === "deleted" || payload.status === "deleted"
         ? "deleted"
@@ -535,8 +525,7 @@ async function persistImportedMessage(
     sourceSelected = selections.length > 0;
     if (!sourceSelected && archive) return null;
     const shouldAutoExtractProducts =
-      row.source !== "archive" &&
-      sourceSelected &&
+      row.source !== "archive" && sourceSelected &&
       selections.some((selection) => selection.productAutoExtract);
 
     let effectiveRow = row;
@@ -610,8 +599,7 @@ async function persistImportedMessage(
             senderId:
               effectiveRow.senderId ?? sql`${menaWhatsAppMessages.senderId}`,
             senderName:
-              effectiveRow.senderName ??
-              sql`${menaWhatsAppMessages.senderName}`,
+              effectiveRow.senderName ?? sql`${menaWhatsAppMessages.senderName}`,
             fromMe: effectiveRow.fromMe || sql`${menaWhatsAppMessages.fromMe}`,
             messageType:
               effectiveRow.messageType === "unknown"
@@ -619,8 +607,7 @@ async function persistImportedMessage(
                 : effectiveRow.messageType,
             textBody:
               effectiveRow.textBody ?? sql`${menaWhatsAppMessages.textBody}`,
-            caption:
-              effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
+            caption: effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
             ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
             source: sql`CASE
               WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive'
@@ -661,18 +648,18 @@ async function persistImportedMessage(
       });
     await recordWhatsAppSenderObservation(
       {
-        workspaceId,
-        ownerId,
-        instanceName,
-        groupId,
-        fromMe: fromBusiness,
-        participant: key?.participant ?? payload.participant,
-        participantAlt: key?.participantAlt ?? payload.participantAlt,
-        senderPn: key?.senderPn ?? payload.senderPn,
-        sender: payload.sender,
-        businessPhone,
-        displayName: senderName,
-        seenAt: effectiveRow.messageTimestamp ?? effectiveRow.updatedAt,
+      workspaceId,
+      ownerId,
+      instanceName,
+      groupId,
+      fromMe: fromBusiness,
+      participant: key?.participant ?? payload.participant,
+      participantAlt: key?.participantAlt ?? payload.participantAlt,
+      senderPn: key?.senderPn ?? payload.senderPn,
+      sender: payload.sender,
+      businessPhone,
+      displayName: senderName,
+      seenAt: effectiveRow.messageTimestamp ?? effectiveRow.updatedAt,
       },
       transaction,
     );
@@ -766,8 +753,7 @@ async function persistImportedMessage(
       groupVerified = groupStatusRow?.status === "verified";
     }
     if (
-      saved &&
-      saved.source !== "archive" &&
+      saved && saved.source !== "archive" &&
       saved.messageStatus === "received" &&
       groupVerified &&
       shouldAutoExtractProducts &&
@@ -1224,18 +1210,13 @@ export async function syncGroupHistory(
   const checkCancellation = async () => {
     if (Date.now() < nextCancelCheck || !syncState.startedAt) return;
     nextCancelCheck = Date.now() + 1000;
-    const [state] = await db
-      .select({ lastError: menaWhatsAppSyncStates.lastError })
-      .from(menaWhatsAppSyncStates)
-      .where(
-        and(
-          eq(menaWhatsAppSyncStates.workspaceId, workspaceId),
-          eq(menaWhatsAppSyncStates.instanceName, instanceName),
-          eq(menaWhatsAppSyncStates.groupId, groupId),
-          eq(menaWhatsAppSyncStates.startedAt, syncState.startedAt),
-        ),
-      )
-      .limit(1);
+    const [state] = await db.select({ lastError: menaWhatsAppSyncStates.lastError })
+      .from(menaWhatsAppSyncStates).where(and(
+        eq(menaWhatsAppSyncStates.workspaceId, workspaceId),
+        eq(menaWhatsAppSyncStates.instanceName, instanceName),
+        eq(menaWhatsAppSyncStates.groupId, groupId),
+        eq(menaWhatsAppSyncStates.startedAt, syncState.startedAt),
+      )).limit(1);
     cancelRequested ||= state?.lastError === "CANCEL_REQUESTED";
   };
   const cancelIfStopped = async (): Promise<boolean> => {
@@ -1243,12 +1224,8 @@ export async function syncGroupHistory(
     if (cancelRequested) {
       stats.status = "cancelled";
       await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
-        status: "cancelled",
-        completedAt: new Date(),
-        lastError: null,
-        importedCount: stats.imported,
-        skippedCount: stats.skipped,
-        failedCount: stats.failed,
+        status: "cancelled", completedAt: new Date(), lastError: null,
+        importedCount: stats.imported, skippedCount: stats.skipped, failedCount: stats.failed,
       });
       return true;
     }
@@ -1276,21 +1253,18 @@ export async function syncGroupHistory(
     if (isWhatsAppRevokeProtocolMessage(message)) return false;
     const textBody = extractWhatsAppTextFromMessage(message);
     const extractedMedia = extractMediaItemsFromMessage(message);
-    const filteredMedia =
-      archive && !archive.media
-        ? []
-        : filterWhatsAppMediaItems(extractedMedia, {
-            syncMessagesEnabled: connection.syncMessagesEnabled,
-            syncImagesEnabled: connection.syncImagesEnabled,
-            syncVideosEnabled: connection.syncVideosEnabled,
-          });
+    const filteredMedia = archive && !archive.media ? [] : filterWhatsAppMediaItems(extractedMedia, {
+      syncMessagesEnabled: connection.syncMessagesEnabled,
+      syncImagesEnabled: connection.syncImagesEnabled,
+      syncVideosEnabled: connection.syncVideosEnabled,
+    });
     // Same distinction as the sync path: a client-supplied marker is not album
     // structure. Keeping it here would let an unverified field decide whether a
     // message is imported at all, which is a larger effect than a wrong column.
     const hasAlbumStructure = Boolean(
       isWhatsAppAlbumContainer(message) ||
-      hasWhatsAppAlbumAssociation(envelope) ||
-      extractWhatsAppMediaGroupExpectedCount(envelope) !== null,
+        hasWhatsAppAlbumAssociation(envelope) ||
+        extractWhatsAppMediaGroupExpectedCount(envelope) !== null,
     );
     return shouldSyncWhatsAppMessage(
       connection.syncMessagesEnabled,
@@ -1345,12 +1319,8 @@ export async function syncGroupHistory(
         },
       },
     );
-    const historyRevokedIds = archive
-      ? new Set<string>()
-      : waDelete.collectWhatsAppHistoryRevokeTargetIds(history.records);
-    let messages = archive
-      ? history.records.filter(isRecordImportable)
-      : history.records;
+    const historyRevokedIds = archive ? new Set<string>() : waDelete.collectWhatsAppHistoryRevokeTargetIds(history.records);
+    let messages = archive ? history.records.filter(isRecordImportable) : history.records;
     nextCancelCheck = 0;
     historyBudgetReached = history.budgetReached;
     historyScanCapReached = history.scanCapReached;
@@ -1376,13 +1346,7 @@ export async function syncGroupHistory(
       return stats;
     }
     if (messages.length === 0) {
-      await waDelete.applyWhatsAppHistoryRevokes({
-        workspaceId,
-        instanceName,
-        groupId,
-        groupJid,
-        revokedIds: historyRevokedIds,
-      });
+      await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
       stats.status =
         historyBudgetReached || historyScanCapReached
           ? "partial"
@@ -1443,18 +1407,9 @@ export async function syncGroupHistory(
         const messageTimestamp = getWhatsAppHistoryTimestamp(candidate);
         try {
           const result = await persistImportedMessage(
-            workspaceId,
-            instanceName,
-            groupJid,
-            groupId,
-            waDelete.prepareWhatsAppHistoryImportPayload(
-              candidate,
-              getWhatsAppHistoryMessageId(candidate),
-              historyRevokedIds,
-              archive,
-            ),
-            connection,
-            archive,
+            workspaceId, instanceName, groupJid, groupId,
+            waDelete.prepareWhatsAppHistoryImportPayload(candidate, getWhatsAppHistoryMessageId(candidate), historyRevokedIds, archive),
+            connection, archive,
           );
           if (result.imported) {
             stats.imported += 1;
@@ -1526,13 +1481,7 @@ export async function syncGroupHistory(
       }
     }
 
-    await waDelete.applyWhatsAppHistoryRevokes({
-      workspaceId,
-      instanceName,
-      groupId,
-      groupJid,
-      revokedIds: historyRevokedIds,
-    });
+    await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
     nextCancelCheck = 0;
     if (await cancelIfStopped()) return stats;
 
@@ -1561,7 +1510,7 @@ export async function syncGroupHistory(
           ? (firstFailureCode ?? "WHATSAPP_MESSAGE_IMPORT_FAILED")
           : historyBudgetReached
             ? // Not a fault: the run stopped on its budget and the next sync
-              // continues from the cursor this one advanced.
+            // continues from the cursor this one advanced.
               "WHATSAPP_HISTORY_RUN_BUDGET_REACHED"
             : historyScanCapReached
               ? "WHATSAPP_HISTORY_SCAN_CAP_REACHED"
@@ -2040,8 +1989,7 @@ async function processWhatsAppAutoReplyAsync(input: {
             conversationId: input.remoteJidHash,
           });
           try {
-            await db
-              .insert(menaWhatsAppDirectMessages)
+            await db.insert(menaWhatsAppDirectMessages)
               .values(
                 outboundWhatsAppDirectMessageValues({
                   ownerId: input.connection.ownerId,
@@ -2135,10 +2083,7 @@ async function processWhatsAppAutoReplyAsync(input: {
             input.connection.workspaceId,
           ),
           eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
-          eq(
-            menaWhatsAppAutoReplyEvents.status,
-            sendStarted ? "sending" : "processing",
-          ),
+          eq(menaWhatsAppAutoReplyEvents.status, sendStarted ? "sending" : "processing"),
         ),
       );
   }
@@ -2437,15 +2382,10 @@ function recordWhatsAppInboundOutcome(
 }
 
 /** Internal consumer for events authenticated before their durable enqueue. */
-export async function processAcceptedWhatsAppWebhookEvent(
-  body: unknown,
-): Promise<void> {
+export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promise<void> {
   return processAcceptedWhatsAppWebhookEventInternal(body);
 }
-async function processAcceptedWhatsAppWebhookEventInternal(
-  body: unknown,
-  pendingDeleteRequeue?: WhatsAppDeleteRequeueBatch,
-): Promise<void> {
+async function processAcceptedWhatsAppWebhookEventInternal(body: unknown, pendingDeleteRequeue?: WhatsAppDeleteRequeueBatch): Promise<void> {
   const payload = asRecord(body);
   if (!payload) {
     recordWhatsAppInboundOutcome(
@@ -2467,17 +2407,11 @@ async function processAcceptedWhatsAppWebhookEventInternal(
 
   const webhookBatch = extractWhatsAppWebhookBatch(payload);
   if (webhookBatch) {
-    await waDelete.runWithWhatsAppDeleteRequeueBatch(
-      pendingDeleteRequeue,
-      async (batchRequeue) => {
-        for (const message of webhookBatch) {
-          await processAcceptedWhatsAppWebhookEventInternal(
-            { ...payload, data: message, messages: undefined },
-            batchRequeue,
-          );
-        }
-      },
-    );
+    await waDelete.runWithWhatsAppDeleteRequeueBatch(pendingDeleteRequeue, async (batchRequeue) => {
+      for (const message of webhookBatch) {
+        await processAcceptedWhatsAppWebhookEventInternal({ ...payload, data: message, messages: undefined }, batchRequeue);
+      }
+    });
     return;
   }
 
@@ -2588,16 +2522,7 @@ async function processWhatsAppWebhookForConnection(input: {
   connection: typeof menaWhatsAppConnections.$inferSelect;
   pendingDeleteRequeue?: WhatsAppDeleteRequeueBatch;
 }): Promise<void> {
-  const {
-    payload,
-    eventName,
-    payloadData,
-    key,
-    remoteJid,
-    instanceName,
-    connection,
-    pendingDeleteRequeue,
-  } = input;
+  const { payload, eventName, payloadData, key, remoteJid, instanceName, connection, pendingDeleteRequeue } = input;
 
   const eventPayload = asRecord(payloadData ?? payload) ?? payload;
   const eventKey =
@@ -2681,8 +2606,8 @@ async function processWhatsAppWebhookForConnection(input: {
     // an outbound/business name overwrite the stored contact name.
     const directSenderName =
       direction === "inbound"
-        ? whatsappDirectSenderNameFromPayload(eventPayload, directMessage)
-        : null;
+      ? whatsappDirectSenderNameFromPayload(eventPayload, directMessage)
+      : null;
     // A media-only DM has no conversation or caption. Store a typed Arabic
     // placeholder instead of an empty body so the Inbox thread shows that a
     // photo/voice note arrived. Nothing is downloaded or copied here: the body
@@ -2845,11 +2770,11 @@ async function processWhatsAppWebhookForConnection(input: {
   }
   if (eventName === "MESSAGES_UPSERT") {
     recordWhatsAppInboundOutcome(describeWhatsAppInboundOutcome("PROCESSED"), {
-      workspaceId: connection.workspaceId,
-      instanceName,
-      eventName,
-      directIncoming: isDirectIncoming,
-      autoReplyQueued: autoReplyDecision.shouldQueue,
+        workspaceId: connection.workspaceId,
+        instanceName,
+        eventName,
+        directIncoming: isDirectIncoming,
+        autoReplyQueued: autoReplyDecision.shouldQueue,
     });
   }
   if (autoReplyDecision.shouldQueue) {
@@ -2894,11 +2819,7 @@ async function processWhatsAppWebhookForConnection(input: {
   }
 
   const messageCandidate = asRecord(eventPayload.message) ?? eventPayload;
-  const isDeleteEvent = waDelete.isWhatsAppDeleteOrRevokeEvent(
-    eventName,
-    eventPayload,
-    messageCandidate,
-  );
+  const isDeleteEvent = waDelete.isWhatsAppDeleteOrRevokeEvent(eventName, eventPayload, messageCandidate);
   if (!connection.autoSyncEnabled && !isDeleteEvent) return;
 
   const groupJidCandidates = getWhatsAppWebhookGroupJidCandidates(
@@ -2920,19 +2841,10 @@ async function processWhatsAppWebhookForConnection(input: {
       ),
     )
     .limit(1);
-  let groupIdentity: { groupId: string; groupJid: string } | null =
-    existingGroupIdentity ?? null;
+  let groupIdentity: { groupId: string; groupJid: string } | null = existingGroupIdentity ?? null;
   if (!groupIdentity) {
     if (isDeleteEvent && isWhatsAppDirectPhoneJid(directRemoteJid)) {
-      logger.info(
-        {
-          workspaceId: connection.workspaceId,
-          instanceName,
-          eventName,
-          conversationKey: directConversationKey,
-        },
-        "WHATSAPP_DIRECT_MESSAGE_DELETE_DEFERRED",
-      );
+      logger.info({ workspaceId: connection.workspaceId, instanceName, eventName, conversationKey: directConversationKey }, "WHATSAPP_DIRECT_MESSAGE_DELETE_DEFERRED");
     }
     // B1a (MF-AUD-01 fix): a group event whose identity is missing must never
     // vanish silently. Register the JID as `discovered` (messages retained,
@@ -2953,15 +2865,8 @@ async function processWhatsAppWebhookForConnection(input: {
   }
   if (isDeleteEvent) {
     await waDelete.handleWhatsAppWebhookGroupDelete({
-      workspaceId: connection.workspaceId,
-      instanceName,
-      groupId: groupIdentity.groupId,
-      groupJid: groupIdentity.groupJid,
-      eventName,
-      eventKey,
-      eventPayload,
-      messageCandidate,
-      pendingRequeue: pendingDeleteRequeue,
+      workspaceId: connection.workspaceId, instanceName, groupId: groupIdentity.groupId, groupJid: groupIdentity.groupJid,
+      eventName, eventKey, eventPayload, messageCandidate, pendingRequeue: pendingDeleteRequeue,
     });
     return;
   }
