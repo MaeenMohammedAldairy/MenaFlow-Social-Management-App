@@ -50,6 +50,10 @@ const NOT_SYNC_STATE_ERRORS = new Map([
   ["WHATSAPP_RECIPIENT_PHONE_REQUIRED", "send path, not sync"],
   ["WHATSAPP_DIRECT_MESSAGE_NOT_FOUND", "inbox read path, not sync"],
   [
+    "WHATSAPP_DIRECT_MESSAGE_DELETE_DEFERRED",
+    "info log event; direct-message deletion is deferred, not stored in last_error",
+  ],
+  [
     "EVOLUTION_API_RESPONSE_LIMIT_INVALID",
     "programmer error, throws a RangeError",
   ],
