@@ -165,6 +165,7 @@ async function bundleProductionModules(tempDir) {
     `
     export { markWhatsAppGroupMessagesDeleted } from ${JSON.stringify(path.join(HERE, "whatsapp-message-deletion.ts"))};
     export { retryWhatsAppMediaDownload } from ${JSON.stringify(path.join(HERE, "whatsapp-media-download.ts"))};
+    export { resetFailedWhatsAppMedia } from ${JSON.stringify(path.join(HERE, "whatsapp-media-reset.ts"))};
     export { processAcceptedWhatsAppWebhookEvent, syncGroupHistory } from ${JSON.stringify(path.join(HERE, "whatsapp-sync.ts"))};
     `,
   );
@@ -258,13 +259,16 @@ test(
       );
       await locker.connect();
 
+      const rawDb = drizzle(pool);
+      const origTransaction = rawDb.transaction.bind(rawDb);
       const state = {
-        db: drizzle(pool),
+        db: rawDb,
         pool,
         schema: null,
         requeues: [],
         logs: [],
         storedFiles: new Set(),
+        onBeforeTransaction: null,
         evolutionRequest: async () => ({ base64: TINY_JPEG_BASE64 }),
         hasMediaObject: async (p) => state.storedFiles.has(p),
         storeMediaObject: async ({ objectPath }) => {
@@ -275,6 +279,12 @@ test(
             storageProvider: "local",
           };
         },
+      };
+      rawDb.transaction = async (cb, config) => {
+        if (state.onBeforeTransaction) {
+          await state.onBeforeTransaction();
+        }
+        return origTransaction(cb, config);
       };
       globalThis.__waLifecyclePg = state;
       const { schema, worker } = await bundleProductionModules(tempDir);
@@ -358,6 +368,46 @@ test(
             await pool.query(
               "SELECT count(*)::int AS c FROM mena_whatsapp_product_extraction_jobs WHERE message_id = $1",
               [messageId],
+            )
+          ).rows[0].c,
+        );
+
+      const lockerPid = (await locker.query("SELECT pg_backend_pid() AS pid"))
+        .rows[0].pid;
+
+      const waitForBlockedByPid = async (blockerPid, label) => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const { rows } = await admin.query(
+            `SELECT pid, wait_event_type, wait_event, query
+             FROM pg_stat_activity
+             WHERE pid <> $1 AND $1 = ANY(pg_blocking_pids(pid))`,
+            [blockerPid],
+          );
+          if (rows.length > 0) return rows;
+          await new Promise((r) => {
+            setTimeout(r, 15);
+          });
+        }
+        assert.fail(
+          `timed out waiting for backend blocked by pid ${blockerPid}: ${label}`,
+        );
+      };
+
+      const countHeldRowOrWriteLocksOnSchema = async (excludePid = -1) =>
+        Number(
+          (
+            await admin.query(
+              `SELECT count(*)::int AS c
+               FROM pg_locks l
+               JOIN pg_class c ON c.oid = l.relation
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = $1
+                 AND c.relname IN ('mena_whatsapp_messages', 'mena_whatsapp_message_media')
+                 AND l.granted
+                 AND l.pid <> $2
+                 AND l.mode IN ('RowShareLock', 'RowExclusiveLock', 'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`,
+              [schemaName, excludePid],
             )
           ).rows[0].c,
         );
@@ -1222,6 +1272,557 @@ test(
           const storedMedia = await fetchMedia(child.id);
           assert.equal(storedMedia.length, 1);
           assert.equal(storedMedia[0].download_status, "stored");
+        },
+      );
+
+      await t.test(
+        "9. L1 resetFailedWhatsAppMedia skips deleted rows and serializes with concurrent deletes in both orders without deadlock",
+        async () => {
+          resetSpies();
+
+          const seedFailedPair = async (tag, messageStatus = "received") => {
+            const msgId = `msg-rst-${tag}-${randomUUID()}`;
+            const remoteId = `REM-RST-${tag}-${randomUUID().slice(0, 6)}`;
+            await db.insert(schema.menaWhatsAppMessages).values({
+              id: msgId,
+              ownerId,
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+              remoteMessageId: remoteId,
+              messageType: "image",
+              mediaAvailable: true,
+              mediaDownloadStatus: "failed",
+              mediaDownloadError: "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW",
+              sourceMediaPayload: sampleImageSourcePayload(remoteId),
+              messageStatus,
+              source: "webhook",
+              messageTimestamp: new Date(),
+            });
+            await db.insert(schema.menaWhatsAppMessageMedia).values({
+              id: `med-rst-${tag}-${randomUUID()}`,
+              ownerId,
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+              messageId: msgId,
+              mediaIndex: 0,
+              mediaType: "image",
+              storageKey: "",
+              storagePath: "",
+              downloadStatus: "failed",
+              downloadAttempts: 3,
+              failureReason: "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW",
+            });
+            return { msgId, remoteId };
+          };
+
+          // (a) Already-deleted message with corrupted non-null payload must never be reset.
+          const alreadyDeleted = await seedFailedPair("del", "deleted");
+          const skippedCount = await worker.resetFailedWhatsAppMedia(
+            workspaceId,
+            [alreadyDeleted.msgId],
+          );
+          assert.equal(skippedCount, 0);
+          assert.equal(
+            (await fetchMessage(alreadyDeleted.msgId)).media_download_status,
+            "failed",
+          );
+          assert.equal(
+            (await fetchMedia(alreadyDeleted.msgId))[0].download_status,
+            "failed",
+          );
+
+          // (b) Uncommitted delete holds `messages` lock first -> reset blocks on
+          // `messages` via FOR UPDATE, then sees `deleted` after COMMIT and resets 0.
+          const raceDelFirst = await seedFailedPair("df", "received");
+          await locker.query("BEGIN");
+          try {
+            await locker.query(
+              `UPDATE mena_whatsapp_messages
+               SET message_status = 'deleted',
+                   source_media_payload = NULL
+               WHERE id = $1`,
+              [raceDelFirst.msgId],
+            );
+            const resetPromise = worker.resetFailedWhatsAppMedia(workspaceId, [
+              raceDelFirst.msgId,
+            ]);
+            await waitForBlockedByPid(
+              lockerPid,
+              "resetFailedWhatsAppMedia waiting on uncommitted delete",
+            );
+            await locker.query("COMMIT");
+            assert.equal(await resetPromise, 0);
+          } catch (err) {
+            await locker.query("ROLLBACK").catch(() => {});
+            throw err;
+          }
+          assert.equal(
+            (await fetchMessage(raceDelFirst.msgId)).message_status,
+            "deleted",
+          );
+          assert.equal(
+            (await fetchMessage(raceDelFirst.msgId)).media_download_status,
+            "failed",
+          );
+          assert.equal(
+            (await fetchMedia(raceDelFirst.msgId))[0].download_status,
+            "failed",
+          );
+
+          // (c) Reverse order: reset holds `messages -> message_media` inside an
+          // open transaction -> concurrent real delete blocks on `messages` with
+          // zero deadlock, then neutralizes reset rows to `deleted` / `not_required`.
+          const raceResetFirst = await seedFailedPair("rf", "received");
+          const lockerDb = drizzle(locker);
+          await locker.query("BEGIN");
+          try {
+            const count = await worker.resetFailedWhatsAppMedia(
+              workspaceId,
+              [raceResetFirst.msgId],
+              lockerDb,
+            );
+            assert.equal(count, 1);
+            const deletePromise = worker.markWhatsAppGroupMessagesDeleted({
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+              remoteMessageIds: [raceResetFirst.remoteId],
+              source: "webhook",
+            });
+            await waitForBlockedByPid(
+              lockerPid,
+              "markWhatsAppGroupMessagesDeleted waiting on active reset tx",
+            );
+            await locker.query("COMMIT");
+            const delResult = await deletePromise;
+            assert.deepEqual(delResult.markedDeletedIds, [
+              raceResetFirst.msgId,
+            ]);
+          } catch (err) {
+            await locker.query("ROLLBACK").catch(() => {});
+            throw err;
+          }
+          const finalRfMsg = await fetchMessage(raceResetFirst.msgId);
+          const finalRfMed = (await fetchMedia(raceResetFirst.msgId))[0];
+          assert.equal(finalRfMsg.message_status, "deleted");
+          assert.equal(finalRfMsg.media_download_status, "not_required");
+          assert.equal(finalRfMsg.media_available, false);
+          assert.equal(finalRfMsg.source_media_payload, null);
+          assert.equal(finalRfMed.download_status, "not_required");
+
+          // (d) Regression: healthy active failed message resets cleanly with no caller tx.
+          const healthy = await seedFailedPair("ok", "received");
+          assert.equal(
+            await worker.resetFailedWhatsAppMedia(workspaceId, [healthy.msgId]),
+            1,
+          );
+          assert.equal(
+            (await fetchMessage(healthy.msgId)).media_download_status,
+            "pending",
+          );
+          const healthyMed = (await fetchMedia(healthy.msgId))[0];
+          assert.equal(healthyMed.download_status, "pending");
+          assert.equal(healthyMed.download_attempts, 0);
+        },
+      );
+
+      await t.test(
+        "10. L1 READ COMMITTED race: uncommitted delete on failed media blocks storeMedia claim via FOR SHARE (no orphan pending)",
+        async () => {
+          resetSpies();
+          const msgId = `msg-rc-claim-${randomUUID()}`;
+          const remoteId = `REM-RC-CLAIM-${randomUUID().slice(0, 6)}`;
+          let evolutionCalls = 0;
+          let txCount = 0;
+          const beforeClaimTx = deferred();
+          const releaseClaimTx = deferred();
+
+          await db.insert(schema.menaWhatsAppMessages).values({
+            id: msgId,
+            ownerId,
+            workspaceId,
+            instanceName,
+            groupId,
+            groupJid,
+            remoteMessageId: remoteId,
+            messageType: "image",
+            mediaAvailable: true,
+            mediaDownloadStatus: "pending",
+            sourceMediaPayload: sampleImageSourcePayload(remoteId),
+            messageStatus: "received",
+            source: "webhook",
+            messageTimestamp: new Date(),
+          });
+          await db.insert(schema.menaWhatsAppMessageMedia).values({
+            id: `med-rc-claim-${randomUUID()}`,
+            ownerId,
+            workspaceId,
+            instanceName,
+            groupId,
+            groupJid,
+            messageId: msgId,
+            mediaIndex: 0,
+            mediaType: "image",
+            storageKey: "",
+            storagePath: "",
+            downloadStatus: "failed",
+            downloadAttempts: 1,
+            failureReason: "MEDIA_DOWNLOAD_TIMEOUT",
+            nextAttemptAt: new Date(Date.now() - 60_000),
+          });
+
+          state.evolutionRequest = async () => {
+            evolutionCalls += 1;
+            return { base64: TINY_JPEG_BASE64 };
+          };
+          // Tx 1 ensures/reads the tracking row (`failed`); pause deterministically
+          // right before Tx 2 (the claim `UPDATE` that would flip `failed` -> `pending`).
+          state.onBeforeTransaction = async () => {
+            txCount += 1;
+            if (txCount === 2) {
+              beforeClaimTx.resolve();
+              await releaseClaimTx.promise;
+            }
+          };
+
+          try {
+            const retryPromise = worker.retryWhatsAppMediaDownload({
+              id: msgId,
+              ownerId,
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+            });
+            await beforeClaimTx.promise;
+            assert.equal(await countHeldRowOrWriteLocksOnSchema(lockerPid), 0);
+
+            // Simulate the exact uncommitted delete sweep: `messages` is deleted,
+            // `media WHERE download_status = 'pending'` matches 0 rows (leaving the
+            // `failed` row unlocked), and the transaction has NOT committed yet.
+            await locker.query("BEGIN");
+            await locker.query(
+              `UPDATE mena_whatsapp_messages
+               SET message_status = 'deleted',
+                   media_available = false,
+                   media_download_status = 'not_required',
+                   source_media_payload = NULL
+               WHERE id = $1`,
+              [msgId],
+            );
+            await locker.query(
+              `UPDATE mena_whatsapp_message_media
+               SET download_status = 'not_required'
+               WHERE message_id = $1 AND download_status = 'pending'`,
+              [msgId],
+            );
+
+            releaseClaimTx.resolve();
+            await waitForBlockedByPid(
+              lockerPid,
+              "storeMedia claim FOR SHARE waiting on uncommitted delete",
+            );
+
+            await locker.query("COMMIT");
+            const ok = await retryPromise;
+            assert.equal(ok, false);
+            assert.equal(evolutionCalls, 0);
+            assert.equal((await fetchMessage(msgId)).message_status, "deleted");
+            assert.equal(
+              (await fetchMessage(msgId)).media_download_status,
+              "not_required",
+            );
+            const finalMed = (await fetchMedia(msgId))[0];
+            assert.equal(finalMed.download_status, "failed");
+            assert.equal(finalMed.download_attempts, 1);
+            assert.equal(await countHeldRowOrWriteLocksOnSchema(), 0);
+          } catch (err) {
+            releaseClaimTx.resolve();
+            await locker.query("ROLLBACK").catch(() => {});
+            throw err;
+          } finally {
+            state.onBeforeTransaction = null;
+          }
+        },
+      );
+
+      await t.test(
+        "11. L1 READ COMMITTED race: uncommitted delete blocks storeMedia stored-settle via FOR SHARE and zero locks are held across I/O",
+        async () => {
+          resetSpies();
+          const msgId = `msg-rc-store-${randomUUID()}`;
+          const remoteId = `REM-RC-STORE-${randomUUID().slice(0, 6)}`;
+          const inDownload = deferred();
+          const releaseDownload = deferred();
+          const inUpload = deferred();
+          const releaseUpload = deferred();
+          const origStore = state.storeMediaObject;
+
+          await db.insert(schema.menaWhatsAppMessages).values({
+            id: msgId,
+            ownerId,
+            workspaceId,
+            instanceName,
+            groupId,
+            groupJid,
+            remoteMessageId: remoteId,
+            messageType: "image",
+            mediaAvailable: true,
+            mediaDownloadStatus: "pending",
+            sourceMediaPayload: sampleImageSourcePayload(remoteId),
+            messageStatus: "received",
+            source: "webhook",
+            messageTimestamp: new Date(),
+          });
+
+          state.evolutionRequest = async () => {
+            inDownload.resolve();
+            await releaseDownload.promise;
+            return { base64: TINY_JPEG_BASE64 };
+          };
+          state.storeMediaObject = async (opts) => {
+            inUpload.resolve();
+            await releaseUpload.promise;
+            return origStore(opts);
+          };
+
+          try {
+            const retryPromise = worker.retryWhatsAppMediaDownload({
+              id: msgId,
+              ownerId,
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+            });
+
+            await inDownload.promise;
+            assert.equal(
+              await countHeldRowOrWriteLocksOnSchema(),
+              0,
+              "no DB row/write lock may be held during Evolution download",
+            );
+            releaseDownload.resolve();
+
+            await inUpload.promise;
+            assert.equal(
+              await countHeldRowOrWriteLocksOnSchema(),
+              0,
+              "no DB row/write lock may be held during object-storage upload",
+            );
+
+            // Narrowest race window: delete has updated `messages` to `deleted`
+            // but has NOT yet updated `mena_whatsapp_message_media` or committed.
+            await locker.query("BEGIN");
+            await locker.query(
+              `UPDATE mena_whatsapp_messages
+               SET message_status = 'deleted',
+                   media_available = false,
+                   media_download_status = 'not_required',
+                   source_media_payload = NULL
+               WHERE id = $1`,
+              [msgId],
+            );
+
+            releaseUpload.resolve();
+            await waitForBlockedByPid(
+              lockerPid,
+              "storeMedia stored-settle FOR SHARE waiting on uncommitted delete",
+            );
+
+            await locker.query(
+              `UPDATE mena_whatsapp_message_media
+               SET download_status = 'not_required', next_attempt_at = NULL
+               WHERE message_id = $1 AND download_status = 'pending'`,
+              [msgId],
+            );
+            await locker.query("COMMIT");
+
+            const ok = await retryPromise;
+            assert.equal(ok, false);
+            assert.equal(state.requeues.length, 0);
+            const finalMsg = await fetchMessage(msgId);
+            const finalMed = (await fetchMedia(msgId))[0];
+            assert.equal(finalMsg.message_status, "deleted");
+            assert.equal(finalMsg.media_download_status, "not_required");
+            assert.equal(finalMed.download_status, "not_required");
+            assert.equal(await countHeldRowOrWriteLocksOnSchema(), 0);
+          } catch (err) {
+            releaseDownload.resolve();
+            releaseUpload.resolve();
+            await locker.query("ROLLBACK").catch(() => {});
+            throw err;
+          } finally {
+            state.storeMediaObject = origStore;
+          }
+        },
+      );
+
+      await t.test(
+        "12. L1 READ COMMITTED race: uncommitted delete blocks missingStoredFile and error-settle updates via FOR SHARE",
+        async () => {
+          resetSpies();
+          // (a) missingStoredFile race
+          const msgMiss = `msg-rc-miss-${randomUUID()}`;
+          const remoteMiss = `REM-RC-MISS-${randomUUID().slice(0, 6)}`;
+          const inHasMedia = deferred();
+          const releaseHasMedia = deferred();
+          const origHasMedia = state.hasMediaObject;
+
+          await db.insert(schema.menaWhatsAppMessages).values({
+            id: msgMiss,
+            ownerId,
+            workspaceId,
+            instanceName,
+            groupId,
+            groupJid,
+            remoteMessageId: remoteMiss,
+            messageType: "image",
+            mediaAvailable: true,
+            mediaDownloadStatus: "stored",
+            sourceMediaPayload: null,
+            messageStatus: "received",
+            source: "webhook",
+            messageTimestamp: new Date(),
+          });
+          await db.insert(schema.menaWhatsAppMessageMedia).values({
+            id: `med-rc-miss-${randomUUID()}`,
+            ownerId,
+            workspaceId,
+            instanceName,
+            groupId,
+            groupJid,
+            messageId: msgMiss,
+            mediaIndex: 0,
+            mediaType: "image",
+            storageKey: "k-miss",
+            storagePath: "wa/miss.jpg",
+            storageProvider: "supabase",
+            downloadStatus: "stored",
+          });
+
+          state.hasMediaObject = async () => {
+            inHasMedia.resolve();
+            await releaseHasMedia.promise;
+            return false;
+          };
+
+          try {
+            const retryPromise = worker.retryWhatsAppMediaDownload({
+              id: msgMiss,
+              ownerId,
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+            });
+            await inHasMedia.promise;
+            assert.equal(await countHeldRowOrWriteLocksOnSchema(), 0);
+
+            await locker.query("BEGIN");
+            await locker.query(
+              `UPDATE mena_whatsapp_messages
+               SET message_status = 'deleted'
+               WHERE id = $1`,
+              [msgMiss],
+            );
+            releaseHasMedia.resolve();
+            await waitForBlockedByPid(
+              lockerPid,
+              "missingStoredFile FOR SHARE waiting on uncommitted delete",
+            );
+            await locker.query("COMMIT");
+
+            assert.equal(await retryPromise, false);
+            assert.equal(
+              (await fetchMedia(msgMiss))[0].download_status,
+              "stored",
+            );
+          } catch (err) {
+            releaseHasMedia.resolve();
+            await locker.query("ROLLBACK").catch(() => {});
+            throw err;
+          } finally {
+            state.hasMediaObject = origHasMedia;
+          }
+
+          // (b) error-settle (retryable failure) race
+          const msgErr = `msg-rc-err-${randomUUID()}`;
+          const remoteErr = `REM-RC-ERR-${randomUUID().slice(0, 6)}`;
+          const inErrDownload = deferred();
+          const releaseErrDownload = deferred();
+
+          await db.insert(schema.menaWhatsAppMessages).values({
+            id: msgErr,
+            ownerId,
+            workspaceId,
+            instanceName,
+            groupId,
+            groupJid,
+            remoteMessageId: remoteErr,
+            messageType: "image",
+            mediaAvailable: true,
+            mediaDownloadStatus: "pending",
+            sourceMediaPayload: sampleImageSourcePayload(remoteErr),
+            messageStatus: "received",
+            source: "webhook",
+            messageTimestamp: new Date(),
+          });
+          state.evolutionRequest = async () => {
+            inErrDownload.resolve();
+            await releaseErrDownload.promise;
+            throw new Error("ETIMEDOUT");
+          };
+          try {
+            const retryPromise = worker.retryWhatsAppMediaDownload({
+              id: msgErr,
+              ownerId,
+              workspaceId,
+              instanceName,
+              groupId,
+              groupJid,
+            });
+            await inErrDownload.promise;
+
+            await locker.query("BEGIN");
+            await locker.query(
+              `UPDATE mena_whatsapp_messages
+               SET message_status = 'deleted',
+                   media_available = false,
+                   media_download_status = 'not_required',
+                   source_media_payload = NULL
+               WHERE id = $1`,
+              [msgErr],
+            );
+            releaseErrDownload.resolve();
+            await waitForBlockedByPid(
+              lockerPid,
+              "storeMedia error-settle FOR SHARE waiting on uncommitted delete",
+            );
+            await locker.query(
+              `UPDATE mena_whatsapp_message_media
+               SET download_status = 'not_required', next_attempt_at = NULL
+               WHERE message_id = $1 AND download_status = 'pending'`,
+              [msgErr],
+            );
+            await locker.query("COMMIT");
+
+            assert.equal(await retryPromise, false);
+            assert.equal(
+              (await fetchMedia(msgErr))[0].download_status,
+              "not_required",
+            );
+            assert.equal(await countHeldRowOrWriteLocksOnSchema(), 0);
+          } catch (err) {
+            releaseErrDownload.resolve();
+            await locker.query("ROLLBACK").catch(() => {});
+            throw err;
+          }
         },
       );
     } finally {

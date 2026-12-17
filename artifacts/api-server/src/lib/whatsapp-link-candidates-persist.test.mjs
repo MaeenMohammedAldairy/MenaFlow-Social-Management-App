@@ -337,20 +337,26 @@ test("persistWhatsAppLinkCandidates never downgrades a pending vision match to p
   );
 });
 
-test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguousProductAlbum without allowing ping-pong or proximity downgrades", async () => {
+test("persistWhatsAppLinkCandidates lets visionMatch refresh only incomplete_album unambiguousProductAlbum without hiding other block reasons or ping-ponging", async () => {
   const t1 = makeMsg("t1", { textBody: "فرامة لحم SOKANY SK-7020 بسعر 4000" });
   const ids = [
-    "p-blocked-note",
-    "p-blocked-auto",
-    "p-blocked-note-only",
+    "p-blocked-incomplete",
+    "p-blocked-incomplete-padded",
+    "p-blocked-incomplete-auto-true",
+    "p-blocked-price-conflict",
+    "p-blocked-reply-issue",
+    "p-blocked-vision-conflict",
+    "p-blocked-auto-no-note",
     "p-unblocked",
     "p-unblocked-blank-note",
     "p-blocked-vs-prox",
     "p-vis-vs-prox",
-    "p-vis-vs-blocked-unamb",
+    "p-vis-vs-incomplete-unamb",
+    "p-vis-vs-price-conflict-unamb",
     "p-vis-vs-unblocked-unamb",
     "p-reply-vs-vis",
     "p-decided-blocked",
+    "p-accepted-blocked",
   ];
   const messagesById = new Map([["t1", t1]]);
   for (const id of ids) {
@@ -384,21 +390,41 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
 
   const { mod, ops } = await loadPersistFixture({
     existingRows: [
-      existingRow("p-blocked-note", UNAMBIGUOUS, false, {
+      existingRow("p-blocked-incomplete", UNAMBIGUOUS, false, {
         rule: "vision",
         autoAcceptable: false,
         note: "incomplete_album",
         expectedImages: 20,
         analyzedImages: 0,
       }),
-      existingRow("p-blocked-auto", UNAMBIGUOUS, false, {
-        rule: "unambiguous_album",
+      existingRow("p-blocked-incomplete-padded", UNAMBIGUOUS, false, {
+        rule: "vision",
         autoAcceptable: false,
+        note: " \tincomplete_album\r\n",
       }),
-      existingRow("p-blocked-note-only", UNAMBIGUOUS, true, {
+      existingRow("p-blocked-incomplete-auto-true", UNAMBIGUOUS, true, {
         rule: "vision",
         autoAcceptable: true,
         note: "incomplete_album",
+      }),
+      existingRow("p-blocked-price-conflict", UNAMBIGUOUS, false, {
+        rule: "continuation",
+        autoAcceptable: false,
+        note: "price_conflict",
+      }),
+      existingRow("p-blocked-reply-issue", UNAMBIGUOUS, false, {
+        rule: "reply",
+        autoAcceptable: false,
+        note: "reply_target_mismatch",
+      }),
+      existingRow("p-blocked-vision-conflict", UNAMBIGUOUS, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        note: "vision_conflict",
+      }),
+      existingRow("p-blocked-auto-no-note", UNAMBIGUOUS, false, {
+        rule: "unambiguous_album",
+        autoAcceptable: false,
       }),
       existingRow("p-unblocked", UNAMBIGUOUS, true, {
         rule: "unambiguous_album",
@@ -417,16 +443,22 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
       existingRow("p-vis-vs-prox", VISION, false, {
         rule: "vision",
         autoAcceptable: false,
-        note: "price_conflict",
+        note: "mixed_album",
         visionScore: 4,
       }),
-      existingRow("p-vis-vs-blocked-unamb", VISION, false, {
+      existingRow("p-vis-vs-incomplete-unamb", VISION, false, {
         rule: "vision",
         autoAcceptable: false,
         note: "incomplete_album",
         visionScore: 4,
         analyzedImages: 20,
         expectedImages: 21,
+      }),
+      existingRow("p-vis-vs-price-conflict-unamb", VISION, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        note: "mixed_album",
+        visionScore: 4,
       }),
       existingRow("p-vis-vs-unblocked-unamb", VISION, false, {
         rule: "vision",
@@ -445,6 +477,13 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
         { rule: "vision", autoAcceptable: false, note: "incomplete_album" },
         "dismissed",
       ),
+      existingRow(
+        "p-accepted-blocked",
+        UNAMBIGUOUS,
+        false,
+        { rule: "vision", autoAcceptable: false, note: "incomplete_album" },
+        "accepted",
+      ),
     ],
   });
 
@@ -460,11 +499,11 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
     evidence,
   });
 
-  const visionConflict = {
+  const visionMixed = {
     rule: "vision",
     confidence: 0.35,
     autoAcceptable: false,
-    note: "price_conflict",
+    note: "mixed_album",
     expectedImages: 20,
     analyzedImages: 20,
   };
@@ -482,29 +521,40 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
       [
         "t1",
         [
-          suggestion("p-blocked-note", VISION, visionConflict),
-          suggestion("p-blocked-auto", VISION, visionConflict),
-          suggestion("p-blocked-note-only", VISION, visionConflict),
-          suggestion("p-unblocked", VISION, visionConflict),
-          suggestion("p-unblocked-blank-note", VISION, visionConflict),
+          suggestion("p-blocked-incomplete", VISION, visionMixed),
+          suggestion("p-blocked-incomplete-padded", VISION, visionMixed),
+          suggestion("p-blocked-incomplete-auto-true", VISION, visionMixed),
+          suggestion("p-blocked-price-conflict", VISION, visionMixed),
+          suggestion("p-blocked-reply-issue", VISION, visionMixed),
+          suggestion("p-blocked-vision-conflict", VISION, visionMixed),
+          suggestion("p-blocked-auto-no-note", VISION, visionMixed),
+          suggestion("p-unblocked", VISION, visionMixed),
+          suggestion("p-unblocked-blank-note", VISION, visionMixed),
           suggestion("p-blocked-vs-prox", PROX, {
             ...proxEvidence,
             note: "price_conflict",
           }),
           suggestion("p-vis-vs-prox", PROX, proxEvidence),
-          suggestion("p-vis-vs-blocked-unamb", UNAMBIGUOUS, {
+          suggestion("p-vis-vs-incomplete-unamb", UNAMBIGUOUS, {
             rule: "vision",
             confidence: 0.35,
             autoAcceptable: false,
             note: "incomplete_album",
+          }),
+          suggestion("p-vis-vs-price-conflict-unamb", UNAMBIGUOUS, {
+            rule: "continuation",
+            confidence: 0.35,
+            autoAcceptable: false,
+            note: "price_conflict",
           }),
           suggestion("p-vis-vs-unblocked-unamb", UNAMBIGUOUS, {
             rule: "unambiguous_album",
             confidence: 0.9,
             autoAcceptable: true,
           }),
-          suggestion("p-reply-vs-vis", VISION, visionConflict),
-          suggestion("p-decided-blocked", VISION, visionConflict),
+          suggestion("p-reply-vs-vis", VISION, visionMixed),
+          suggestion("p-decided-blocked", VISION, visionMixed),
+          suggestion("p-accepted-blocked", VISION, visionMixed),
         ],
       ],
     ]),
@@ -512,7 +562,7 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
     decisions: new Map(),
   });
 
-  assert.equal(result.upserted, 4);
+  assert.equal(result.upserted, 5);
   assert.equal(ops.inserts.length, 1);
   assert.deepEqual(
     ops.inserts[0].batch
@@ -523,9 +573,22 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
       }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     [
-      { id: "p-blocked-auto", reason: VISION, note: "price_conflict" },
-      { id: "p-blocked-note", reason: VISION, note: "price_conflict" },
-      { id: "p-blocked-note-only", reason: VISION, note: "price_conflict" },
+      { id: "p-blocked-incomplete", reason: VISION, note: "mixed_album" },
+      {
+        id: "p-blocked-incomplete-auto-true",
+        reason: VISION,
+        note: "mixed_album",
+      },
+      {
+        id: "p-blocked-incomplete-padded",
+        reason: VISION,
+        note: "mixed_album",
+      },
+      {
+        id: "p-vis-vs-price-conflict-unamb",
+        reason: UNAMBIGUOUS,
+        note: "price_conflict",
+      },
       { id: "p-vis-vs-unblocked-unamb", reason: UNAMBIGUOUS, note: null },
     ],
   );
@@ -549,15 +612,16 @@ test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguo
   };
   walk(ops.conflicts[0].setWhere);
   const sqlText = fragments.join("?");
-  assert.match(sqlText, /is false/i);
+  assert.doesNotMatch(sqlText, /is false/i);
   assert.match(sqlText, /jsonb_typeof/i);
   assert.match(sqlText, /btrim\(/i);
   assert.ok(params.includes(VISION));
   assert.ok(params.includes(UNAMBIGUOUS));
+  assert.ok(params.includes("incomplete_album"));
   assert.ok(params.includes(" \t\r\n"));
 });
 
-test("canReplacePendingLinkCandidate preserves global ordering and handles evidence edge cases without cycles", async () => {
+test("canReplacePendingLinkCandidate preserves global ordering and restricts the visionMatch override to incomplete_album without cycles", async () => {
   const { mod } = await loadPersistFixture();
   const { canReplacePendingLinkCandidate } = mod;
   const UNAMBIGUOUS = "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM";
@@ -569,67 +633,94 @@ test("canReplacePendingLinkCandidate preserves global ordering and handles evide
   const AMBIG = "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW";
 
   const states = [
-    { reason: REPLY, autoAcceptable: true, evidence: {} },
-    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: {} },
-    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: null } },
-    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: "" } },
+    { reason: REPLY, autoAcceptable: true, evidence: {} }, // 0
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: {} }, // 1
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: null } }, // 2
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: "" } }, // 3
     {
       reason: UNAMBIGUOUS,
       autoAcceptable: true,
       evidence: { note: " \t\r\n" },
-    },
-    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: 123 } },
-    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: [] },
+    }, // 4
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: 123 } }, // 5
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: [] }, // 6
+    { reason: UNAMBIGUOUS, autoAcceptable: false, evidence: {} }, // 7
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: false,
+      evidence: { note: "price_conflict" },
+    }, // 8
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: false,
+      evidence: { note: "reply_target_mismatch" },
+    }, // 9
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: false,
+      evidence: { note: "vision_conflict" },
+    }, // 10
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: false,
+      evidence: { note: "INCOMPLETE_ALBUM" },
+    }, // 11 (case-sensitive)
     {
       reason: VISION,
       autoAcceptable: false,
-      evidence: { note: "price_conflict" },
-    },
-    { reason: UNAMBIGUOUS, autoAcceptable: false, evidence: {} },
+      evidence: { note: "mixed_album" },
+    }, // 12
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: false,
+      evidence: { note: "incomplete_album" },
+    }, // 13
     {
       reason: UNAMBIGUOUS,
       autoAcceptable: true,
-      evidence: { note: "incomplete_album" },
-    },
-    { reason: NAME, autoAcceptable: false, evidence: {} },
-    { reason: CONT, autoAcceptable: false, evidence: {} },
-    { reason: PROX, autoAcceptable: false, evidence: {} },
-    { reason: AMBIG, autoAcceptable: false, evidence: {} },
+      evidence: { note: " \tincomplete_album\r\n" },
+    }, // 14
+    { reason: NAME, autoAcceptable: false, evidence: {} }, // 15
+    { reason: CONT, autoAcceptable: false, evidence: {} }, // 16
+    { reason: PROX, autoAcceptable: false, evidence: {} }, // 17
+    { reason: AMBIG, autoAcceptable: false, evidence: {} }, // 18
   ];
 
-  // Blocked unambiguous (indices 8, 9) must stay strictly below vision (7)
-  // and strictly above productName (10), while unblocked unambiguous (1..6)
-  // stays strictly above vision (7).
-  for (const unblockedIdx of [1, 2, 3, 4, 5, 6]) {
+  // Unblocked and non-incomplete_album unambiguous rows (1..11) stay strictly above vision (12).
+  for (const higherIdx of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
     assert.equal(
-      canReplacePendingLinkCandidate(states[7], states[unblockedIdx]),
+      canReplacePendingLinkCandidate(states[12], states[higherIdx]),
+      false,
+      `visionMatch must not overwrite state[${higherIdx}]`,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[higherIdx], states[12]),
+      true,
+      `state[${higherIdx}] must still upgrade above visionMatch`,
+    );
+  }
+  // Only incomplete_album unambiguous rows (13, 14) sit strictly below vision (12)
+  // and strictly above productName (15).
+  for (const incompleteIdx of [13, 14]) {
+    assert.equal(
+      canReplacePendingLinkCandidate(states[12], states[incompleteIdx]),
+      true,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[incompleteIdx], states[12]),
       false,
     );
     assert.equal(
-      canReplacePendingLinkCandidate(states[unblockedIdx], states[7]),
+      canReplacePendingLinkCandidate(states[15], states[incompleteIdx]),
+      false,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[incompleteIdx], states[15]),
       true,
     );
   }
-  for (const blockedIdx of [8, 9]) {
-    assert.equal(
-      canReplacePendingLinkCandidate(states[7], states[blockedIdx]),
-      true,
-    );
-    assert.equal(
-      canReplacePendingLinkCandidate(states[blockedIdx], states[7]),
-      false,
-    );
-    assert.equal(
-      canReplacePendingLinkCandidate(states[10], states[blockedIdx]),
-      false,
-    );
-    assert.equal(
-      canReplacePendingLinkCandidate(states[blockedIdx], states[10]),
-      true,
-    );
-  }
-  // Global chain for unblocked reasons stays intact: reply > unambiguous > vision > name > cont > prox > ambig.
-  const chain = [0, 1, 7, 10, 11, 12, 13];
+  // Global chain stays intact: reply > unambiguous > vision > name > cont > prox > ambig.
+  const chain = [0, 1, 12, 15, 16, 17, 18];
   for (let i = 0; i < chain.length; i += 1) {
     for (let j = 0; j < chain.length; j += 1) {
       assert.equal(

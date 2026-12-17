@@ -592,13 +592,40 @@ async function acquireAndStoreMediaBuffer(input: {
   };
 }
 
-function messageNotDeleted(workspaceId: string, messageId: string): SQL {
-  return sql`exists (
-    select 1 from ${menaWhatsAppMessages}
-    where ${menaWhatsAppMessages.workspaceId} = ${workspaceId}
-      and ${menaWhatsAppMessages.id} = ${messageId}
-      and ${menaWhatsAppMessages.messageStatus} <> 'deleted'
-  )`;
+type MediaWriteTransaction = Parameters<
+  Parameters<typeof db.transaction>[0]
+>[0];
+
+/**
+ * Locks the parent message row in `SHARE` mode inside a short transaction
+ * before inserting or updating `mena_whatsapp_message_media` (matching the
+ * deletion lock order `messages -> message_media`). Unlike a plain `EXISTS`
+ * subquery under `READ COMMITTED`, `FOR SHARE` blocks on any uncommitted
+ * deletion of the parent row and re-checks `message_status <> 'deleted'` once
+ * it commits. Callers MUST keep all network/storage I/O and bundle requeues
+ * outside this helper so the row lock is never held across I/O.
+ */
+async function runWithActiveParentMessageLock<T>(
+  workspaceId: string,
+  messageId: string,
+  work: (tx: MediaWriteTransaction) => Promise<T>,
+): Promise<T | null> {
+  return db.transaction(async (tx) => {
+    const [activeParent] = await tx
+      .select({ id: menaWhatsAppMessages.id })
+      .from(menaWhatsAppMessages)
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, workspaceId),
+          eq(menaWhatsAppMessages.id, messageId),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
+        ),
+      )
+      .limit(1)
+      .for("share");
+    if (!activeParent) return null;
+    return work(tx);
+  });
 }
 
 async function resolveLostClaimOutcome(
@@ -663,52 +690,42 @@ async function storeMedia(
   // exists (same lock order as deletion: messages -> message_media). Either
   // deletion commits first and we skip inserting an orphan `pending` row, or
   // we commit first and the deletion's sweep neutralizes the new row.
-  const existing = await db.transaction(async (tx) => {
-    const [activeParent] = await tx
-      .select({ id: menaWhatsAppMessages.id })
-      .from(menaWhatsAppMessages)
-      .where(
-        and(
-          eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-          eq(menaWhatsAppMessages.id, message.id),
-          ne(menaWhatsAppMessages.messageStatus, "deleted"),
-        ),
-      )
-      .limit(1)
-      .for("share");
-    if (!activeParent) return null;
+  const existing = await runWithActiveParentMessageLock(
+    message.workspaceId,
+    message.id,
+    async (tx) => {
+      await tx
+        .insert(menaWhatsAppMessageMedia)
+        .values({
+          id: randomUUID(),
+          ownerId: message.ownerId,
+          workspaceId: message.workspaceId,
+          instanceName: message.instanceName,
+          groupJid: message.groupJid,
+          groupId: message.groupId,
+          messageId: message.id,
+          mediaIndex,
+          mediaType: details.mediaType,
+          fileName: details.fileName,
+          mimeType: details.mimeType,
+          sizeBytes: details.sizeBytes,
+          storageKey: "",
+          storagePath: "",
+          downloadStatus: "pending",
+          downloadAttempts: 0,
+          failureReason: null,
+          lastError: null,
+        })
+        .onConflictDoNothing();
 
-    await tx
-      .insert(menaWhatsAppMessageMedia)
-      .values({
-        id: randomUUID(),
-        ownerId: message.ownerId,
-        workspaceId: message.workspaceId,
-        instanceName: message.instanceName,
-        groupJid: message.groupJid,
-        groupId: message.groupId,
-        messageId: message.id,
-        mediaIndex,
-        mediaType: details.mediaType,
-        fileName: details.fileName,
-        mimeType: details.mimeType,
-        sizeBytes: details.sizeBytes,
-        storageKey: "",
-        storagePath: "",
-        downloadStatus: "pending",
-        downloadAttempts: 0,
-        failureReason: null,
-        lastError: null,
-      })
-      .onConflictDoNothing();
-
-    const [row] = await tx
-      .select()
-      .from(menaWhatsAppMessageMedia)
-      .where(identity)
-      .limit(1);
-    return row ?? null;
-  });
+      const [row] = await tx
+        .select()
+        .from(menaWhatsAppMessageMedia)
+        .where(identity)
+        .limit(1);
+      return row ?? null;
+    },
+  );
   if (!existing) return "not_required";
   if (existing.downloadStatus === "not_required") return "not_required";
   if (
@@ -738,48 +755,56 @@ async function storeMedia(
     return "failed";
   if (existing.nextAttemptAt && existing.nextAttemptAt > now) return "pending";
 
-  const parentActive = messageNotDeleted(message.workspaceId, message.id);
-  const [attempt] = await db
-    .update(menaWhatsAppMessageMedia)
-    .set({
-      downloadStatus: "pending",
-      downloadAttempts: sql`${menaWhatsAppMessageMedia.downloadAttempts} + 1`,
-      lastAttemptAt: now,
-      nextAttemptAt: new Date(now.getTime() + MEDIA_DOWNLOAD_CLAIM_LEASE_MS),
-      failureReason: null,
-      lastError: null,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        identity,
-        eq(
-          menaWhatsAppMessageMedia.downloadAttempts,
-          existing.downloadAttempts,
-        ),
-        ne(menaWhatsAppMessageMedia.downloadStatus, "not_required"),
-        ne(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-        parentActive,
-        or(
-          isNull(menaWhatsAppMessageMedia.nextAttemptAt),
-          lte(menaWhatsAppMessageMedia.nextAttemptAt, now),
-        ),
-      ),
-    )
-    .returning({ downloadAttempts: menaWhatsAppMessageMedia.downloadAttempts });
+  const attempt = await runWithActiveParentMessageLock(
+    message.workspaceId,
+    message.id,
+    async (tx) => {
+      const [row] = await tx
+        .update(menaWhatsAppMessageMedia)
+        .set({
+          downloadStatus: "pending",
+          downloadAttempts: sql`${menaWhatsAppMessageMedia.downloadAttempts} + 1`,
+          lastAttemptAt: now,
+          nextAttemptAt: new Date(
+            now.getTime() + MEDIA_DOWNLOAD_CLAIM_LEASE_MS,
+          ),
+          failureReason: null,
+          lastError: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            identity,
+            eq(
+              menaWhatsAppMessageMedia.downloadAttempts,
+              existing.downloadAttempts,
+            ),
+            ne(menaWhatsAppMessageMedia.downloadStatus, "not_required"),
+            ne(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+            or(
+              isNull(menaWhatsAppMessageMedia.nextAttemptAt),
+              lte(menaWhatsAppMessageMedia.nextAttemptAt, now),
+            ),
+          ),
+        )
+        .returning({
+          downloadAttempts: menaWhatsAppMessageMedia.downloadAttempts,
+        });
+      return row ?? null;
+    },
+  );
   if (!attempt) {
     return resolveLostClaimOutcome(message.workspaceId, message.id, identity);
   }
 
-  // Only the worker whose claim is still current may settle the row. If the
-  // lease expired and another worker claimed it — or the parent message was
-  // deleted (neutralizing the row to `not_required`) — the fence rejects this
-  // late write instead of clobbering the newer result or reviving deleted media.
+  // Only the worker whose claim is still current may settle the row. Combined
+  // with `runWithActiveParentMessageLock` (`FOR SHARE` on the parent message),
+  // a late write after lease expiry or parent deletion (even an uncommitted
+  // deletion under `READ COMMITTED`) is rejected instead of reviving media.
   const claimFence = and(
     identity,
     eq(menaWhatsAppMessageMedia.downloadAttempts, attempt.downloadAttempts),
     ne(menaWhatsAppMessageMedia.downloadStatus, "not_required"),
-    parentActive,
   );
 
   const startedAt = performance.now();
@@ -817,25 +842,33 @@ async function storeMedia(
 
     if (acquired.kind === "reuse") {
       const reusable = acquired.reusable;
-      const [storedRow] = await db
-        .update(menaWhatsAppMessageMedia)
-        .set({
-          fileName: details.fileName ?? reusable.fileName,
-          mimeType: reusable.mimeType ?? normalizeMimeType(details.mimeType),
-          sizeBytes: details.sizeBytes ?? reusable.sizeBytes,
-          storageKey: reusable.storageKey ?? "",
-          storagePath: reusable.storagePath ?? "",
-          storageProvider: reusable.storageProvider ?? "local",
-          thumbnailPath: reusable.thumbnailPath,
-          sha256: reusable.hash,
-          downloadStatus: "stored",
-          failureReason: null,
-          lastError: null,
-          nextAttemptAt: null,
-          updatedAt: new Date(),
-        })
-        .where(claimFence)
-        .returning({ id: menaWhatsAppMessageMedia.id });
+      const storedRow = await runWithActiveParentMessageLock(
+        message.workspaceId,
+        message.id,
+        async (tx) => {
+          const [row] = await tx
+            .update(menaWhatsAppMessageMedia)
+            .set({
+              fileName: details.fileName ?? reusable.fileName,
+              mimeType:
+                reusable.mimeType ?? normalizeMimeType(details.mimeType),
+              sizeBytes: details.sizeBytes ?? reusable.sizeBytes,
+              storageKey: reusable.storageKey ?? "",
+              storagePath: reusable.storagePath ?? "",
+              storageProvider: reusable.storageProvider ?? "local",
+              thumbnailPath: reusable.thumbnailPath,
+              sha256: reusable.hash,
+              downloadStatus: "stored",
+              failureReason: null,
+              lastError: null,
+              nextAttemptAt: null,
+              updatedAt: new Date(),
+            })
+            .where(claimFence)
+            .returning({ id: menaWhatsAppMessageMedia.id });
+          return row ?? null;
+        },
+      );
       if (!storedRow)
         return resolveLostClaimOutcome(
           message.workspaceId,
@@ -851,25 +884,32 @@ async function storeMedia(
     localWriteMs = acquired.localWriteMs;
     downloadedBytes = acquired.bytes;
     storageProvider = acquired.provider;
-    const [storedRow] = await db
-      .update(menaWhatsAppMessageMedia)
-      .set({
-        fileName: acquired.fileName,
-        mimeType: acquired.mimeType,
-        sizeBytes: acquired.sizeBytes,
-        storageKey: acquired.storageKey,
-        storagePath: acquired.storagePath,
-        storageProvider: acquired.provider,
-        thumbnailPath: acquired.thumbnailPath,
-        sha256: acquired.hash,
-        downloadStatus: "stored",
-        failureReason: null,
-        lastError: null,
-        nextAttemptAt: null,
-        updatedAt: new Date(),
-      })
-      .where(claimFence)
-      .returning({ id: menaWhatsAppMessageMedia.id });
+    const storedRow = await runWithActiveParentMessageLock(
+      message.workspaceId,
+      message.id,
+      async (tx) => {
+        const [row] = await tx
+          .update(menaWhatsAppMessageMedia)
+          .set({
+            fileName: acquired.fileName,
+            mimeType: acquired.mimeType,
+            sizeBytes: acquired.sizeBytes,
+            storageKey: acquired.storageKey,
+            storagePath: acquired.storagePath,
+            storageProvider: acquired.provider,
+            thumbnailPath: acquired.thumbnailPath,
+            sha256: acquired.hash,
+            downloadStatus: "stored",
+            failureReason: null,
+            lastError: null,
+            nextAttemptAt: null,
+            updatedAt: new Date(),
+          })
+          .where(claimFence)
+          .returning({ id: menaWhatsAppMessageMedia.id });
+        return row ?? null;
+      },
+    );
     if (!storedRow)
       return resolveLostClaimOutcome(message.workspaceId, message.id, identity);
     // The bundle, not just this message: every sibling job parked behind this
@@ -908,17 +948,24 @@ async function storeMedia(
     const retryAt = retry
       ? nextRetryAt(attempt.downloadAttempts, new Date())
       : null;
-    const [settledRow] = await db
-      .update(menaWhatsAppMessageMedia)
-      .set({
-        downloadStatus: retry ? "pending" : terminalStatus,
-        failureReason,
-        lastError: failureReason,
-        nextAttemptAt: retryAt,
-        updatedAt: new Date(),
-      })
-      .where(claimFence)
-      .returning({ id: menaWhatsAppMessageMedia.id });
+    const settledRow = await runWithActiveParentMessageLock(
+      message.workspaceId,
+      message.id,
+      async (tx) => {
+        const [row] = await tx
+          .update(menaWhatsAppMessageMedia)
+          .set({
+            downloadStatus: retry ? "pending" : terminalStatus,
+            failureReason,
+            lastError: failureReason,
+            nextAttemptAt: retryAt,
+            updatedAt: new Date(),
+          })
+          .where(claimFence)
+          .returning({ id: menaWhatsAppMessageMedia.id });
+        return row ?? null;
+      },
+    );
     if (!settledRow)
       return resolveLostClaimOutcome(message.workspaceId, message.id, identity);
     if (!retry) {
@@ -1243,24 +1290,30 @@ export async function retryWhatsAppMediaDownload(
   for (const media of existingMedia) {
     if (media.downloadStatus !== "stored") continue;
     if (!(await hasUsableFile(media.storagePath, media.storageProvider))) {
-      const [markedMissing] = await db
-        .update(menaWhatsAppMessageMedia)
-        .set({
-          downloadStatus: "failed",
-          failureReason: "STORED_MEDIA_FILE_MISSING",
-          lastError: "STORED_MEDIA_FILE_MISSING",
-          nextAttemptAt: null,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
-            eq(menaWhatsAppMessageMedia.id, media.id),
-            eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-            messageNotDeleted(message.workspaceId, message.id),
-          ),
-        )
-        .returning({ id: menaWhatsAppMessageMedia.id });
+      const markedMissing = await runWithActiveParentMessageLock(
+        message.workspaceId,
+        message.id,
+        async (tx) => {
+          const [row] = await tx
+            .update(menaWhatsAppMessageMedia)
+            .set({
+              downloadStatus: "failed",
+              failureReason: "STORED_MEDIA_FILE_MISSING",
+              lastError: "STORED_MEDIA_FILE_MISSING",
+              nextAttemptAt: null,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+                eq(menaWhatsAppMessageMedia.id, media.id),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              ),
+            )
+            .returning({ id: menaWhatsAppMessageMedia.id });
+          return row ?? null;
+        },
+      );
       if (markedMissing) {
         missingStoredFile = true;
       } else {

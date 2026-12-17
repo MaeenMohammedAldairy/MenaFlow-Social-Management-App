@@ -10,7 +10,7 @@
  * a cycle between the two.
  */
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db, menaWhatsAppMessageMedia, menaWhatsAppMessages } from "@workspace/db";
 import { assertWorkspaceContext } from "./workspace-record-access.ts";
 import { logger } from "./logger.ts";
@@ -45,30 +45,84 @@ export async function resetFailedWhatsAppMedia(
   transaction?: MediaResetTransaction,
 ): Promise<number> {
   assertWorkspaceContext(workspaceId);
-  const writer = transaction ?? db;
   const ids = [...new Set(messageIds.filter((id) => typeof id === "string" && id))]
-    .slice(0, MEDIA_RESET_BATCH_LIMIT);
+    .slice(0, MEDIA_RESET_BATCH_LIMIT)
+    .sort();
   if (ids.length === 0) return 0;
 
-  const failedMessages = await writer
-    .select({
-      id: menaWhatsAppMessages.id,
-      hasPayload: sql<boolean>`(${menaWhatsAppMessages.sourceMediaPayload} is not null)`,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      inArray(menaWhatsAppMessages.id, ids),
-      eq(menaWhatsAppMessages.mediaAvailable, true),
-      eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
-    ));
-  if (failedMessages.length === 0) return 0;
+  type ResetWriter = MediaResetTransaction | typeof db;
+  const runReset = async (writer: ResetWriter): Promise<{ resetCount: number; unusable: number }> => {
+    // Match the shared WhatsApp lifecycle lock order (messages -> message_media)
+    // and lock candidate parent messages in deterministic id order so concurrent
+    // deletions cannot deadlock with or be revived by a reset.
+    const failedMessages = await writer
+      .select({
+        id: menaWhatsAppMessages.id,
+        hasPayload: sql<boolean>`(${menaWhatsAppMessages.sourceMediaPayload} is not null)`,
+      })
+      .from(menaWhatsAppMessages)
+      .where(and(
+        eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        inArray(menaWhatsAppMessages.id, ids),
+        ne(menaWhatsAppMessages.messageStatus, "deleted"),
+        eq(menaWhatsAppMessages.mediaAvailable, true),
+        eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
+      ))
+      .orderBy(asc(menaWhatsAppMessages.id))
+      .for("update");
+    if (failedMessages.length === 0) return { resetCount: 0, unusable: 0 };
 
-  // A message whose media payload was dropped has nothing left to download from,
-  // so resetting it would put it back in a queue that can only fail it again.
-  const resettable = failedMessages.filter((message) => message.hasPayload);
-  const unusable = failedMessages.length - resettable.length;
-  if (resettable.length === 0) {
+    // A message whose media payload was dropped has nothing left to download from,
+    // so resetting it would put it back in a queue that can only fail it again.
+    const resettable = failedMessages.filter((message) => message.hasPayload);
+    const unusable = failedMessages.length - resettable.length;
+    if (resettable.length === 0) return { resetCount: 0, unusable };
+
+    const resetIds = resettable.map((message) => message.id);
+    const now = new Date();
+    const updatedMessages = await writer
+      .update(menaWhatsAppMessages)
+      .set({
+        mediaDownloadStatus: "pending",
+        mediaDownloadError: null,
+        updatedAt: now,
+      })
+      .where(and(
+        eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        inArray(menaWhatsAppMessages.id, resetIds),
+        ne(menaWhatsAppMessages.messageStatus, "deleted"),
+        eq(menaWhatsAppMessages.mediaAvailable, true),
+        eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
+        isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+      ))
+      .returning({ id: menaWhatsAppMessages.id });
+    const updatedIds = updatedMessages.map((row) => row.id);
+    if (updatedIds.length === 0) return { resetCount: 0, unusable };
+
+    await writer
+      .update(menaWhatsAppMessageMedia)
+      .set({
+        downloadStatus: "pending",
+        downloadAttempts: 0,
+        failureReason: null,
+        lastError: null,
+        nextAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(and(
+        eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+        inArray(menaWhatsAppMessageMedia.messageId, updatedIds),
+        eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
+      ));
+
+    return { resetCount: updatedIds.length, unusable };
+  };
+
+  const { resetCount, unusable } = transaction
+    ? await runReset(transaction)
+    : await db.transaction((tx) => runReset(tx));
+
+  if (resetCount === 0) {
     if (unusable > 0) {
       logger.warn(
         { workspaceId, messages: unusable },
@@ -78,38 +132,9 @@ export async function resetFailedWhatsAppMedia(
     return 0;
   }
 
-  const resetIds = resettable.map((message) => message.id);
-  const now = new Date();
-  await writer
-    .update(menaWhatsAppMessageMedia)
-    .set({
-      downloadStatus: "pending",
-      downloadAttempts: 0,
-      failureReason: null,
-      lastError: null,
-      nextAttemptAt: null,
-      updatedAt: now,
-    })
-    .where(and(
-      eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-      inArray(menaWhatsAppMessageMedia.messageId, resetIds),
-      eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
-    ));
-  await writer
-    .update(menaWhatsAppMessages)
-    .set({
-      mediaDownloadStatus: "pending",
-      mediaDownloadError: null,
-      updatedAt: now,
-    })
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      inArray(menaWhatsAppMessages.id, resetIds),
-    ));
-
   logger.info(
-    { workspaceId, messages: resetIds.length, unusable },
+    { workspaceId, messages: resetCount, unusable },
     "WHATSAPP_MEDIA_RESET_FOR_REDOWNLOAD",
   );
-  return resetIds.length;
+  return resetCount;
 }

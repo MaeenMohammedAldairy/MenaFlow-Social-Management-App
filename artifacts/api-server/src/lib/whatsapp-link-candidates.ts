@@ -59,6 +59,11 @@ function reasonStrengthSql(column: ReturnType<typeof sql>) {
     else 1 end`;
 }
 
+// Only an `incomplete_album` placeholder may be refreshed by `visionMatch`;
+// other block reasons (such as `price_conflict`, reply issues, or
+// `vision_conflict`) keep their stronger rank so review warnings are never
+// hidden from the human reviewer.
+const INCOMPLETE_ALBUM_NOTE = "incomplete_album";
 // Keep JS and PostgreSQL trimming identical (explicit ASCII whitespace bytes,
 // avoiding JS-only Unicode whitespace divergence from PG `btrim`).
 const EVIDENCE_NOTE_TRIM_CHARS = " \t\r\n";
@@ -70,31 +75,33 @@ type PendingCandidateGuardInput = {
   evidence: unknown;
 };
 
-function hasEvidenceNote(evidence: unknown): boolean {
+function hasIncompleteAlbumNote(evidence: unknown): boolean {
   if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence)) {
     return false;
   }
   const note = (evidence as Record<string, unknown>).note;
-  return typeof note === "string" && note.replace(EVIDENCE_NOTE_TRIM_RE, "").length > 0;
-}
-
-function hasEvidenceNoteSql(column: ReturnType<typeof sql>) {
-  return sql`coalesce(jsonb_typeof(${column}) = 'object' and jsonb_typeof(${column}->'note') = 'string' and btrim(${column}->>'note', ${EVIDENCE_NOTE_TRIM_CHARS}) <> '', false)`;
-}
-
-function isBlockedUnambiguousAlbum(candidate: PendingCandidateGuardInput): boolean {
   return (
-    candidate.reason === WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum &&
-    (candidate.autoAcceptable === false || hasEvidenceNote(candidate.evidence))
+    typeof note === "string" &&
+    note.replace(EVIDENCE_NOTE_TRIM_RE, "") === INCOMPLETE_ALBUM_NOTE
   );
 }
 
-function isBlockedUnambiguousAlbumSql(
+function hasIncompleteAlbumNoteSql(column: ReturnType<typeof sql>) {
+  return sql`coalesce(jsonb_typeof(${column}) = 'object' and jsonb_typeof(${column}->'note') = 'string' and btrim(${column}->>'note', ${EVIDENCE_NOTE_TRIM_CHARS}) = ${INCOMPLETE_ALBUM_NOTE}, false)`;
+}
+
+function isIncompleteUnambiguousAlbum(candidate: PendingCandidateGuardInput): boolean {
+  return (
+    candidate.reason === WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum &&
+    hasIncompleteAlbumNote(candidate.evidence)
+  );
+}
+
+function isIncompleteUnambiguousAlbumSql(
   reason: ReturnType<typeof sql>,
-  autoAcceptable: ReturnType<typeof sql>,
   evidence: ReturnType<typeof sql>,
 ) {
-  return sql`(${reason} = ${WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum} and (${autoAcceptable} is false or ${hasEvidenceNoteSql(evidence)}))`;
+  return sql`(${reason} = ${WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum} and ${hasIncompleteAlbumNoteSql(evidence)})`;
 }
 
 /**
@@ -102,10 +109,13 @@ function isBlockedUnambiguousAlbumSql(
  * (pure, testable; mirrored verbatim by `canReplacePendingLinkCandidateSql`).
  *
  * Preserves `whatsAppBundleReasonStrength` globally while allowing a
- * `visionMatch` to refresh a blocked `unambiguousProductAlbum` (for example an
- * `incomplete_album` placeholder once vision finishes analyzing the album),
- * and blocks that same blocked album row from overwriting the vision match
- * right back on the following rule pass (preventing ping-pong).
+ * `visionMatch` to refresh a blocked `unambiguousProductAlbum` ONLY when its
+ * `evidence.note` is `"incomplete_album"` (for example once vision finishes
+ * analyzing the album), and blocks that same `incomplete_album` row from
+ * overwriting the vision match right back on the following rule pass
+ * (preventing ping-pong). Higher-signal block reasons such as `price_conflict`,
+ * reply issues, `vision_conflict`, or a completed album retain rank 6 and may
+ * still upgrade above `visionMatch`.
  */
 export function canReplacePendingLinkCandidate(
   incoming: PendingCandidateGuardInput,
@@ -113,13 +123,13 @@ export function canReplacePendingLinkCandidate(
 ): boolean {
   if (
     incoming.reason === WHATSAPP_BUNDLE_REASON.visionMatch &&
-    isBlockedUnambiguousAlbum(existing)
+    isIncompleteUnambiguousAlbum(existing)
   ) {
     return true;
   }
   if (
     existing.reason === WHATSAPP_BUNDLE_REASON.visionMatch &&
-    isBlockedUnambiguousAlbum(incoming)
+    isIncompleteUnambiguousAlbum(incoming)
   ) {
     return false;
   }
@@ -131,12 +141,10 @@ export function canReplacePendingLinkCandidate(
 
 function canReplacePendingLinkCandidateSql() {
   const incomingReason = sql`excluded.reason`;
-  const incomingAuto = sql`excluded.auto_acceptable`;
   const incomingEvidence = sql`excluded.evidence`;
   const existingReason = sql`${menaWhatsAppLinkCandidates.reason}`;
-  const existingAuto = sql`${menaWhatsAppLinkCandidates.autoAcceptable}`;
   const existingEvidence = sql`${menaWhatsAppLinkCandidates.evidence}`;
-  return sql`((${incomingReason} = ${WHATSAPP_BUNDLE_REASON.visionMatch} and ${isBlockedUnambiguousAlbumSql(existingReason, existingAuto, existingEvidence)}) or (not (${existingReason} = ${WHATSAPP_BUNDLE_REASON.visionMatch} and ${isBlockedUnambiguousAlbumSql(incomingReason, incomingAuto, incomingEvidence)}) and ${reasonStrengthSql(incomingReason)} >= ${reasonStrengthSql(existingReason)}))`;
+  return sql`((${incomingReason} = ${WHATSAPP_BUNDLE_REASON.visionMatch} and ${isIncompleteUnambiguousAlbumSql(existingReason, existingEvidence)}) or (not (${existingReason} = ${WHATSAPP_BUNDLE_REASON.visionMatch} and ${isIncompleteUnambiguousAlbumSql(incomingReason, incomingEvidence)}) and ${reasonStrengthSql(incomingReason)} >= ${reasonStrengthSql(existingReason)}))`;
 }
 
 function fallbackRule(reason: string): WhatsAppLinkEvidence["rule"] {
@@ -566,8 +574,9 @@ export async function persistWhatsAppLinkCandidates(input: {
       // pending candidate (e.g. a vision match). Both passes run back to back
       // on the same group, so without this guard they bounce the same row back
       // and forth on every worker tick and wipe visual evidence.
-      // Exception: a vision match may refresh a blocked `unambiguousProductAlbum`
-      // (and that blocked album cannot overwrite the vision match back).
+      // Exception: a vision match may refresh an `incomplete_album`
+      // `unambiguousProductAlbum` placeholder (and that placeholder cannot
+      // overwrite the vision match back).
       const existingStronger =
         existing !== undefined &&
         existing.status === "pending" &&
