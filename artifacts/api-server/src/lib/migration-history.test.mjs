@@ -138,6 +138,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261217161949:whatsapp_shared_instance_unique_indexes",
   "20261217162011:whatsapp_message_media_constraints",
   "20261217162021:whatsapp_direct_delete_status_checks",
+  "20261217164752:whatsapp_drop_legacy_owner_unique_indexes",
 ];
 
 /**
@@ -157,6 +158,7 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261216000100_whatsapp_shared_instance_unique_indexes": "20261217161949",
   "20261216000200_whatsapp_message_media_constraints": "20261217162011",
   "20261216000300_whatsapp_direct_delete_status_checks": "20261217162021",
+  "20261216000400_whatsapp_drop_legacy_owner_unique_indexes": "20261217164752",
 };
 
 const liveByVersion = new Map(

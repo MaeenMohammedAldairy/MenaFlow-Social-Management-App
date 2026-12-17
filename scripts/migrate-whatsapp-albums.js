@@ -109,24 +109,47 @@ async function main() {
           )
         )
     `);
-    await client.query(`
-      ALTER TABLE public.mena_whatsapp_message_media
-        DROP CONSTRAINT IF EXISTS mena_whatsapp_message_media_owner_id_instance_name_group_jid_message_id_media_type_key
+    // Never recreate the legacy owner-scoped unique index on workspace-scoped
+    // databases: H4-a replaced it with workspace-scoped unique indexes in
+    // `supabase/migrations/` and dropped the legacy index in Contract.
+    const schemaScope = await client.query(`
+      SELECT
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'mena_whatsapp_message_media'
+            AND column_name = 'workspace_id'
+        ) AS has_workspace_id,
+        to_regclass('public.mena_whatsapp_message_media_ws_inst_jid_msg_idx_type_key') IS NOT NULL
+          AS has_workspace_index
     `);
-    await client.query(`
-      ALTER TABLE public.mena_whatsapp_message_media
-        DROP CONSTRAINT IF EXISTS mena_whatsapp_message_media_owner_id_instance_name_group_ji_key
-    `);
-    await client.query("DROP INDEX IF EXISTS public.mena_whatsapp_message_media_unique_key");
-    await client.query(`
-      CREATE UNIQUE INDEX IF NOT EXISTS mena_whatsapp_message_media_unique_key
-        ON public.mena_whatsapp_message_media (
-          owner_id, instance_name, group_jid, message_id, media_index, media_type
-        )
-    `);
+    const isWorkspaceScoped =
+      Boolean(schemaScope.rows[0]?.has_workspace_id) ||
+      Boolean(schemaScope.rows[0]?.has_workspace_index);
+    if (!isWorkspaceScoped) {
+      await client.query(`
+        ALTER TABLE public.mena_whatsapp_message_media
+          DROP CONSTRAINT IF EXISTS mena_whatsapp_message_media_owner_id_instance_name_group_jid_message_id_media_type_key
+      `);
+      await client.query(`
+        ALTER TABLE public.mena_whatsapp_message_media
+          DROP CONSTRAINT IF EXISTS mena_whatsapp_message_media_owner_id_instance_name_group_ji_key
+      `);
+      await client.query("DROP INDEX IF EXISTS public.mena_whatsapp_message_media_unique_key");
+      await client.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS mena_whatsapp_message_media_unique_key
+          ON public.mena_whatsapp_message_media (
+            owner_id, instance_name, group_jid, message_id, media_index, media_type
+          )
+      `);
+    }
     await client.query("COMMIT");
     console.log(
-      `WhatsApp album backfill completed; ${updated.rowCount} existing message row(s) flagged as albums.`,
+      `WhatsApp album backfill completed; ${updated.rowCount} existing message row(s) flagged as albums` +
+        (isWorkspaceScoped
+          ? " (skipped legacy owner-scoped media unique index DDL on workspace-scoped schema)."
+          : "."),
     );
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});

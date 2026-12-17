@@ -189,6 +189,9 @@ test(
         "20261216000100_whatsapp_shared_instance_unique_indexes.sql",
         "20261216000200_whatsapp_message_media_constraints.sql",
         "20261216000300_whatsapp_direct_delete_status_checks.sql",
+        // Stage 3 H4-a Contract: drops the five legacy owner-scoped unique
+        // indexes retained during Expand once workspace-scoped replacements exist.
+        "20261216000400_whatsapp_drop_legacy_owner_unique_indexes.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -432,13 +435,7 @@ test(
     const dupInst = "inst-readyz-invalid";
     await admin.query(`DROP INDEX "${schemaName}"."${targetIdx}"`);
     await admin.query(
-      `DROP INDEX "${schemaName}"."mena_whatsapp_messages_owner_instance_group_id_remote_id_key"`,
-    );
-    await admin.query(
       `DROP INDEX "${schemaName}"."mena_whatsapp_messages_ws_instance_group_jid_remote_id_key"`,
-    );
-    await admin.query(
-      `DROP INDEX "${schemaName}"."mena_whatsapp_messages_owner_instance_group_remote_id_key"`,
     );
     await admin.query(
       `INSERT INTO "${schemaName}"."mena_workspaces" (id, name, created_by) VALUES ($1, 'RZ', 'owner-rz')`,
@@ -493,20 +490,14 @@ test(
       "invalid (indisvalid=false) H4-a unique index",
     );
 
-    // Clean duplicates and restore the four message unique indexes.
+    // Clean duplicates and restore the two message unique indexes.
     await admin.query(
       `DELETE FROM "${schemaName}"."mena_whatsapp_messages" WHERE workspace_id = $1`,
       [dupWs],
     );
     await restoreTargetIdx();
     await admin.query(
-      `CREATE UNIQUE INDEX "mena_whatsapp_messages_owner_instance_group_id_remote_id_key" ON "${schemaName}"."mena_whatsapp_messages" (owner_id, instance_name, group_id, remote_message_id)`,
-    );
-    await admin.query(
       `CREATE UNIQUE INDEX "mena_whatsapp_messages_ws_instance_group_jid_remote_id_key" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, group_jid, remote_message_id)`,
-    );
-    await admin.query(
-      `CREATE UNIQUE INDEX "mena_whatsapp_messages_owner_instance_group_remote_id_key" ON "${schemaName}"."mena_whatsapp_messages" (owner_id, instance_name, group_jid, remote_message_id)`,
     );
 
     // 3f. Missing or UNIQUE supporting child FK index (must be non-unique)
