@@ -59,6 +59,86 @@ function reasonStrengthSql(column: ReturnType<typeof sql>) {
     else 1 end`;
 }
 
+// Keep JS and PostgreSQL trimming identical (explicit ASCII whitespace bytes,
+// avoiding JS-only Unicode whitespace divergence from PG `btrim`).
+const EVIDENCE_NOTE_TRIM_CHARS = " \t\r\n";
+const EVIDENCE_NOTE_TRIM_RE = /^[ \t\r\n]+|[ \t\r\n]+$/g;
+
+type PendingCandidateGuardInput = {
+  reason: string;
+  autoAcceptable?: boolean | null;
+  evidence: unknown;
+};
+
+function hasEvidenceNote(evidence: unknown): boolean {
+  if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence)) {
+    return false;
+  }
+  const note = (evidence as Record<string, unknown>).note;
+  return typeof note === "string" && note.replace(EVIDENCE_NOTE_TRIM_RE, "").length > 0;
+}
+
+function hasEvidenceNoteSql(column: ReturnType<typeof sql>) {
+  return sql`coalesce(jsonb_typeof(${column}) = 'object' and jsonb_typeof(${column}->'note') = 'string' and btrim(${column}->>'note', ${EVIDENCE_NOTE_TRIM_CHARS}) <> '', false)`;
+}
+
+function isBlockedUnambiguousAlbum(candidate: PendingCandidateGuardInput): boolean {
+  return (
+    candidate.reason === WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum &&
+    (candidate.autoAcceptable === false || hasEvidenceNote(candidate.evidence))
+  );
+}
+
+function isBlockedUnambiguousAlbumSql(
+  reason: ReturnType<typeof sql>,
+  autoAcceptable: ReturnType<typeof sql>,
+  evidence: ReturnType<typeof sql>,
+) {
+  return sql`(${reason} = ${WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum} and (${autoAcceptable} is false or ${hasEvidenceNoteSql(evidence)}))`;
+}
+
+/**
+ * Decide whether an incoming candidate may replace an existing pending row
+ * (pure, testable; mirrored verbatim by `canReplacePendingLinkCandidateSql`).
+ *
+ * Preserves `whatsAppBundleReasonStrength` globally while allowing a
+ * `visionMatch` to refresh a blocked `unambiguousProductAlbum` (for example an
+ * `incomplete_album` placeholder once vision finishes analyzing the album),
+ * and blocks that same blocked album row from overwriting the vision match
+ * right back on the following rule pass (preventing ping-pong).
+ */
+export function canReplacePendingLinkCandidate(
+  incoming: PendingCandidateGuardInput,
+  existing: PendingCandidateGuardInput,
+): boolean {
+  if (
+    incoming.reason === WHATSAPP_BUNDLE_REASON.visionMatch &&
+    isBlockedUnambiguousAlbum(existing)
+  ) {
+    return true;
+  }
+  if (
+    existing.reason === WHATSAPP_BUNDLE_REASON.visionMatch &&
+    isBlockedUnambiguousAlbum(incoming)
+  ) {
+    return false;
+  }
+  return (
+    whatsAppBundleReasonStrength(incoming.reason) >=
+    whatsAppBundleReasonStrength(existing.reason)
+  );
+}
+
+function canReplacePendingLinkCandidateSql() {
+  const incomingReason = sql`excluded.reason`;
+  const incomingAuto = sql`excluded.auto_acceptable`;
+  const incomingEvidence = sql`excluded.evidence`;
+  const existingReason = sql`${menaWhatsAppLinkCandidates.reason}`;
+  const existingAuto = sql`${menaWhatsAppLinkCandidates.autoAcceptable}`;
+  const existingEvidence = sql`${menaWhatsAppLinkCandidates.evidence}`;
+  return sql`((${incomingReason} = ${WHATSAPP_BUNDLE_REASON.visionMatch} and ${isBlockedUnambiguousAlbumSql(existingReason, existingAuto, existingEvidence)}) or (not (${existingReason} = ${WHATSAPP_BUNDLE_REASON.visionMatch} and ${isBlockedUnambiguousAlbumSql(incomingReason, incomingAuto, incomingEvidence)}) and ${reasonStrengthSql(incomingReason)} >= ${reasonStrengthSql(existingReason)}))`;
+}
+
 function fallbackRule(reason: string): WhatsAppLinkEvidence["rule"] {
   if (reason.includes("REPLY")) return "reply";
   if (reason.includes("UNAMBIGUOUS")) return "unambiguous_album";
@@ -432,6 +512,7 @@ export async function persistWhatsAppLinkCandidates(input: {
         .select({
           id: menaWhatsAppLinkCandidates.id,
           reason: menaWhatsAppLinkCandidates.reason,
+          autoAcceptable: menaWhatsAppLinkCandidates.autoAcceptable,
           sourceMessageId: menaWhatsAppLinkCandidates.sourceMessageId,
           candidateMessageId: menaWhatsAppLinkCandidates.candidateMessageId,
           candidateGroupKey: menaWhatsAppLinkCandidates.candidateGroupKey,
@@ -485,11 +566,12 @@ export async function persistWhatsAppLinkCandidates(input: {
       // pending candidate (e.g. a vision match). Both passes run back to back
       // on the same group, so without this guard they bounce the same row back
       // and forth on every worker tick and wipe visual evidence.
+      // Exception: a vision match may refresh a blocked `unambiguousProductAlbum`
+      // (and that blocked album cannot overwrite the vision match back).
       const existingStronger =
         existing !== undefined &&
         existing.status === "pending" &&
-        whatsAppBundleReasonStrength(row.reason) <
-          whatsAppBundleReasonStrength(existing.reason);
+        !canReplacePendingLinkCandidate(row, existing);
       const unchangedOrDecided =
         existing !== undefined &&
         (existing.status !== "pending" ||
@@ -547,7 +629,7 @@ export async function persistWhatsAppLinkCandidates(input: {
           // downgrade a stronger pending candidate in a concurrent race.
           setWhere: sql`${menaWhatsAppLinkCandidates.status} in ('pending','superseded') and (
             ${menaWhatsAppLinkCandidates.status} = 'superseded' or (
-              ${reasonStrengthSql(sql`excluded.reason`)} >= ${reasonStrengthSql(sql`${menaWhatsAppLinkCandidates.reason}`)} and (
+              ${canReplacePendingLinkCandidateSql()} and (
                 ${menaWhatsAppLinkCandidates.candidateMessageId} is distinct from excluded.candidate_message_id or
                 ${menaWhatsAppLinkCandidates.reason} is distinct from excluded.reason or
                 ${menaWhatsAppLinkCandidates.evidence} is distinct from excluded.evidence

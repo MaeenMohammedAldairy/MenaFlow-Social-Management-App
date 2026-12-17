@@ -69,10 +69,10 @@ test(
     const overrides = {
       "@workspace/db": `export * from '@workspace/db/schema';export const {db,pool}=globalThis.archiveTest;`,
       "whatsapp-evolution": `export class EvolutionApiError extends Error{}; export const evolutionRequest=async()=>({messages:{records:globalThis.archiveTest.records}});`,
-      "owner-access": `export const requestOwnerId=()=>"o";export const requireOwnerId=requestOwnerId;`,
-      "workspace-context": `export const requireWorkspace=(q,r,n)=>n();export const requestWorkspaceId=()=>"w";`,
+      "owner-access": `export const requestOwnerId=()=>"o";export const requireOwnerId=requestOwnerId;export const canWriteProducts=(role)=>role==="owner"||role==="admin";export const isLocalAuthDisabled=()=>false;`,
+      "workspace-context": `export const requireWorkspace=(q,r,n)=>n();export const requestWorkspaceId=()=>"w";export const requestWorkspaceContext=()=>({userId:"o",workspaceId:"w",workspaceName:"W",role:"owner"});`,
       logger: `export const logger={info(){},warn(){},debug(){},error(e){globalThis.archiveTest.errors.push(e.error?.stack??e)}}`,
-      "whatsapp-sender-registry": `export const recordWhatsAppSenderObservation=async()=>{},getWhatsAppSenderAliasMap=async()=>new Map(),getWhatsAppSenderPolicies=getWhatsAppSenderAliasMap,senderPolicyBlocksAutoLink=()=>false;`,
+      "whatsapp-sender-registry": `export const recordWhatsAppSenderObservation=async()=>{},getWhatsAppSenderAliasMap=async()=>new Map(),getWhatsAppSenderPolicies=getWhatsAppSenderAliasMap,senderPolicyBlocksAutoLink=()=>false,resolveWhatsAppSenderByNumericLid=async()=>null;`,
     };
     const bundle = await build({
       stdin: {

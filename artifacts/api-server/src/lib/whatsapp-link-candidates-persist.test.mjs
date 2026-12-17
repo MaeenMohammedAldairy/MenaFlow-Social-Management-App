@@ -6,7 +6,7 @@ async function loadPersistFixture({
   existingRows = [],
   ownerId = "owner-1",
 } = {}) {
-  const ops = { inserts: [], updates: [] };
+  const ops = { inserts: [], updates: [], conflicts: [] };
   globalThis.__linkCandTest = { existingRows, ownerId, ops };
 
   const stubs = {
@@ -34,7 +34,11 @@ async function loadPersistFixture({
         insert: (t) => ({
           values: (batch) => {
             globalThis.__linkCandTest.ops.inserts.push({ table: t.__table, batch });
-            return { onConflictDoUpdate: async () => undefined };
+            return {
+              onConflictDoUpdate: async (config) => {
+                globalThis.__linkCandTest.ops.conflicts.push(config);
+              },
+            };
           },
         }),
         update: (t) => ({
@@ -331,4 +335,308 @@ test("persistWhatsAppLinkCandidates never downgrades a pending vision match to p
     })),
     [{ id: "p-prox", reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW" }],
   );
+});
+
+test("persistWhatsAppLinkCandidates lets visionMatch refresh a blocked unambiguousProductAlbum without allowing ping-pong or proximity downgrades", async () => {
+  const t1 = makeMsg("t1", { textBody: "فرامة لحم SOKANY SK-7020 بسعر 4000" });
+  const ids = [
+    "p-blocked-note",
+    "p-blocked-auto",
+    "p-blocked-note-only",
+    "p-unblocked",
+    "p-unblocked-blank-note",
+    "p-blocked-vs-prox",
+    "p-vis-vs-prox",
+    "p-vis-vs-blocked-unamb",
+    "p-vis-vs-unblocked-unamb",
+    "p-reply-vs-vis",
+    "p-decided-blocked",
+  ];
+  const messagesById = new Map([["t1", t1]]);
+  for (const id of ids) {
+    messagesById.set(
+      id,
+      makeMsg(id, { mediaAvailable: true, mediaCount: 1, storedMediaCount: 1 }),
+    );
+  }
+
+  const UNAMBIGUOUS = "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM";
+  const VISION = "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW";
+  const PROX = "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR";
+  const REPLY = "WHATSAPP_REPLY_REFERENCE";
+
+  const existingRow = (
+    id,
+    reason,
+    autoAcceptable,
+    evidence,
+    status = "pending",
+  ) => ({
+    id: `cand-${id}`,
+    sourceMessageId: "t1",
+    candidateMessageId: id,
+    candidateGroupKey: `message:${id}`,
+    reason,
+    autoAcceptable,
+    status,
+    evidence,
+  });
+
+  const { mod, ops } = await loadPersistFixture({
+    existingRows: [
+      existingRow("p-blocked-note", UNAMBIGUOUS, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        note: "incomplete_album",
+        expectedImages: 20,
+        analyzedImages: 0,
+      }),
+      existingRow("p-blocked-auto", UNAMBIGUOUS, false, {
+        rule: "unambiguous_album",
+        autoAcceptable: false,
+      }),
+      existingRow("p-blocked-note-only", UNAMBIGUOUS, true, {
+        rule: "vision",
+        autoAcceptable: true,
+        note: "incomplete_album",
+      }),
+      existingRow("p-unblocked", UNAMBIGUOUS, true, {
+        rule: "unambiguous_album",
+        autoAcceptable: true,
+      }),
+      existingRow("p-unblocked-blank-note", UNAMBIGUOUS, true, {
+        rule: "unambiguous_album",
+        autoAcceptable: true,
+        note: " \t\r\n",
+      }),
+      existingRow("p-blocked-vs-prox", UNAMBIGUOUS, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        note: "incomplete_album",
+      }),
+      existingRow("p-vis-vs-prox", VISION, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        note: "price_conflict",
+        visionScore: 4,
+      }),
+      existingRow("p-vis-vs-blocked-unamb", VISION, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        note: "incomplete_album",
+        visionScore: 4,
+        analyzedImages: 20,
+        expectedImages: 21,
+      }),
+      existingRow("p-vis-vs-unblocked-unamb", VISION, false, {
+        rule: "vision",
+        autoAcceptable: false,
+        visionScore: 4,
+      }),
+      existingRow("p-reply-vs-vis", REPLY, false, {
+        rule: "reply",
+        autoAcceptable: false,
+        note: "time_gap",
+      }),
+      existingRow(
+        "p-decided-blocked",
+        UNAMBIGUOUS,
+        false,
+        { rule: "vision", autoAcceptable: false, note: "incomplete_album" },
+        "dismissed",
+      ),
+    ],
+  });
+
+  const suggestion = (id, reason, evidence) => ({
+    sourceMessageId: "t1",
+    candidateMessageId: id,
+    candidateGroupKey: `message:${id}`,
+    candidateMediaGroupId: null,
+    sourceText: t1.textBody,
+    candidateText: null,
+    candidateMediaCount: 1,
+    reason,
+    evidence,
+  });
+
+  const visionConflict = {
+    rule: "vision",
+    confidence: 0.35,
+    autoAcceptable: false,
+    note: "price_conflict",
+    expectedImages: 20,
+    analyzedImages: 20,
+  };
+  const proxEvidence = {
+    rule: "proximity",
+    confidence: 0.4,
+    autoAcceptable: false,
+  };
+
+  const result = await mod.persistWhatsAppLinkCandidates({
+    workspaceId: "ws-1",
+    instanceName: "inst-1",
+    groupId: "g-1",
+    suggestionsByMessage: new Map([
+      [
+        "t1",
+        [
+          suggestion("p-blocked-note", VISION, visionConflict),
+          suggestion("p-blocked-auto", VISION, visionConflict),
+          suggestion("p-blocked-note-only", VISION, visionConflict),
+          suggestion("p-unblocked", VISION, visionConflict),
+          suggestion("p-unblocked-blank-note", VISION, visionConflict),
+          suggestion("p-blocked-vs-prox", PROX, {
+            ...proxEvidence,
+            note: "price_conflict",
+          }),
+          suggestion("p-vis-vs-prox", PROX, proxEvidence),
+          suggestion("p-vis-vs-blocked-unamb", UNAMBIGUOUS, {
+            rule: "vision",
+            confidence: 0.35,
+            autoAcceptable: false,
+            note: "incomplete_album",
+          }),
+          suggestion("p-vis-vs-unblocked-unamb", UNAMBIGUOUS, {
+            rule: "unambiguous_album",
+            confidence: 0.9,
+            autoAcceptable: true,
+          }),
+          suggestion("p-reply-vs-vis", VISION, visionConflict),
+          suggestion("p-decided-blocked", VISION, visionConflict),
+        ],
+      ],
+    ]),
+    messagesById,
+    decisions: new Map(),
+  });
+
+  assert.equal(result.upserted, 4);
+  assert.equal(ops.inserts.length, 1);
+  assert.deepEqual(
+    ops.inserts[0].batch
+      .map((row) => ({
+        id: row.candidateMessageId,
+        reason: row.reason,
+        note: row.evidence.note ?? null,
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    [
+      { id: "p-blocked-auto", reason: VISION, note: "price_conflict" },
+      { id: "p-blocked-note", reason: VISION, note: "price_conflict" },
+      { id: "p-blocked-note-only", reason: VISION, note: "price_conflict" },
+      { id: "p-vis-vs-unblocked-unamb", reason: UNAMBIGUOUS, note: null },
+    ],
+  );
+
+  // Confirm the upsert `setWhere` carries the matching SQL exception and guards.
+  assert.equal(ops.conflicts.length, 1);
+  const fragments = [];
+  const params = [];
+  const walk = (node) => {
+    if (!node || typeof node !== "object") {
+      params.push(node);
+      return;
+    }
+    if (Array.isArray(node.queryChunks)) {
+      for (const chunk of node.queryChunks) walk(chunk);
+    } else if (Array.isArray(node.value)) {
+      fragments.push(node.value.join(""));
+    } else {
+      params.push(node);
+    }
+  };
+  walk(ops.conflicts[0].setWhere);
+  const sqlText = fragments.join("?");
+  assert.match(sqlText, /is false/i);
+  assert.match(sqlText, /jsonb_typeof/i);
+  assert.match(sqlText, /btrim\(/i);
+  assert.ok(params.includes(VISION));
+  assert.ok(params.includes(UNAMBIGUOUS));
+  assert.ok(params.includes(" \t\r\n"));
+});
+
+test("canReplacePendingLinkCandidate preserves global ordering and handles evidence edge cases without cycles", async () => {
+  const { mod } = await loadPersistFixture();
+  const { canReplacePendingLinkCandidate } = mod;
+  const UNAMBIGUOUS = "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM";
+  const VISION = "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW";
+  const REPLY = "WHATSAPP_REPLY_REFERENCE";
+  const NAME = "WHATSAPP_PRODUCT_NAME_REFERENCE";
+  const CONT = "WHATSAPP_PRODUCT_CONTINUATION";
+  const PROX = "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR";
+  const AMBIG = "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW";
+
+  const states = [
+    { reason: REPLY, autoAcceptable: true, evidence: {} },
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: {} },
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: null } },
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: "" } },
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: true,
+      evidence: { note: " \t\r\n" },
+    },
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: { note: 123 } },
+    { reason: UNAMBIGUOUS, autoAcceptable: true, evidence: [] },
+    {
+      reason: VISION,
+      autoAcceptable: false,
+      evidence: { note: "price_conflict" },
+    },
+    { reason: UNAMBIGUOUS, autoAcceptable: false, evidence: {} },
+    {
+      reason: UNAMBIGUOUS,
+      autoAcceptable: true,
+      evidence: { note: "incomplete_album" },
+    },
+    { reason: NAME, autoAcceptable: false, evidence: {} },
+    { reason: CONT, autoAcceptable: false, evidence: {} },
+    { reason: PROX, autoAcceptable: false, evidence: {} },
+    { reason: AMBIG, autoAcceptable: false, evidence: {} },
+  ];
+
+  // Blocked unambiguous (indices 8, 9) must stay strictly below vision (7)
+  // and strictly above productName (10), while unblocked unambiguous (1..6)
+  // stays strictly above vision (7).
+  for (const unblockedIdx of [1, 2, 3, 4, 5, 6]) {
+    assert.equal(
+      canReplacePendingLinkCandidate(states[7], states[unblockedIdx]),
+      false,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[unblockedIdx], states[7]),
+      true,
+    );
+  }
+  for (const blockedIdx of [8, 9]) {
+    assert.equal(
+      canReplacePendingLinkCandidate(states[7], states[blockedIdx]),
+      true,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[blockedIdx], states[7]),
+      false,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[10], states[blockedIdx]),
+      false,
+    );
+    assert.equal(
+      canReplacePendingLinkCandidate(states[blockedIdx], states[10]),
+      true,
+    );
+  }
+  // Global chain for unblocked reasons stays intact: reply > unambiguous > vision > name > cont > prox > ambig.
+  const chain = [0, 1, 7, 10, 11, 12, 13];
+  for (let i = 0; i < chain.length; i += 1) {
+    for (let j = 0; j < chain.length; j += 1) {
+      assert.equal(
+        canReplacePendingLinkCandidate(states[chain[i]], states[chain[j]]),
+        i <= j,
+        `expected chain[${i}] vs chain[${j}] to be ${i <= j}`,
+      );
+    }
+  }
 });
