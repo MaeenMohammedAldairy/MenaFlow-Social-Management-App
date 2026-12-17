@@ -594,19 +594,39 @@ async function persistImportedMessage(
         ],
         setWhere: eq(menaWhatsAppMessages.workspaceId, workspaceId),
         set: {
-          senderId:
-            effectiveRow.senderId ?? sql`${menaWhatsAppMessages.senderId}`,
-          senderName:
-            effectiveRow.senderName ?? sql`${menaWhatsAppMessages.senderName}`,
-          fromMe: effectiveRow.fromMe || sql`${menaWhatsAppMessages.fromMe}`,
-          messageType:
-            effectiveRow.messageType === "unknown"
-              ? sql`${menaWhatsAppMessages.messageType}`
-              : effectiveRow.messageType,
-          textBody:
-            effectiveRow.textBody ?? sql`${menaWhatsAppMessages.textBody}`,
-          caption: effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
-          ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
+          ...waDelete.preserveColumnsOnDeletedWhatsAppMessage({
+            senderId:
+              effectiveRow.senderId ?? sql`${menaWhatsAppMessages.senderId}`,
+            senderName:
+              effectiveRow.senderName ?? sql`${menaWhatsAppMessages.senderName}`,
+            fromMe: effectiveRow.fromMe || sql`${menaWhatsAppMessages.fromMe}`,
+            messageType:
+              effectiveRow.messageType === "unknown"
+                ? sql`${menaWhatsAppMessages.messageType}`
+                : effectiveRow.messageType,
+            textBody:
+              effectiveRow.textBody ?? sql`${menaWhatsAppMessages.textBody}`,
+            caption: effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
+            ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
+            source: sql`CASE
+              WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive'
+              WHEN ${menaWhatsAppMessages.source} = 'webhook' AND ${effectiveRow.source} <> 'archive' THEN 'webhook'
+              ELSE ${effectiveRow.source}
+            END`,
+            providerRemoteJid:
+              effectiveRow.providerRemoteJid ??
+              sql`${menaWhatsAppMessages.providerRemoteJid}`,
+            providerRemoteJidAlt:
+              effectiveRow.providerRemoteJidAlt ??
+              sql`${menaWhatsAppMessages.providerRemoteJidAlt}`,
+            messageTimestamp:
+              explicitMessageTimestamp ??
+              sql`${menaWhatsAppMessages.messageTimestamp}`,
+            replyToRemoteId:
+              effectiveRow.replyToRemoteId ??
+              sql`${menaWhatsAppMessages.replyToRemoteId}`,
+            updatedAt: effectiveRow.updatedAt,
+          }),
           mediaGroupIsAlbum: sql`CASE
             WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN ${menaWhatsAppMessages.mediaGroupIsAlbum}
             ELSE ${menaWhatsAppMessages.mediaGroupIsAlbum} OR ${effectiveRow.mediaGroupIsAlbum}
@@ -615,24 +635,6 @@ async function persistImportedMessage(
             effectiveRow,
             PRESERVED_MEDIA_DOWNLOAD_ERRORS,
           ),
-          source: sql`CASE
-            WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive'
-            WHEN ${menaWhatsAppMessages.source} = 'webhook' AND ${effectiveRow.source} <> 'archive' THEN 'webhook'
-            ELSE ${effectiveRow.source}
-          END`,
-          providerRemoteJid:
-            effectiveRow.providerRemoteJid ??
-            sql`${menaWhatsAppMessages.providerRemoteJid}`,
-          providerRemoteJidAlt:
-            effectiveRow.providerRemoteJidAlt ??
-            sql`${menaWhatsAppMessages.providerRemoteJidAlt}`,
-          messageTimestamp:
-            explicitMessageTimestamp ??
-            sql`${menaWhatsAppMessages.messageTimestamp}`,
-          replyToRemoteId:
-            effectiveRow.replyToRemoteId ??
-            sql`${menaWhatsAppMessages.replyToRemoteId}`,
-          updatedAt: effectiveRow.updatedAt,
         },
       })
       .returning({
@@ -698,6 +700,7 @@ async function persistImportedMessage(
             eq(menaWhatsAppMessages.workspaceId, workspaceId),
             eq(menaWhatsAppMessages.instanceName, instanceName),
             eq(menaWhatsAppMessages.groupId, groupId),
+            ne(menaWhatsAppMessages.messageStatus, "deleted"),
             // Do not overwrite another confirmed parent identity on replay.
             or(
               isNull(menaWhatsAppMessages.mediaGroupSource),

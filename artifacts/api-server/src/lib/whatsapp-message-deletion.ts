@@ -1,4 +1,14 @@
-import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  ne,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import {
   db,
   menaWhatsAppMessageMedia,
@@ -231,6 +241,51 @@ export function buildWhatsAppMessageUpsertMediaSet(
   };
 }
 
+type WhatsAppMessageColumnKey = keyof typeof menaWhatsAppMessages.$inferInsert;
+
+function isDrizzleSqlWrapper(value: unknown): value is SQL {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "getSQL" in value &&
+    typeof (value as { getSQL?: unknown }).getSQL === "function"
+  );
+}
+
+/**
+ * Guards `onConflictDoUpdate` column assignments so rows already marked
+ * `deleted` retain their persisted text, album, sender, and metadata columns
+ * when a stale or replayed delivery arrives (without adding `setWhere`, which
+ * would suppress PostgreSQL `RETURNING`).
+ */
+export function preserveColumnsOnDeletedWhatsAppMessage<
+  T extends Partial<Record<WhatsAppMessageColumnKey, unknown>>,
+>(fields: T): { [K in keyof T]: SQL } {
+  const tableColumns = menaWhatsAppMessages as unknown as Record<
+    string,
+    AnyColumn | undefined
+  >;
+  const guarded: Record<string, SQL> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const column = tableColumns[key];
+    if (!column) {
+      throw new Error(
+        `Unknown menaWhatsAppMessages column in upsert guard: ${key}`,
+      );
+    }
+    const nextValue =
+      isDrizzleSqlWrapper(value) || typeof sql.param !== "function"
+        ? value
+        : sql.param(value, column);
+    guarded[key] = sql`CASE
+      WHEN ${menaWhatsAppMessages.messageStatus} = 'deleted' THEN ${column}
+      ELSE ${nextValue}
+    END`;
+  }
+  return guarded as { [K in keyof T]: SQL };
+}
+
 function enqueueDeleteRequeue(
   batch: WhatsAppDeleteRequeueBatch,
   workspaceId: string,
@@ -419,7 +474,7 @@ export async function markWhatsAppGroupMessagesDeleted(
         .map((id) => nonEmptyId(id))
         .filter((id): id is string => id !== null),
     ),
-  ];
+  ].sort();
   if (uniqueRemoteIds.length === 0) {
     return {
       requested: 0,
@@ -431,7 +486,6 @@ export async function markWhatsAppGroupMessagesDeleted(
     };
   }
 
-  const client = input.dbClient ?? db;
   const log = input.log ?? logger;
   const now = input.now ?? new Date();
 
@@ -455,98 +509,153 @@ export async function markWhatsAppGroupMessagesDeleted(
     updatedAt: now,
   };
 
-  const newlyDeletedRows = await client
-    .update(menaWhatsAppMessages)
-    .set({
-      messageStatus: "deleted",
-      ...clearPendingMediaFields,
-    })
-    .where(
-      and(
-        eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-        eq(menaWhatsAppMessages.instanceName, input.instanceName),
-        eq(menaWhatsAppMessages.groupId, input.groupId),
-        inArray(menaWhatsAppMessages.remoteMessageId, uniqueRemoteIds),
-        ne(menaWhatsAppMessages.messageStatus, "deleted"),
-      ),
-    )
-    .returning({
-      id: menaWhatsAppMessages.id,
-      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-    });
-
-  const markedDeletedIds = newlyDeletedRows.map((row) => row.id);
-  const newlyDeletedRemoteIds = new Set(
-    newlyDeletedRows.map((row) => row.remoteMessageId),
-  );
-  const remainingRemoteIds = uniqueRemoteIds.filter(
-    (remoteId) => !newlyDeletedRemoteIds.has(remoteId),
-  );
-
-  let alreadyDeletedIds: string[] = [];
-  let unmatchedRemoteMessageIds: string[] = [];
-  if (remainingRemoteIds.length > 0) {
-    const alreadyDeletedRows = await client
-      .select({
-        id: menaWhatsAppMessages.id,
-        remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+  type DeleteDbClient = Pick<typeof db, "select" | "update">;
+  const applyDeletion = async (client: DeleteDbClient) => {
+    const newlyDeletedRows = await client
+      .update(menaWhatsAppMessages)
+      .set({
+        messageStatus: "deleted",
+        ...clearPendingMediaFields,
       })
-      .from(menaWhatsAppMessages)
       .where(
         and(
           eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
           eq(menaWhatsAppMessages.instanceName, input.instanceName),
           eq(menaWhatsAppMessages.groupId, input.groupId),
-          inArray(menaWhatsAppMessages.remoteMessageId, remainingRemoteIds),
-          eq(menaWhatsAppMessages.messageStatus, "deleted"),
+          inArray(menaWhatsAppMessages.remoteMessageId, uniqueRemoteIds),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
         ),
-      );
-    alreadyDeletedIds = alreadyDeletedRows.map((row) => row.id);
-    const alreadyDeletedRemoteIds = new Set(
-      alreadyDeletedRows.map((row) => row.remoteMessageId),
+      )
+      .returning({
+        id: menaWhatsAppMessages.id,
+        remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+        mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+      });
+
+    const markedDeletedIds = newlyDeletedRows.map((row) => row.id);
+    const newlyDeletedRemoteIds = new Set(
+      newlyDeletedRows.map((row) => row.remoteMessageId),
     );
-    unmatchedRemoteMessageIds = remainingRemoteIds.filter(
-      (remoteId) => !alreadyDeletedRemoteIds.has(remoteId),
+    const remainingRemoteIds = uniqueRemoteIds.filter(
+      (remoteId) => !newlyDeletedRemoteIds.has(remoteId),
     );
-    if (unmatchedRemoteMessageIds.length > 0) {
-      log.warn(
-        {
-          workspaceId: input.workspaceId,
-          instanceName: input.instanceName,
-          groupId: input.groupId,
-          groupJid: input.groupJid,
-          source: input.source,
-          unmatchedCount: unmatchedRemoteMessageIds.length,
-          unmatchedRemoteMessageIds,
-        },
-        "WHATSAPP_DELETE_TARGET_NOT_FOUND",
-      );
-    }
-    if (alreadyDeletedIds.length > 0) {
-      // Sweep any leftover pending media/payload without requeuing bundles,
-      // since these rows were already in `deleted` prior to this call.
-      await client
-        .update(menaWhatsAppMessages)
-        .set(clearPendingMediaFields)
+
+    let alreadyDeletedIds: string[] = [];
+    let unmatchedRemoteMessageIds: string[] = [];
+    if (remainingRemoteIds.length > 0) {
+      const alreadyDeletedRows = await client
+        .select({
+          id: menaWhatsAppMessages.id,
+          remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+        })
+        .from(menaWhatsAppMessages)
         .where(
           and(
             eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
             eq(menaWhatsAppMessages.instanceName, input.instanceName),
             eq(menaWhatsAppMessages.groupId, input.groupId),
-            inArray(menaWhatsAppMessages.id, alreadyDeletedIds),
+            inArray(menaWhatsAppMessages.remoteMessageId, remainingRemoteIds),
             eq(menaWhatsAppMessages.messageStatus, "deleted"),
-            or(
-              eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
-              isNotNull(menaWhatsAppMessages.sourceMediaPayload),
-            ),
           ),
         );
+      alreadyDeletedIds = alreadyDeletedRows.map((row) => row.id);
+      const alreadyDeletedRemoteIds = new Set(
+        alreadyDeletedRows.map((row) => row.remoteMessageId),
+      );
+      unmatchedRemoteMessageIds = remainingRemoteIds.filter(
+        (remoteId) => !alreadyDeletedRemoteIds.has(remoteId),
+      );
+      if (unmatchedRemoteMessageIds.length > 0) {
+        log.warn(
+          {
+            workspaceId: input.workspaceId,
+            instanceName: input.instanceName,
+            groupId: input.groupId,
+            groupJid: input.groupJid,
+            source: input.source,
+            unmatchedCount: unmatchedRemoteMessageIds.length,
+            unmatchedRemoteMessageIds,
+          },
+          "WHATSAPP_DELETE_TARGET_NOT_FOUND",
+        );
+      }
+      if (alreadyDeletedIds.length > 0) {
+        // Sweep any leftover pending media/payload without requeuing bundles,
+        // since these rows were already in `deleted` prior to this call.
+        await client
+          .update(menaWhatsAppMessages)
+          .set(clearPendingMediaFields)
+          .where(
+            and(
+              eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+              eq(menaWhatsAppMessages.instanceName, input.instanceName),
+              eq(menaWhatsAppMessages.groupId, input.groupId),
+              inArray(menaWhatsAppMessages.id, alreadyDeletedIds),
+              eq(menaWhatsAppMessages.messageStatus, "deleted"),
+              or(
+                eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
+                isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+              ),
+            ),
+          );
+      }
     }
-  }
 
-  const matchedIds = [...markedDeletedIds, ...alreadyDeletedIds];
-  if (matchedIds.length === 0) {
+    const matchedIds = [...markedDeletedIds, ...alreadyDeletedIds];
+    if (matchedIds.length === 0) {
+      return {
+        newlyDeletedRows,
+        markedDeletedIds: [] as string[],
+        alreadyDeletedIds: [] as string[],
+        cleanedMediaMessageIds: [] as string[],
+        unmatchedRemoteMessageIds,
+      };
+    }
+
+    const cleanedMediaRows = await client
+      .update(menaWhatsAppMessageMedia)
+      .set({
+        downloadStatus: "not_required",
+        nextAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
+          eq(menaWhatsAppMessageMedia.instanceName, input.instanceName),
+          inArray(menaWhatsAppMessageMedia.messageId, matchedIds),
+          eq(menaWhatsAppMessageMedia.downloadStatus, "pending"),
+        ),
+      )
+      .returning({ messageId: menaWhatsAppMessageMedia.messageId });
+
+    return {
+      newlyDeletedRows,
+      markedDeletedIds,
+      alreadyDeletedIds,
+      cleanedMediaMessageIds: [
+        ...new Set(cleanedMediaRows.map((row) => row.messageId)),
+      ],
+      unmatchedRemoteMessageIds,
+    };
+  };
+
+  // Run message-delete and pending-media cleanup inside a single transaction
+  // when using the live `db` handle so no reader or media worker can observe a
+  // deleted message whose pending child media row has not been neutralized yet.
+  // Requeue stays outside the transaction so consumers read committed state.
+  const {
+    newlyDeletedRows,
+    markedDeletedIds,
+    alreadyDeletedIds,
+    cleanedMediaMessageIds,
+    unmatchedRemoteMessageIds,
+  } =
+    !input.dbClient && typeof db.transaction === "function"
+      ? await db.transaction((tx) => applyDeletion(tx as DeleteDbClient))
+      : await applyDeletion((input.dbClient ?? db) as DeleteDbClient);
+
+  if (markedDeletedIds.length === 0 && alreadyDeletedIds.length === 0) {
     return {
       requested: uniqueRemoteIds.length,
       markedDeletedIds: [],
@@ -556,27 +665,6 @@ export async function markWhatsAppGroupMessagesDeleted(
       requeuedCount: 0,
     };
   }
-
-  const cleanedMediaRows = await client
-    .update(menaWhatsAppMessageMedia)
-    .set({
-      downloadStatus: "not_required",
-      nextAttemptAt: null,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
-        eq(menaWhatsAppMessageMedia.instanceName, input.instanceName),
-        inArray(menaWhatsAppMessageMedia.messageId, matchedIds),
-        eq(menaWhatsAppMessageMedia.downloadStatus, "pending"),
-      ),
-    )
-    .returning({ messageId: menaWhatsAppMessageMedia.messageId });
-
-  const cleanedMediaMessageIds = [
-    ...new Set(cleanedMediaRows.map((row) => row.messageId)),
-  ];
 
   // Only rows returned as actually transitioned to `deleted` trigger requeue.
   const localBatch = input.pendingRequeue ?? createWhatsAppDeleteRequeueBatch();
