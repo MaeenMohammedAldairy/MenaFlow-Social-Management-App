@@ -43,11 +43,9 @@ const GROUP_JID = "120363000000000001@g.us";
  * `node --test`, so the bundle is the faithful production-shaped subject under
  * test; `@workspace/db` stays external and is mocked to the isolated schema.
  */
-async function bundleWhatsAppSync() {
+async function bundleModule(entryRelative, outputName) {
   const result = await build({
-    entryPoints: [
-      path.join(REPO_ROOT, "artifacts/api-server/src/lib/whatsapp-sync.ts"),
-    ],
+    entryPoints: [path.join(REPO_ROOT, entryRelative)],
     bundle: true,
     packages: "external",
     platform: "node",
@@ -59,10 +57,16 @@ async function bundleWhatsAppSync() {
   const tempDir = await mkdtemp(
     path.join(REPO_ROOT, "artifacts/api-server/.test-bundle-"),
   );
-  const file = path.join(tempDir, "whatsapp-sync.mjs");
+  const file = path.join(tempDir, outputName);
   await writeFile(file, result.outputFiles[0].text);
   return { file, tempDir };
 }
+
+const bundleWhatsAppSync = () =>
+  bundleModule(
+    "artifacts/api-server/src/lib/whatsapp-sync.ts",
+    "whatsapp-sync.mjs",
+  );
 
 async function setupIsolatedSchema() {
   const schemaName = `group_tristate_${randomUUID().replaceAll("-", "")}`;
@@ -101,8 +105,10 @@ test(
     const { file: syncBundleFile, tempDir: syncBundleDir } =
       await bundleWhatsAppSync();
     try {
+      // Cache-busted so each test links its own module instance to ITS mocked
+      // @workspace/db — an earlier instance would keep the previous test's pool.
       const { ensureWhatsAppGroupJidIdentity } =
-        await import("./whatsapp-group-identity.ts");
+        await import("./whatsapp-group-identity.ts?run=t1");
       const { saveWhatsAppGroupSelections } =
         await import("./whatsapp-group-selection-save.ts");
       const { processAcceptedWhatsAppWebhookEvent } = await import(
@@ -396,6 +402,248 @@ test(
       );
       assert.equal(eventCount.rows[0].n, 5, "re-run adds no audit noise");
     } finally {
+      await pool.end();
+      await admin.end();
+    }
+  },
+);
+
+test(
+  "B1b: explicit transitions are audited and actor-gated, and the claim gate holds S8 for discovered/rejected groups",
+  pgTestOptions({ timeout: 60_000 }),
+  async () => {
+    const { admin, pool } = await setupIsolatedSchema();
+    const mockDb = mock.module("@workspace/db", {
+      namedExports: {
+        ...schemaIndexNs,
+        db: drizzle(pool),
+        pool,
+      },
+    });
+    const { file: syncBundleFile, tempDir: syncBundleDir } =
+      await bundleWhatsAppSync();
+    const { file: extractionBundleFile, tempDir: extractionBundleDir } =
+      await bundleModule(
+        "artifacts/api-server/src/lib/whatsapp-product-extraction.ts",
+        "whatsapp-product-extraction.mjs",
+      );
+    try {
+      // Cache-busted: a shared instance with test 1 would carry its closed pool.
+      const { ensureWhatsAppGroupJidIdentity, setWhatsAppGroupStatus } =
+        await import("./whatsapp-group-identity.ts?run=t3");
+      const { processAcceptedWhatsAppWebhookEvent } = await import(
+        pathToFileURL(syncBundleFile).href
+      );
+      const { claimNextWhatsAppProductExtractionJobs } = await import(
+        pathToFileURL(extractionBundleFile).href
+      );
+
+      const deliver = (groupJid, remoteId) =>
+        processAcceptedWhatsAppWebhookEvent({
+          event: "messages.upsert",
+          instance: "inst-1",
+          data: {
+            key: {
+              remoteJid: groupJid,
+              fromMe: false,
+              id: remoteId,
+              participant: "966500000001@s.whatsapp.net",
+            },
+            messageTimestamp: Math.floor(Date.now() / 1000),
+            message: { conversation: "منتج جديد بسعر ممتاز" },
+          },
+        });
+
+      // ---- 1. Transition lifecycle + actor gate --------------------------
+      const GROUP_A = "120363000000000002@g.us";
+      const a = await ensureWhatsAppGroupJidIdentity({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: GROUP_A,
+      });
+      assert.equal(a.status, "discovered");
+
+      const rejected = await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_A,
+        toStatus: "rejected",
+        changedBy: "user:owner",
+        reason: "not_my_group",
+      });
+      assert.deepEqual(rejected, {
+        changed: true,
+        fromStatus: "discovered",
+        toStatus: "rejected",
+      });
+
+      const reopened = await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_A,
+        toStatus: "discovered",
+        changedBy: "user:owner",
+        reason: "reconsidered",
+      });
+      assert.equal(reopened.changed, true);
+      assert.equal(reopened.fromStatus, "rejected");
+
+      await assert.rejects(
+        setWhatsAppGroupStatus({
+          workspaceId: "ws",
+          instanceName: "inst-1",
+          groupJid: GROUP_A,
+          toStatus: "verified",
+          changedBy: "system:webhook",
+        }),
+        /WHATSAPP_GROUP_VERIFY_REQUIRES_USER_ACTOR/,
+        "no path may verify a group without a user actor",
+      );
+
+      const verified = await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_A,
+        toStatus: "verified",
+        changedBy: "user:owner",
+      });
+      assert.equal(verified.changed, true);
+
+      const noop = await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_A,
+        toStatus: "verified",
+        changedBy: "user:owner",
+      });
+      assert.equal(noop.changed, false, "same-state writes are no-ops");
+
+      await assert.rejects(
+        setWhatsAppGroupStatus({
+          workspaceId: "ws",
+          instanceName: "inst-1",
+          groupJid: "999999999999999999@g.us",
+          toStatus: "rejected",
+          changedBy: "user:owner",
+        }),
+        /WHATSAPP_GROUP_JID_NOT_FOUND/,
+      );
+
+      const audit = await pool.query(
+        `SELECT from_status, to_status, changed_by, reason
+         FROM mena_whatsapp_group_status_events WHERE group_jid = $1
+         ORDER BY created_at`,
+        [GROUP_A],
+      );
+      assert.deepEqual(
+        audit.rows.map((row) => row.to_status),
+        ["discovered", "rejected", "discovered", "verified"],
+        "registration + three transitions, each audited exactly once",
+      );
+      assert.equal(audit.rows[1].from_status, "discovered");
+      assert.equal(audit.rows[1].reason, "not_my_group");
+
+      // ---- 2. S8 claim gate: discovered never reaches the model ---------
+      const GROUP_B = "120363000000000003@g.us";
+      await ensureWhatsAppGroupJidIdentity({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: GROUP_B,
+      });
+      await deliver(GROUP_B, "MSG-B");
+      const jobsB = await pool.query(
+        `SELECT count(*)::int AS n FROM mena_whatsapp_product_extraction_jobs`,
+      );
+      assert.equal(jobsB.rows[0].n, 0, "S8: discovered enqueues nothing");
+      const messageB = await pool.query(
+        `SELECT id FROM mena_whatsapp_messages WHERE remote_message_id = 'MSG-B'`,
+      );
+      // A job that predates the gate (or was enqueued before the group lost
+      // its trust) must be held back at claim time.
+      await pool.query(
+        `INSERT INTO mena_whatsapp_product_extraction_jobs (
+           id, owner_id, workspace_id, message_id, idempotency_key,
+           status, stage, attempts, next_run_at, created_at, updated_at
+         ) VALUES ('claim-b', 'owner', 'ws', $1, 'claim-b',
+                   'pending', 'received', 0, now(), now(), now())`,
+        [messageB.rows[0].id],
+      );
+      assert.deepEqual(
+        await claimNextWhatsAppProductExtractionJobs(),
+        [],
+        "S8: a discovered group's job is never claimed",
+      );
+      const heldB = await pool.query(
+        `SELECT status, attempts FROM mena_whatsapp_product_extraction_jobs WHERE id = 'claim-b'`,
+      );
+      assert.equal(heldB.rows[0].status, "pending");
+      assert.equal(heldB.rows[0].attempts, 0, "held jobs do not burn attempts");
+
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_B,
+        toStatus: "verified",
+        changedBy: "user:owner",
+      });
+      const claimedB = await claimNextWhatsAppProductExtractionJobs();
+      assert.equal(claimedB.length, 1, "verification releases the held job");
+      assert.equal(claimedB[0].id, "claim-b");
+      assert.equal(claimedB[0].status, "processing");
+
+      // ---- 3. S8 claim gate: rejection freezes already-enqueued work ----
+      const GROUP_C = "120363000000000004@g.us";
+      await ensureWhatsAppGroupJidIdentity({
+        workspaceId: "ws",
+        ownerId: "owner",
+        instanceName: "inst-1",
+        groupJid: GROUP_C,
+      });
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_C,
+        toStatus: "verified",
+        changedBy: "user:owner",
+      });
+      await deliver(GROUP_C, "MSG-C");
+      const jobsC = await pool.query(
+        `SELECT count(*)::int AS n FROM mena_whatsapp_product_extraction_jobs WHERE id LIKE 'selection-backfill:%' OR id LIKE 'claim-%' OR message_id = (SELECT id FROM mena_whatsapp_messages WHERE remote_message_id = 'MSG-C')`,
+      );
+      assert.ok(jobsC.rows[0].n >= 1, "verified group enqueues its work");
+
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_C,
+        toStatus: "rejected",
+        changedBy: "user:owner",
+        reason: "rejected_by_merchant",
+      });
+      assert.deepEqual(
+        await claimNextWhatsAppProductExtractionJobs(),
+        [],
+        "S8: rejecting a group freezes its already-enqueued jobs",
+      );
+
+      await setWhatsAppGroupStatus({
+        workspaceId: "ws",
+        instanceName: "inst-1",
+        groupJid: GROUP_C,
+        toStatus: "discovered",
+        changedBy: "user:owner",
+      });
+      assert.deepEqual(
+        await claimNextWhatsAppProductExtractionJobs(),
+        [],
+        "S8: re-open to discovered keeps the freeze (only verified releases)",
+      );
+    } finally {
+      mockDb.restore();
+      await rm(syncBundleDir, { recursive: true, force: true });
+      await rm(extractionBundleDir, { recursive: true, force: true });
       await pool.end();
       await admin.end();
     }

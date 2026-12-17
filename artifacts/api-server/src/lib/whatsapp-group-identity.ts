@@ -357,3 +357,88 @@ export async function ensureWhatsAppGroupJidIdentity(input: {
     return { groupId, groupJid, status: "discovered" as const };
   });
 }
+
+/**
+ * M1 explicit trust transition (B1b). Every call is audited by the database
+ * trigger; this function only validates the edge and the actor.
+ *
+ * Invariants encoded here (approved M1 decision, 2026-12-17):
+ * - **No automatic verification, ever**: moving TO `verified` requires a
+ *   `user:<id>` actor. The one grandfathering exception lives in the migration
+ *   itself, not in application code.
+ * - Rejection and re-open are explicit merchant/policy acts; nothing in the
+ *   webhook path calls this function.
+ * - Same-state writes are no-ops (no audit noise).
+ *
+ * `verified → rejected` is allowed as the natural merchant act of withdrawing a
+ * group the same way `discovered → rejected` is; the approved transition table
+ * lists it as the pair of the re-open edge.
+ */
+export async function setWhatsAppGroupStatus(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupJid: string;
+  toStatus: WhatsAppGroupStatus;
+  /** `user:<id>` for merchant acts; `system:<source>` for policy-driven ones. */
+  changedBy: string;
+  reason?: string | null;
+}): Promise<{
+  changed: boolean;
+  fromStatus: WhatsAppGroupStatus | null;
+  toStatus: WhatsAppGroupStatus;
+}> {
+  if (input.toStatus === "verified" && !input.changedBy.startsWith("user:")) {
+    throw new Error("WHATSAPP_GROUP_VERIFY_REQUIRES_USER_ACTOR");
+  }
+  return db.transaction(async (transaction) => {
+    await transaction.execute(sql`
+      SELECT pg_advisory_xact_lock(
+        hashtextextended(${`whatsapp-group-directory:${input.workspaceId}:${input.instanceName}`}, 0)
+      )
+    `);
+    const [current] = await transaction
+      .select({ status: menaWhatsAppGroupJids.status })
+      .from(menaWhatsAppGroupJids)
+      .where(
+        and(
+          eq(menaWhatsAppGroupJids.workspaceId, input.workspaceId),
+          eq(menaWhatsAppGroupJids.instanceName, input.instanceName),
+          eq(menaWhatsAppGroupJids.groupJid, input.groupJid),
+        ),
+      )
+      .limit(1);
+    if (!current) throw new Error("WHATSAPP_GROUP_JID_NOT_FOUND");
+    if (current.status === input.toStatus) {
+      return {
+        changed: false,
+        fromStatus: current.status,
+        toStatus: current.status,
+      };
+    }
+    // Under the advisory lock the read above is authoritative; the WHERE guard
+    // on the old status keeps the audit transition honest even if the lock is
+    // ever bypassed.
+    await transaction
+      .update(menaWhatsAppGroupJids)
+      .set({
+        status: input.toStatus,
+        statusChangedAt: new Date(),
+        statusChangedBy: input.changedBy,
+        statusReason: input.reason ?? null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(menaWhatsAppGroupJids.workspaceId, input.workspaceId),
+          eq(menaWhatsAppGroupJids.instanceName, input.instanceName),
+          eq(menaWhatsAppGroupJids.groupJid, input.groupJid),
+          eq(menaWhatsAppGroupJids.status, current.status),
+        ),
+      );
+    return {
+      changed: true,
+      fromStatus: current.status,
+      toStatus: input.toStatus,
+    };
+  });
+}

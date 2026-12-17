@@ -200,9 +200,13 @@ test("every reason code is one the database will accept", () => {
 
 test("the claim query asks the taxonomy instead of naming pending", () => {
   const source = read("./whatsapp-product-extraction.ts");
+  // The claim block lives in `claimNextWhatsAppProductExtractionJobs` since the
+  // M1 trust gate made the claim boundary testable; the anchors follow it.
   const claim = source.slice(
-    source.indexOf("const jobs = await db.transaction"),
-    source.indexOf("for (const job of jobs)"),
+    source.indexOf(
+      "export async function claimNextWhatsAppProductExtractionJobs",
+    ),
+    source.indexOf("let productQueueRunning"),
   );
   assert.ok(claim.length > 80, "the claim block moved; update this guard");
   assert.match(claim, /CLAIMABLE_JOB_STATUSES/);
@@ -226,8 +230,10 @@ test("a re-check never starves fresh work", () => {
 
   const source = read("./whatsapp-product-extraction.ts");
   const claim = source.slice(
-    source.indexOf("const jobs = await db.transaction"),
-    source.indexOf("for (const job of jobs)"),
+    source.indexOf(
+      "export async function claimNextWhatsAppProductExtractionJobs",
+    ),
+    source.indexOf("let productQueueRunning"),
   );
   assert.match(claim, /orderBy\(/);
   assert.match(
