@@ -177,22 +177,38 @@ test(
       const msg2 = `msg-2-${randomUUID()}`;
 
       await t.test(
-        "1. H4-a / P3-H2 (Expand): old and new unique indexes coexist, migrations are idempotent, old+new ON CONFLICT work, and same-owner cross-workspace remains blocked until Contract",
+        "1. H4-a / P3-H2 (Contract): legacy owner-scoped unique indexes are dropped, 5 workspace-scoped indexes remain, migrations are idempotent, legacy ON CONFLICT fails with 42P10, and same-owner cross-workspace coexists",
         async () => {
-          const allTenIndexes = [
-            // Five legacy owner-scoped indexes (kept during Expand)
+          const legacyIndexes = [
             "mena_whatsapp_sync_states_owner_instance_group_key",
             "mena_whatsapp_messages_owner_instance_group_remote_id_key",
             "mena_whatsapp_messages_owner_instance_group_id_remote_id_key",
             "mena_whatsapp_message_media_unique_key",
             "mena_whatsapp_message_media_group_id_unique_key",
-            // Five new workspace-scoped indexes (added by Expand)
+          ];
+          const newIndexes = [
             "mena_whatsapp_sync_states_workspace_instance_group_jid_key",
             "mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
             "mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
             "mena_whatsapp_message_media_ws_inst_jid_msg_idx_type_key",
             "mena_whatsapp_message_media_ws_inst_gid_msg_idx_type_key",
           ];
+          const legacyRows = (
+            await pool.query(
+              `SELECT i.relname AS name
+               FROM pg_index ix
+               JOIN pg_class i ON i.oid = ix.indexrelid
+               JOIN pg_class t ON t.oid = ix.indrelid
+               JOIN pg_namespace n ON n.oid = t.relnamespace
+               WHERE n.nspname = $1 AND i.relname = ANY($2::text[])`,
+              [schemaName, legacyIndexes],
+            )
+          ).rows;
+          assert.equal(
+            legacyRows.length,
+            0,
+            `all 5 legacy owner-scoped indexes must be dropped (found: ${legacyRows.map((r) => r.name).join(", ")})`,
+          );
           const idxRows = (
             await pool.query(
               `SELECT i.relname AS name, ix.indisunique, ix.indisvalid, ix.indisready, ix.indpred IS NULL AS non_partial
@@ -201,13 +217,13 @@ test(
                JOIN pg_class t ON t.oid = ix.indrelid
                JOIN pg_namespace n ON n.oid = t.relnamespace
                WHERE n.nspname = $1 AND i.relname = ANY($2::text[])`,
-              [schemaName, allTenIndexes],
+              [schemaName, newIndexes],
             )
           ).rows;
           assert.equal(
             idxRows.length,
-            10,
-            "all 5 legacy + 5 new indexes exist",
+            5,
+            "all 5 workspace-scoped unique indexes exist",
           );
           for (const row of idxRows) {
             assert.equal(row.indisunique, true, `${row.name} must be unique`);
@@ -220,12 +236,14 @@ test(
             );
           }
 
-          // Re-running H4-a, H4-b, and H4-c migrations in the same schema must succeed cleanly.
+          // Re-running H4-a (Expand + Contract), H4-b, and H4-c migrations in
+          // the same schema must succeed cleanly and keep legacy indexes absent.
           await admin.query(`SET search_path TO "${schemaName}", public`);
           for (const file of [
             "20261216000100_whatsapp_shared_instance_unique_indexes.sql",
             "20261216000200_whatsapp_message_media_constraints.sql",
             "20261216000300_whatsapp_direct_delete_status_checks.sql",
+            "20261216000400_whatsapp_drop_legacy_owner_unique_indexes.sql",
           ]) {
             const raw = readFileSync(
               path.join(REPO_ROOT, "supabase/migrations", file),
@@ -239,7 +257,8 @@ test(
           }
           await admin.query("SET search_path TO public");
 
-          // Verify sync_state creation on ws1 (actual ensureSyncState path).
+          // Verify sync_state creation succeeds for BOTH workspaces owned by the
+          // same user sharing the same instance and group_jid (actual ensureSyncState path).
           const s1 = await mod.ensureSyncState(
             ws1,
             sharedInstance,
@@ -248,19 +267,20 @@ test(
           );
           assert.equal(s1.workspaceId, ws1);
 
-          // During Expand, same-owner second workspace on the same shared instance
-          // & group_jid is still blocked by the legacy owner-scoped unique index.
-          await assert.rejects(
-            () =>
-              mod.ensureSyncState(ws2, sharedInstance, sharedGroupJid, grp2),
-            /WHATSAPP_SYNC_STATE_CREATE_FAILED/,
+          const s2 = await mod.ensureSyncState(
+            ws2,
+            sharedInstance,
+            sharedGroupJid,
+            grp2,
           );
+          assert.notEqual(s1.id, s2.id);
+          assert.equal(s2.workspaceId, ws2);
 
-          // Insert msg1 in ws1, then verify BOTH the legacy ON CONFLICT target
-          // (owner_id, instance_name, group_id, remote_message_id) and the new
-          // target (workspace_id, instance_name, group_id, remote_message_id —
-          // matching whatsapp-sync.ts:590; note this runs the SQL directly rather
-          // than calling persistImportedMessage) succeed without SQLSTATE 42P10.
+          // Insert msg1 in ws1, then verify the legacy ON CONFLICT target
+          // (owner_id, instance_name, group_id, remote_message_id) fails with
+          // SQLSTATE 42P10 while the workspace-scoped target (matching
+          // whatsapp-sync.ts:590; note this runs the SQL directly rather than
+          // calling persistImportedMessage) succeeds.
           const sharedRemoteId = "REM-SHARED-001";
           await db.insert(schema.menaWhatsAppMessages).values({
             id: msg1,
@@ -276,33 +296,37 @@ test(
             messageStatus: "received",
           });
 
-          // Legacy ON CONFLICT target (previous release).
-          await db
-            .insert(schema.menaWhatsAppMessages)
-            .values({
-              id: `msg-dup-old-${randomUUID()}`,
-              ownerId: sharedOwner,
-              workspaceId: ws1,
-              instanceName: sharedInstance,
-              groupId: grp1,
-              groupJid: sharedGroupJid,
-              remoteMessageId: sharedRemoteId,
-              messageType: "image",
-              textBody: "ws1-v-legacy",
-              mediaDownloadStatus: "pending",
-              messageStatus: "received",
-            })
-            .onConflictDoUpdate({
-              target: [
-                schema.menaWhatsAppMessages.ownerId,
-                schema.menaWhatsAppMessages.instanceName,
-                schema.menaWhatsAppMessages.groupId,
-                schema.menaWhatsAppMessages.remoteMessageId,
-              ],
-              set: { textBody: "ws1-v-legacy" },
-            });
+          // Legacy ON CONFLICT target must fail with 42P10 after Contract.
+          await assert.rejects(
+            () =>
+              db
+                .insert(schema.menaWhatsAppMessages)
+                .values({
+                  id: `msg-dup-old-${randomUUID()}`,
+                  ownerId: sharedOwner,
+                  workspaceId: ws1,
+                  instanceName: sharedInstance,
+                  groupId: grp1,
+                  groupJid: sharedGroupJid,
+                  remoteMessageId: sharedRemoteId,
+                  messageType: "image",
+                  textBody: "ws1-v-legacy",
+                  mediaDownloadStatus: "pending",
+                  messageStatus: "received",
+                })
+                .onConflictDoUpdate({
+                  target: [
+                    schema.menaWhatsAppMessages.ownerId,
+                    schema.menaWhatsAppMessages.instanceName,
+                    schema.menaWhatsAppMessages.groupId,
+                    schema.menaWhatsAppMessages.remoteMessageId,
+                  ],
+                  set: { textBody: "ws1-v-legacy" },
+                }),
+            (err) => err?.code === "42P10" || err?.cause?.code === "42P10",
+          );
 
-          // New ON CONFLICT target (upcoming release).
+          // Workspace-scoped ON CONFLICT target succeeds.
           await db
             .insert(schema.menaWhatsAppMessages)
             .values({
@@ -328,50 +352,16 @@ test(
               set: { textBody: "ws1-v2" },
             });
 
-          const afterCoexist = (
+          const afterUpsert = (
             await pool.query(
               "SELECT text_body FROM mena_whatsapp_messages WHERE id = $1",
               [msg1],
             )
           ).rows[0];
-          assert.equal(afterCoexist.text_body, "ws1-v2");
+          assert.equal(afterUpsert.text_body, "ws1-v2");
 
           // Same-owner cross-workspace insert with the same remote_message_id and
-          // group_jid still fails with 23505 until Contract drops legacy indexes.
-          await assert.rejects(
-            () =>
-              pool.query(
-                `INSERT INTO mena_whatsapp_messages
-                 (id, owner_id, workspace_id, instance_name, group_jid, group_id, remote_message_id, message_type)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'image')`,
-                [
-                  `msg-expand-blocked-${randomUUID()}`,
-                  sharedOwner,
-                  ws2,
-                  sharedInstance,
-                  sharedGroupJid,
-                  grp2,
-                  sharedRemoteId,
-                ],
-              ),
-            (err) => err?.code === "23505",
-          );
-
-          // Simulate Contract inside this disposable test schema ONLY (no Contract
-          // migration file exists yet) to verify full post-Contract coexistence.
-          for (const legacyIdx of allTenIndexes.slice(0, 5)) {
-            await pool.query(`DROP INDEX "${schemaName}"."${legacyIdx}"`);
-          }
-
-          const s2 = await mod.ensureSyncState(
-            ws2,
-            sharedInstance,
-            sharedGroupJid,
-            grp2,
-          );
-          assert.notEqual(s1.id, s2.id);
-          assert.equal(s2.workspaceId, ws2);
-
+          // group_jid now succeeds directly without any manual DROP INDEX.
           await db.insert(schema.menaWhatsAppMessages).values({
             id: msg2,
             ownerId: sharedOwner,
