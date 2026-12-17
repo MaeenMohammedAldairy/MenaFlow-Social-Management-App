@@ -47,6 +47,8 @@ export type WhatsAppSuggestionContextSource = {
   mediaGroupId: string | null;
   mediaGroupSource: string | null;
   mediaGroupExpectedCount?: number | null;
+  messageType?: string | null;
+  mediaDownloadStatus?: string | null;
   messageTimestamp: Date | null;
   createdAt: Date;
 };
@@ -107,6 +109,8 @@ export function toWhatsAppSuggestionMessage(
     mediaGroupId: message.mediaGroupId,
     mediaGroupSource: message.mediaGroupSource,
     mediaGroupExpectedCount: message.mediaGroupExpectedCount,
+    messageType: message.messageType ?? null,
+    mediaDownloadStatus: message.mediaDownloadStatus ?? null,
     messageTimestamp: message.messageTimestamp?.toISOString() ?? null,
     createdAt: message.createdAt.toISOString(),
     replyToRemoteId: message.replyToRemoteId,
@@ -137,6 +141,8 @@ export const SUGGESTION_CONTEXT_PROJECTION = {
   mediaGroupId: menaWhatsAppMessages.mediaGroupId,
   mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
   mediaGroupExpectedCount: menaWhatsAppMessages.mediaGroupExpectedCount,
+  messageType: menaWhatsAppMessages.messageType,
+  mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
   messageTimestamp: menaWhatsAppMessages.messageTimestamp,
   createdAt: menaWhatsAppMessages.createdAt,
   replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,

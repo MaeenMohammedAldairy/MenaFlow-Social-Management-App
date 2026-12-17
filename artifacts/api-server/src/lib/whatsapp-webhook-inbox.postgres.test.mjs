@@ -219,3 +219,165 @@ test(
     );
   },
 );
+
+test(
+  "schema-behind errors (42P10) notify processSchemaGate, defer without burning attempts or leaking payload, and fall through when schema is ready",
+  pgTestOptions({ timeout: 15_000 }),
+  async (t) => {
+    const schema = `webhook_inbox_sg_${randomUUID().replaceAll("-", "")}`;
+    const pool = new pg.Pool(
+      pgConnectionOptions({ options: `-c search_path=${schema}` }),
+    );
+    const previousKey = process.env.ENCRYPTION_KEY;
+    process.env.ENCRYPTION_KEY = "test-only-encryption-key-for-inbox";
+    const realSchema = await import("@workspace/db/schema");
+    const secretPayloadText = "TOP-SECRET-CUSTOMER-ORDER-88842";
+    const secretErrorText = "secret-phone-967777123456";
+    let gateReady = false;
+    const notedErrors = [];
+    let shouldRunCalls = 0;
+    const logged = [];
+    let processorCalls = 0;
+
+    const dbMock = mock.module("@workspace/db", {
+      namedExports: { ...realSchema, db: drizzle(pool) },
+    });
+    const loggerMock = mock.module("./logger.ts", {
+      namedExports: {
+        logger: {
+          info: (...args) => logged.push({ level: "info", args }),
+          warn: (...args) => logged.push({ level: "warn", args }),
+          error: (...args) => logged.push({ level: "error", args }),
+        },
+      },
+    });
+    const gateMock = mock.module("./schema-readiness.ts", {
+      namedExports: {
+        SCHEMA_GATE_RECHECK_MS: 15_000,
+        processSchemaGate: {
+          noteError: (err) => {
+            notedErrors.push(err);
+            return err?.cause?.code === "42P10";
+          },
+          shouldRun: async () => {
+            shouldRunCalls += 1;
+            return gateReady;
+          },
+        },
+      },
+    });
+    const processorMock = mock.module("./whatsapp-sync.ts", {
+      namedExports: {
+        processAcceptedWhatsAppWebhookEvent: async () => {
+          processorCalls += 1;
+          throw new Error(`Failed query containing ${secretErrorText}`, {
+            cause: Object.assign(
+              new Error(
+                "no unique or exclusion constraint matching ON CONFLICT",
+              ),
+              { code: "42P10" },
+            ),
+          });
+        },
+      },
+    });
+
+    t.after(async () => {
+      processorMock.restore();
+      gateMock.restore();
+      loggerMock.restore();
+      dbMock.restore();
+      if (previousKey === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = previousKey;
+      try {
+        await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      } finally {
+        await pool.end();
+      }
+    });
+
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    const migration = await readFile(
+      new URL(
+        "../../../../supabase/migrations/20261130000000_whatsapp_webhook_inbox.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    await pool.query(
+      migration
+        .replaceAll(
+          "public.mena_whatsapp_webhook_inbox",
+          `${schema}.mena_whatsapp_webhook_inbox`,
+        )
+        .replace(/^REVOKE.*;$/gm, ""),
+    );
+    await pool.query(`
+      ALTER TABLE mena_whatsapp_webhook_inbox
+        ADD COLUMN instance_name text,
+        ADD COLUMN dead_lettered_at timestamptz,
+        ADD COLUMN last_error text;
+    `);
+
+    const { enqueueWhatsAppWebhookDelivery, processWhatsAppWebhookInbox } =
+      await import("./whatsapp-webhook-inbox.ts?case=schema-gate");
+
+    // Enqueue two deliveries to prove the loop stops draining after the first 42P10.
+    await enqueueWhatsAppWebhookDelivery({
+      instance: "shop-1",
+      event: "messages.upsert",
+      data: { key: { id: "m1" }, message: { conversation: secretPayloadText } },
+    });
+    await enqueueWhatsAppWebhookDelivery({
+      instance: "shop-1",
+      event: "messages.upsert",
+      data: { key: { id: "m2" }, message: { conversation: secretPayloadText } },
+    });
+
+    // Case 1: schema is behind -> gate notified, 0 attempts burned, no DLQ, no duplicate warn, loop stops.
+    gateReady = false;
+    const countBehind = await processWhatsAppWebhookInbox();
+    assert.equal(countBehind, 0);
+    assert.equal(processorCalls, 1, "stops draining batch on schema-behind");
+    assert.equal(notedErrors.length, 1);
+    assert.equal(shouldRunCalls, 1);
+    assert.equal(
+      logged.length,
+      0,
+      "no duplicate warn log alongside schema gate",
+    );
+
+    const rowsBehind = (
+      await pool.query(
+        "SELECT attempts, claim_token, dead_lettered_at, last_error, available_at > now() + interval '5 seconds' AS deferred FROM mena_whatsapp_webhook_inbox ORDER BY created_at, delivery_key",
+      )
+    ).rows;
+    assert.equal(rowsBehind.length, 2);
+    assert.equal(rowsBehind[0].attempts, 0);
+    assert.equal(rowsBehind[0].claim_token, null);
+    assert.equal(rowsBehind[0].dead_lettered_at, null);
+    assert.equal(rowsBehind[0].deferred, true);
+    assert.equal(rowsBehind[1].attempts, 0);
+
+    // Case 2: schema catalog reports ready (unrelated 42P10) -> falls through to normal retry path without leaking payload/error text.
+    gateReady = true;
+    await pool.query(
+      "UPDATE mena_whatsapp_webhook_inbox SET available_at = now() - interval '1 second'",
+    );
+    const countReady = await processWhatsAppWebhookInbox();
+    assert.equal(countReady, 2);
+    const rowsReady = (
+      await pool.query(
+        "SELECT attempts, last_error FROM mena_whatsapp_webhook_inbox ORDER BY created_at, delivery_key",
+      )
+    ).rows;
+    assert.deepEqual(
+      rowsReady.map((r) => r.attempts),
+      [1, 1],
+    );
+    const serializedLogs = JSON.stringify(logged);
+    assert.equal(serializedLogs.includes(secretPayloadText), false);
+    assert.equal(serializedLogs.includes(secretErrorText), false);
+    assert.equal(serializedLogs.includes("42P10"), false);
+  },
+);

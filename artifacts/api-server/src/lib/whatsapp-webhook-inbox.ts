@@ -7,6 +7,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { logger } from "./logger.ts";
 import { decryptSensitiveValue, encryptSensitiveValue } from "./meta-token-crypto.ts";
+import { processSchemaGate, SCHEMA_GATE_RECHECK_MS } from "./schema-readiness.ts";
 import { processAcceptedWhatsAppWebhookEvent } from "./whatsapp-sync.ts";
 import {
   type DeadLetterReplayInput,
@@ -58,6 +59,7 @@ async function claimWhatsAppWebhookDelivery(claimToken: string) {
 
 export async function processWhatsAppWebhookInbox(): Promise<number> {
   let processed = 0;
+  let verifiedReadyThisBatch = false;
   const deadline = Date.now() + 3_000;
   for (let i = 0; i < 20 && Date.now() < deadline; i += 1) {
     const token = randomUUID();
@@ -68,8 +70,30 @@ export async function processWhatsAppWebhookInbox(): Promise<number> {
     try {
       const payload: unknown = JSON.parse(decryptSensitiveValue(delivery.encryptedPayload));
       await processAcceptedWhatsAppWebhookEvent(payload);
-    } catch {
+    } catch (error) {
       // Provider payloads and query errors can contain message content. Never log them here.
+      // When the database is behind migrations (e.g. missing ON CONFLICT unique index,
+      // SQLSTATE 42P10), delegate to the shared rate-limited schema gate (which never logs
+      // payloads or query text), release the claim without burning an attempt or DLQ-ing,
+      // and stop draining this batch until the gate re-probes ready. If the catalog probe
+      // reports the schema IS ready, record that for the rest of this batch so a bug
+      // raising 42P10 cannot trigger a catalog probe per row, and fall through to the
+      // normal retry/DLQ path so an unrelated bug cannot spin forever.
+      if (processSchemaGate.noteError(error)) {
+        const schemaReady = verifiedReadyThisBatch
+          ? true
+          : await processSchemaGate.shouldRun();
+        if (!schemaReady) {
+          const deferSeconds = Math.max(1, Math.ceil(SCHEMA_GATE_RECHECK_MS / 1000));
+          await db.update(inbox).set({
+            claimToken: null,
+            attempts: sql`greatest(${inbox.attempts} - 1, 0)`,
+            availableAt: sql`now() + ${deferSeconds} * interval '1 second'`,
+          }).where(ownsClaim);
+          return processed - 1;
+        }
+        verifiedReadyThisBatch = true;
+      }
       if (isWebhookInboxDeliveryExhausted(delivery.attempts)) {
         logger.error(
           {

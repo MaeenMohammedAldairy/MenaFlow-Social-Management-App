@@ -130,6 +130,18 @@ test("group status favors active work, then the newest terminal outcome", async 
     ),
     { status: "processing", outcome: null },
   );
+  const backoff = job(
+    "a",
+    "pending",
+    "OPENAI_HTTP_503",
+    "06",
+    "FAILED_AI_PROVIDER",
+  );
+  const backoffDisplay = whatsappGroupJobDisplay(["a"], [backoff]);
+  assert.equal(backoffDisplay.status, "pending");
+  assert.equal(backoffDisplay.outcome, null);
+  assert.equal(backoffDisplay.providerBackoff, true);
+  assert.match(backoffDisplay.failureHint, /مزود التحليل مزدحم مؤقتًا/);
 });
 
 test("fingerprint helpers normalize exactly what the extractor reads", async () => {

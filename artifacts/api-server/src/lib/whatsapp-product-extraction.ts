@@ -33,6 +33,7 @@ import {
 } from "@workspace/db";
 import {
   QUOTA_EXHAUSTED_REASON_PREFIX,
+  extractCoolingDownRetryAtMs,
   planExtractionFailure,
   resolveExtractionQuotaPauseMs,
 } from "./extraction-quota-policy.ts";
@@ -63,6 +64,8 @@ import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
   describeWhatsAppAlbumCompletion,
+  isSettledWhatsAppMediaDownloadStatus,
+  isWhatsAppVideoOnlyMedia,
   whatsAppAlbumEvidenceFrom,
   type ProductExtractionAlbumCompletion,
   shouldResetMediaForRequeue,
@@ -72,6 +75,7 @@ import {
 import { resetFailedWhatsAppMedia } from "./whatsapp-media-reset.ts";
 import {
   CLAIMABLE_JOB_STATUSES,
+  deadLetterAtForJobTransition,
   FRESH_WORK_JOB_STATUS,
 } from "./product-extraction-lifecycle.ts";
 import {
@@ -85,11 +89,16 @@ import {
   type ProductExtractionSource,
 } from "./product-extraction.ts";
 import {
+  createJsonbSanitizeStats,
   extractionEventForReason,
   extractionReasonFor,
   extractionDatabaseDiagnostic,
+  normalizeMatchScore,
   reasonCodeFromLastError,
   safeExtractionFailureMessage,
+  sanitizeConfidenceRecord,
+  sanitizeJsonbValue,
+  sanitizePostgresText,
   requiresReasonForTransition,
   type ExtractionReasonCode,
 } from "./product-extraction-reasons.ts";
@@ -129,6 +138,7 @@ import {
 } from "./whatsapp-content-associations.ts";
 import {
   findWhatsAppProductBundleSuggestions,
+  isSkippedWhatsAppAlbumVideo,
   selectAutoAcceptableProductBundleSuggestions,
   WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
   WHATSAPP_BUNDLE_REASON,
@@ -186,21 +196,40 @@ function extractionProductInput(candidate: ProductExtractionCandidate) {
     // that keeps an invented price out of the catalog.
     isPriceReadyForDraft(candidate.data.priceStatus);
   return {
-    sku: candidate.data.sku,
-    name: candidate.data.name ?? "",
-    aliases: candidate.data.aliases,
-    description: candidate.data.description ?? "",
+    sku: candidate.data.sku ? sanitizePostgresText(candidate.data.sku) : candidate.data.sku,
+    name: sanitizePostgresText(candidate.data.name ?? ""),
+    aliases: sanitizeJsonbValue(candidate.data.aliases),
+    description: sanitizePostgresText(candidate.data.description ?? ""),
     price: priceGrounded ? candidate.data.price : null,
     currency: priceGrounded ? candidate.data.currency : null,
-    rawPriceText: priceGrounded ? (candidate.data.rawPriceText ?? null) : null,
+    rawPriceText: priceGrounded && candidate.data.rawPriceText
+      ? sanitizePostgresText(candidate.data.rawPriceText)
+      : null,
     priceStatus: candidate.data.priceStatus ?? null,
-    features: candidate.facts.features,
-    specifications: candidate.facts.specifications,
-    accessories: candidate.facts.accessories,
+    features: sanitizeJsonbValue(candidate.facts.features),
+    specifications: sanitizeJsonbValue(candidate.facts.specifications),
+    accessories: sanitizeJsonbValue(candidate.facts.accessories),
     availability: (candidate.data.availability ??
       "unknown") as ProductAvailability,
     status: "draft" as const,
   };
+}
+
+// Association decisions wake `waiting_association` jobs immediately. Back off
+// the timed safety-net re-check as a job ages so unresolved history conflicts
+// do not churn claim/defer writes every hour (or minute) indefinitely.
+export function waitingAssociationNextRunAt(
+  createdAt: Date | null | undefined,
+  nowMs = Date.now(),
+): Date {
+  const ageMs = createdAt ? Math.max(0, nowMs - createdAt.getTime()) : 0;
+  const delayMs =
+    ageMs >= 72 * 60 * 60_000
+      ? 24 * 60 * 60_000
+      : ageMs >= 24 * 60 * 60_000
+        ? 6 * 60 * 60_000
+        : 60 * 60_000;
+  return new Date(nowMs + delayMs);
 }
 
 export async function requeueWhatsAppProductMessage(
@@ -347,6 +376,7 @@ export async function requeueWhatsAppProductMessage(
               stage: "received",
               attempts: 0,
               lastError: null,
+              deadLetterAt: null,
               claimToken: null,
               rulesetVersion,
               idempotencyKey: createHash("sha256")
@@ -379,6 +409,7 @@ export async function requeueWhatsAppProductMessage(
       stage: "received",
       attempts: 0,
       lastError: null,
+      deadLetterAt: null,
       nextRunAt: now,
       updatedAt: now,
     })
@@ -445,6 +476,7 @@ export async function requeueWhatsAppProductBundle(
         status: "pending",
         stage: "received",
         lastError: null,
+        deadLetterAt: null,
         nextRunAt: now,
         updatedAt: now,
       })
@@ -749,6 +781,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
         stage: "received",
         attempts: 0,
         lastError: null,
+        deadLetterAt: null,
         nextRunAt: now,
         updatedAt: now,
       })
@@ -856,6 +889,7 @@ async function releaseSupersededGeneration(
       claimToken: null,
       attempts: 0,
       lastError: null,
+      deadLetterAt: null,
       nextRunAt: new Date(),
       updatedAt: new Date(),
     })
@@ -903,14 +937,21 @@ async function updateJob(
       reason,
     });
   }
+  const now = new Date();
+  const deadLetterAt = deadLetterAtForJobTransition(columns.status, {
+    existing: job.deadLetterAt,
+    explicit: columns.deadLetterAt,
+    now,
+  });
   const changed = await db
     .update(whatsappProductExtractionJobs)
     .set({
       ...columns,
+      ...(deadLetterAt !== undefined ? { deadLetterAt } : {}),
       ...(columns.status && columns.status !== "processing"
         ? { claimToken: null }
         : {}),
-      updatedAt: new Date(),
+      updatedAt: now,
     })
     .where(
       and(
@@ -1142,11 +1183,11 @@ async function recordRejectedExtractionResponses(
     await db
       .update(whatsappProductExtractionJobs)
       .set({
-        rawExtractionResponse: {
+        rawExtractionResponse: sanitizeJsonbValue({
           rejected: rejected.filter(
             (item): item is string => typeof item === "string",
           ),
-        },
+        }),
         updatedAt: new Date(),
       })
       .where(
@@ -1226,7 +1267,7 @@ export async function processProductExtractionJob(
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT",
-      nextRunAt: new Date(Date.now() + 60 * 60_000),
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
@@ -1259,7 +1300,7 @@ export async function processProductExtractionJob(
       await updateJob(job, {
         status: "waiting_association", stage: "association", reasonCode: "WAITING_ASSOCIATION",
         lastError: `WHATSAPP_BUNDLE_${issue.toUpperCase()}`,
-        nextRunAt: new Date(Date.now() + 60 * 60_000),
+        nextRunAt: waitingAssociationNextRunAt(job.createdAt),
         attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
         event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
       });
@@ -1278,7 +1319,7 @@ export async function processProductExtractionJob(
     if (queued.length < archived.length) {
       await updateJob(job, {
         status: "waiting_association", stage: "association", reasonCode: "WAITING_ASSOCIATION",
-        lastError: "ARCHIVE_REQUIRES_MANUAL_REVIEW", nextRunAt: new Date(Date.now() + 60 * 60_000),
+        lastError: "ARCHIVE_REQUIRES_MANUAL_REVIEW", nextRunAt: waitingAssociationNextRunAt(job.createdAt),
         attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       });
       return;
@@ -1376,7 +1417,7 @@ export async function processProductExtractionJob(
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_CONTENT_ASSOCIATION_REQUIRES_REVIEW",
-      nextRunAt: new Date(Date.now() + 60 * 60_000),
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
@@ -1422,7 +1463,7 @@ export async function processProductExtractionJob(
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_ALBUM_HISTORY_CONFLICT",
-      nextRunAt: new Date(Date.now() + 60 * 60_000),
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
@@ -1445,7 +1486,7 @@ export async function processProductExtractionJob(
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_BUNDLE_HISTORY_CONFLICT",
-      nextRunAt: new Date(Date.now() + 60 * 60_000),
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
@@ -1581,7 +1622,22 @@ export async function processProductExtractionJob(
   // gone quiet — blaming time for a deletion.
   const albumMemberDeleted = sourceMessages.some(
     (item) => item.messageStatus === "deleted",
-  );
+  ) || Boolean(group?.deletedMemberIds?.length);
+  const mediaRowsByMessageId = new Map<string, typeof mediaSnapshot>();
+  for (const row of mediaSnapshot) {
+    if (!row.messageId) continue;
+    const list = mediaRowsByMessageId.get(row.messageId) ?? [];
+    list.push(row);
+    mediaRowsByMessageId.set(row.messageId, list);
+  }
+  const isVisionReadableMessage = (
+    item: (typeof sourceMessages)[number],
+  ): boolean =>
+    !isWhatsAppVideoOnlyMedia({
+      messageType: item.messageType,
+      mediaRows: mediaRowsByMessageId.get(item.id),
+      sourceMediaPayload: item.sourceMediaPayload,
+    });
   if (expectedAlbumMedia > 0) {
     const mediaTimestamps = await db
       .select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
@@ -1592,44 +1648,78 @@ export async function processProductExtractionJob(
           inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
         ),
       );
+    let skippedAlbumVideos = 0;
+    let unsettledArrivedAlbumVideos = 0;
+    for (const item of sourceMessages) {
+      if (
+        !isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource) ||
+        group?.transferredIds?.includes(item.id)
+      ) {
+        continue;
+      }
+      const mediaCount = mediaRowsByMessageId.get(item.id)?.length ?? 0;
+      if (mediaCount > 0) continue;
+      if (
+        isSkippedWhatsAppAlbumVideo({
+          mediaCount,
+          mediaAvailable: item.mediaAvailable,
+          messageType: item.messageType,
+          mediaDownloadStatus: item.mediaDownloadStatus,
+        }) ||
+        (!isVisionReadableMessage(item) &&
+          item.mediaDownloadStatus === "not_required")
+      ) {
+        skippedAlbumVideos += 1;
+      } else if (!isVisionReadableMessage(item)) {
+        unsettledArrivedAlbumVideos += 1;
+      }
+    }
     // Recorded before the branch: an album whose photos all arrived must be
     // reported as `complete`, and a count of zero here would have made the
     // finished album look like one that never moved.
     albumExpected = expectedAlbumMedia;
-    albumStored = mediaTimestamps.length;
-    if (mediaTimestamps.length >= expectedAlbumMedia) {
-      // Every declared photo is in storage. That is evidence, not a deadline, so
-      // it outranks a deletion or a failed sibling: the album the merchant will
-      // see is whole. (A deleted member that still counted toward `expected`
-      // cannot reach here — its count can never be met — which is the point of
-      // sealing it below instead of waiting.)
+    albumStored = mediaTimestamps.length + skippedAlbumVideos;
+    if (albumStored >= expectedAlbumMedia) {
+      // Every declared photo is in storage (and any skipped video sibling is
+      // accounted for). That is evidence, not a deadline, so it outranks a
+      // deletion or a failed sibling: the album the merchant will see is whole.
       albumCompletion = "complete";
     } else {
       const anythingPending = sourceMessages.some(
         (item) =>
           item.mediaAvailable &&
-          item.mediaDownloadStatus !== "stored" &&
-          item.mediaDownloadStatus !== "failed",
+          isVisionReadableMessage(item) &&
+          !isSettledWhatsAppMediaDownloadStatus(item.mediaDownloadStatus),
       );
-      const latestActivity = mediaTimestamps.reduce((best, row) => {
-        const touched = new Date(row.updatedAt);
-        return touched > best ? touched : best;
-      }, new Date(job.createdAt));
-      // Seal the album when WhatsApp has said all it will say: no media row
-      // for the bundle has been touched in ten minutes, and nothing is still
-      // being downloaded. The merchant gets the partial offer instead of an
-      // offer that never arrives.
-      const idleMs = Date.now() - latestActivity.getTime();
-      albumCompletion = describeWhatsAppAlbumCompletion(
-        whatsAppAlbumEvidenceFrom({
-          expectedAlbumMedia,
-          storedMediaRows: mediaTimestamps.length,
-          mediaPending: anythingPending,
-          mediaFailed: albumMemberFailed,
-          albumMemberDeleted,
-          idleMs,
-        }),
-      );
+      if (
+        !anythingPending &&
+        albumStored + unsettledArrivedAlbumVideos >= expectedAlbumMedia
+      ) {
+        // Every remaining declared slot is an already-received video sibling;
+        // vision does not read video, so do not stall caption/photo extraction
+        // for ten minutes, while leaving completion honest (`unknown`).
+        albumCompletion = "unknown";
+      } else {
+        const latestActivity = mediaTimestamps.reduce((best, row) => {
+          const touched = new Date(row.updatedAt);
+          return touched > best ? touched : best;
+        }, new Date(job.createdAt));
+        // Seal the album when WhatsApp has said all it will say: no media row
+        // for the bundle has been touched in ten minutes, and nothing is still
+        // being downloaded. The merchant gets the partial offer instead of an
+        // offer that never arrives.
+        const idleMs = Date.now() - latestActivity.getTime();
+        albumCompletion = describeWhatsAppAlbumCompletion(
+          whatsAppAlbumEvidenceFrom({
+            expectedAlbumMedia,
+            storedMediaRows: albumStored,
+            mediaPending: anythingPending,
+            mediaFailed: albumMemberFailed,
+            albumMemberDeleted,
+            idleMs,
+          }),
+        );
+      }
       // Every state but `awaiting_media` ends the wait and lets the offer be read
       // from what arrived. The three are not interchangeable — a deadline means
       // the photos may still exist upstream, a deletion means the sender withdrew
@@ -1678,6 +1768,7 @@ export async function processProductExtractionJob(
       hasText: messageText(item).length > 0,
       mediaAvailable: item.mediaAvailable,
       mediaDownloadStatus: item.mediaDownloadStatus,
+      visionReadable: isVisionReadableMessage(item),
     })),
   );
   if (mediaGate.outcome === "terminal") {
@@ -1803,7 +1894,7 @@ export async function processProductExtractionJob(
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_BUNDLE_HISTORY_CONFLICT",
-      nextRunAt: new Date(Date.now() + 60 * 60_000),
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
     });
     return;
@@ -2336,6 +2427,20 @@ export async function processProductExtractionJob(
           normalizedName: name || null,
         });
       }
+      const normalizedMatchScore = normalizeMatchScore(match.score);
+      if (normalizedMatchScore.invalid) {
+        logger.warn(
+          {
+            workspaceId: job.workspaceId,
+            jobId: job.id,
+            suggestionId,
+            strategy: match.strategy,
+            rawScore: String(match.score),
+            reason: normalizedMatchScore.reason,
+          },
+          "PRODUCT_EXTRACTION_INVALID_MATCH_SCORE",
+        );
+      }
       await transaction.insert(productExtractionSuggestions).values({
         id: suggestionId,
         ownerId: job.ownerId,
@@ -2350,12 +2455,12 @@ export async function processProductExtractionJob(
         senderRole,
         matchStrategy: match.strategy,
         matchedProductId: match.productId,
-        matchScore: String(match.score),
+        matchScore: normalizedMatchScore.formatted,
         extractionInputHash: job.idempotencyKey ?? null,
         rulesetVersion: job.rulesetVersion,
         modelVersion: extraction.model,
         classification: candidate.classification,
-        extractedData: {
+        extractedData: sanitizeJsonbValue({
           ...candidate.data,
           ...(sourceMessages.some((m) => !m.senderId) ? { unknownSender: true } : {}),
           // The parts of the offer that are not a name, a price or a paragraph:
@@ -2418,23 +2523,30 @@ export async function processProductExtractionJob(
           generated_sku: hasGeneratedSku,
           sender_role: senderRole,
           evidence_spans: candidate.evidenceSpans ?? {},
-        },
-        evidence: candidate.evidence,
-        confidence: { ...candidate.confidence, _overall: computedConfidence },
+        }),
+        evidence: sanitizeJsonbValue(candidate.evidence),
+        confidence: sanitizeConfidenceRecord({
+          ...candidate.confidence,
+          _overall: computedConfidence,
+        }),
         aiModel: extraction.model,
         status,
         productId,
         updatedAt: new Date(),
       });
-      await transaction.insert(menaProductMatchCandidates).values({
-        id: randomUUID(),
-        workspaceId: job.workspaceId,
-        suggestionId,
-        productId: match.productId ?? productId ?? "unmatched",
-        strategy: match.strategy,
-        score: String(match.score),
-        reasons: match.reasons,
-      });
+      // `mena_product_match_candidates.score` is NOT NULL in the schema, so skip
+      // inserting a row with an invalid score instead of fabricating `0` or `1`.
+      if (normalizedMatchScore.formatted !== null) {
+        await transaction.insert(menaProductMatchCandidates).values({
+          id: randomUUID(),
+          workspaceId: job.workspaceId,
+          suggestionId,
+          productId: match.productId ?? productId ?? "unmatched",
+          strategy: match.strategy,
+          score: normalizedMatchScore.formatted,
+          reasons: sanitizeJsonbValue(match.reasons),
+        });
+      }
       for (const messageId of candidate.sourceMessageIds) {
         await transaction.insert(productExtractionSources).values({
           workspaceId: job.workspaceId,
@@ -2474,7 +2586,7 @@ export async function processProductExtractionJob(
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: errorCode,
-      nextRunAt: new Date(Date.now() + 60_000),
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
@@ -2502,6 +2614,26 @@ export async function processProductExtractionJob(
     return;
   }
 
+  const rawResponseStats = createJsonbSanitizeStats();
+  const sanitizedRawResponse = sanitizeJsonbValue(
+    {
+      model: extraction.model,
+      promptVersion: extraction.promptVersion,
+      candidates: extraction.candidates.length,
+      response: sanitizePostgresText(extraction.rawResponse.slice(0, 20_000)),
+    },
+    rawResponseStats,
+  );
+  if (
+    rawResponseStats.droppedUnsafeKeys > 0 ||
+    rawResponseStats.renamedCollisions > 0
+  ) {
+    logger.warn(
+      { workspaceId: job.workspaceId, jobId: job.id, ...rawResponseStats },
+      "PRODUCT_EXTRACTION_RAW_RESPONSE_SANITIZED",
+    );
+  }
+  workspaceProviderBackoffUntil.delete(job.workspaceId);
   await updateJob(job, {
     status: "complete",
     stage: "persistence",
@@ -2509,12 +2641,7 @@ export async function processProductExtractionJob(
     promptVersion: extraction.promptVersion,
     // The answer itself, kept on the job: a report that «الاستخراج ضعيف» can only
     // be acted on if the words the model sent are still somewhere.
-    rawExtractionResponse: {
-      model: extraction.model,
-      promptVersion: extraction.promptVersion,
-      candidates: extraction.candidates.length,
-      response: extraction.rawResponse.slice(0, 20_000),
-    },
+    rawExtractionResponse: sanitizedRawResponse,
     lastError: null,
     event: {
       event: extractionEventForReason(recordedReason),
@@ -2563,16 +2690,52 @@ export async function processProductExtractionJob(
  * consuming itself. Only jobs that would run sooner are touched, so an operator
  * who deliberately requeued one message keeps that intent.
  */
+/**
+ * In-process floor for each workspace's active provider-backoff deadline so
+ * concurrent jobs already in `processing` (which `pauseWorkspaceExtractionQueue`
+ * does not touch) cannot reschedule themselves earlier than the workspace pause.
+ */
+const workspaceProviderBackoffUntil = new Map<string, number>();
+
+function getWorkspaceProviderBackoffUntilMs(
+  workspaceId: string,
+  nowMs: number = Date.now(),
+): number | null {
+  const deadline = workspaceProviderBackoffUntil.get(workspaceId);
+  if (deadline === undefined || deadline <= nowMs) {
+    if (deadline !== undefined) workspaceProviderBackoffUntil.delete(workspaceId);
+    return null;
+  }
+  return deadline;
+}
+
+function recordWorkspaceProviderBackoff(
+  workspaceId: string,
+  resumeAtMs: number,
+  nowMs: number = Date.now(),
+): void {
+  if (!Number.isFinite(resumeAtMs) || resumeAtMs <= nowMs) return;
+  const previous = workspaceProviderBackoffUntil.get(workspaceId) ?? 0;
+  if (resumeAtMs > previous) {
+    workspaceProviderBackoffUntil.set(workspaceId, resumeAtMs);
+  }
+}
+
 async function pauseWorkspaceExtractionQueue(
   workspaceId: string,
   resumeAt: Date,
   quotaReason: string = `${QUOTA_EXHAUSTED_REASON_PREFIX}WORKSPACE_PAUSED`,
+  options: { markQuotaPaused?: boolean } = { markQuotaPaused: true },
 ): Promise<number> {
   const paused = await db
     .update(whatsappProductExtractionJobs)
     .set({
       nextRunAt: resumeAt,
-      reasonCode: "PAUSED_AI_QUOTA",
+      // Only subscription-quota pauses take `PAUSED_AI_QUOTA`; provider backoff
+      // must not be woken every minute by `recoverStaleExtractionQuotaPauses`.
+      ...(options.markQuotaPaused === false
+        ? {}
+        : { reasonCode: "PAUSED_AI_QUOTA" as const }),
       lastError: sql`coalesce(${whatsappProductExtractionJobs.lastError}, ${quotaReason})`,
       updatedAt: new Date(),
     })
@@ -2734,6 +2897,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
         status: "pending",
         stage: "received",
         claimToken: null,
+        deadLetterAt: null,
         updatedAt: new Date(),
       })
       .where(
@@ -2779,6 +2943,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
         .set({
           status: "processing",
           claimToken: randomUUID(),
+          deadLetterAt: null,
           attempts: sql`${whatsappProductExtractionJobs.attempts} + 1`,
           lastAttemptAt: claimedAt,
           updatedAt: claimedAt,
@@ -2803,7 +2968,17 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
             reason,
             attempts: job.attempts,
             quotaPauseMs: resolveExtractionQuotaPauseMs(),
+            coolingDownRetryAtMs: extractCoolingDownRetryAtMs(error),
+            workspaceBackoffUntilMs: getWorkspaceProviderBackoffUntilMs(
+              job.workspaceId,
+            ),
           });
+          if (plan.kind === "provider_backoff") {
+            recordWorkspaceProviderBackoff(
+              job.workspaceId,
+              plan.nextRunAt.getTime(),
+            );
+          }
           // A failure is only useful if it says which kind. A model that refused
           // to answer and a database that refused to write look identical in
           // `last_error` alone, and the six re-extractions that died on a CHECK
@@ -2844,35 +3019,41 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
             );
             return;
           }
+          const willRetry =
+            plan.kind === "retry" || plan.kind === "provider_backoff";
           await recordExtractionEvent({
             workspaceId: job.workspaceId,
             event: extractionEventForReason(failureReason),
             jobId: job.id,
-            context: {
+            context: sanitizeJsonbValue({
               messageId: job.messageId,
               reason,
               attempt: job.attempts,
-              retry: plan.kind === "retry",
+              retry: willRetry,
               ...(databaseDiagnostic ? { databaseDiagnostic } : {}),
-            },
+            }),
           });
           const pausedJobs = plan.pauseWorkspaceQueue
             ? await pauseWorkspaceExtractionQueue(
                 job.workspaceId,
                 plan.nextRunAt,
                 reason,
+                { markQuotaPaused: plan.kind === "quota_pause" },
               )
             : 0;
-          if (plan.kind === "quota_pause") {
+          if (plan.kind === "quota_pause" || plan.kind === "provider_backoff") {
             logger.warn(
               {
                 workspaceId: job.workspaceId,
                 messageId: job.messageId,
                 reason,
                 pausedJobs,
+                attempt: job.attempts,
                 resumeAt: plan.nextRunAt.toISOString(),
               },
-              "PRODUCT_EXTRACTION_PAUSED_FOR_AI_QUOTA",
+              plan.kind === "quota_pause"
+                ? "PRODUCT_EXTRACTION_PAUSED_FOR_AI_QUOTA"
+                : "PRODUCT_EXTRACTION_BACKED_OFF_FOR_PROVIDER",
             );
           } else {
             logger.error(
@@ -2880,7 +3061,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
                 workspaceId: job.workspaceId,
                 messageId: job.messageId,
                 attempt: job.attempts,
-                retry: plan.kind === "retry",
+                retry: willRetry,
                 reason,
               },
               "WhatsApp product extraction job failed",

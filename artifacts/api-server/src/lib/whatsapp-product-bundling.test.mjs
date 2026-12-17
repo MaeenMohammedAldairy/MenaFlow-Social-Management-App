@@ -40,6 +40,9 @@ function message(overrides = {}) {
     createdAt: new Date(time + 5_000).toISOString(),
     replyToRemoteId: overrides.replyToRemoteId ?? null,
     mediaCount: overrides.mediaCount ?? 0,
+    ...(overrides.messageType !== undefined
+      ? { messageType: overrides.messageType }
+      : {}),
     ...scope,
     ...overrides.scope,
   };
@@ -1155,6 +1158,153 @@ test("two competing complete text offers near one unlabelled album stay in manua
   assert.deepEqual(acceptedEdges(messages), []);
 });
 
+test("T1 -> T2 -> album from the same sender stays in manual review when T1 is an adjacent clear offer", () => {
+  const messages = [
+    message({
+      id: "text-1",
+      offset: 0,
+      textBody: "ساعة ذكية ألترا شاشة أموليد السعر 12000 ريال متوفر",
+    }),
+    message({
+      id: "text-2",
+      offset: 15_000,
+      textBody: "سماعة بلوتوث لاسلكية عزل ضوضاء السعر 8500 ريال متوفر",
+    }),
+    message({
+      id: "alb-photo-1",
+      offset: 30_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-t1-t2",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "alb-photo-2",
+      offset: 31_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-t1-t2",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.deepEqual(acceptedEdges(messages), []);
+  // Competing text (text-1) is also surfaced as a review option for the album.
+  const t1Suggestions =
+    findWhatsAppProductBundleSuggestions(messages).get("text-1") ?? [];
+  assert.ok(
+    t1Suggestions.some((s) => s.candidateMessageId === "alb-photo-1"),
+    "expected competing text-1 to be suggested for manual review",
+  );
+});
+
+test("album -> T1 -> T2 from the same sender also stays in manual review", () => {
+  const messages = [
+    message({
+      id: "rev-photo-1",
+      offset: 0,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-rev",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "rev-photo-2",
+      offset: 1_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-rev",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "rev-text-1",
+      offset: 15_000,
+      textBody: "ساعة ذكية ألترا شاشة أموليد السعر 12000 ريال متوفر",
+    }),
+    message({
+      id: "rev-text-2",
+      offset: 30_000,
+      textBody: "سماعة بلوتوث لاسلكية عزل ضوضاء السعر 8500 ريال متوفر",
+    }),
+  ];
+  assert.deepEqual(acceptedEdges(messages), []);
+});
+
+test("T1 -> A1 -> T2 -> A2 rapid paired turns still auto-link each album to its own text", () => {
+  const messages = [
+    message({
+      id: "p1-text",
+      offset: 0,
+      textBody: "ساعة ذكية ألترا شاشة أموليد السعر 12000 ريال متوفر",
+    }),
+    message({
+      id: "p1-photo-1",
+      offset: 10_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-p1",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "p2-text",
+      offset: 30_000,
+      textBody: "سماعة بلوتوث لاسلكية عزل ضوضاء السعر 8500 ريال متوفر",
+    }),
+    message({
+      id: "p2-photo-1",
+      offset: 40_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-p2",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.deepEqual(
+    acceptedEdges(messages)
+      .map((edge) => [edge.sourceMessageId, edge.candidateMessageId])
+      .sort(),
+    [
+      ["p1-text", "p1-photo-1"],
+      ["p2-text", "p2-photo-1"],
+    ],
+  );
+});
+
+test("greeting or different-sender offer before T2 does not block T2 -> album auto-link", () => {
+  const messages = [
+    message({
+      id: "other-text",
+      senderId: "sender-other",
+      offset: 0,
+      textBody: "ساعة ذكية ألترا شاشة أموليد السعر 12000 ريال متوفر",
+    }),
+    message({
+      id: "greeting",
+      offset: 5_000,
+      textBody: "السلام عليكم",
+    }),
+    message({
+      id: "own-text",
+      offset: 10_000,
+      textBody: "سماعة بلوتوث لاسلكية عزل ضوضاء السعر 8500 ريال متوفر",
+    }),
+    message({
+      id: "own-photo-1",
+      offset: 25_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-own",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.deepEqual(
+    acceptedEdges(messages).map((edge) => [
+      edge.sourceMessageId,
+      edge.candidateMessageId,
+    ]),
+    [["own-text", "own-photo-1"]],
+  );
+});
+
 test("ads six minutes apart each auto-link to their own album", () => {
   const messages = denseBatch({ gapMs: 6 * 60_000 });
   const edges = acceptedEdges(messages);
@@ -1388,4 +1538,139 @@ test("generic English spec words like PRO and shared price digits do not equate 
     }),
   ];
   assert.deepEqual(suggestionPairs(messages), []);
+});
+
+test("H2 Guard 7 scans past delivery notes and explanatory videos, catches short competing product text, and keeps 60s limit", () => {
+  // Delivery note between T1 and T2 does not blind Guard 7.
+  const withDelivery = [
+    message({
+      id: "d-t1",
+      offset: 0,
+      textBody: "خلاط كهربائي 500 واط السعر 14000 ريال متوفر",
+    }),
+    message({
+      id: "d-note",
+      offset: 10_000,
+      textBody: "التوصيل مجاني داخل صنعاء والدفع عند الاستلام",
+    }),
+    message({
+      id: "d-t2",
+      offset: 20_000,
+      textBody: "مكواة بخار عمودية السعر 18000 ريال متوفر",
+    }),
+    message({
+      id: "d-a1",
+      offset: 30_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-delivery",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "d-a2",
+      offset: 31_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-delivery",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.deepEqual(acceptedEdges(withDelivery), []);
+
+  // Explanatory non-album video between T1 and T2 does not blind Guard 7.
+  const withVideo = [
+    message({
+      id: "v-t1",
+      offset: 0,
+      textBody: "خلاط كهربائي 500 واط السعر 14000 ريال متوفر",
+    }),
+    message({
+      id: "v-exp",
+      offset: 10_000,
+      messageType: "videoMessage",
+      caption: "فيديو توضيحي",
+      mediaAvailable: true,
+      mediaCount: 1,
+    }),
+    message({
+      id: "v-t2",
+      offset: 20_000,
+      textBody: "مكواة بخار عمودية السعر 18000 ريال متوفر",
+    }),
+    message({
+      id: "v-a1",
+      offset: 30_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-video",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "v-a2",
+      offset: 31_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-video",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.deepEqual(acceptedEdges(withVideo), []);
+
+  // Short competing product text (no price) with novel distinctive tokens blocks auto-link.
+  const shortCompeting = [
+    message({ id: "s-t1", offset: 0, textBody: "سماعة بلوتوث M10" }),
+    message({
+      id: "s-t2",
+      offset: 15_000,
+      textBody: "مكواة بخار عمودية السعر 18000 ريال متوفر",
+    }),
+    message({
+      id: "s-a1",
+      offset: 30_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-short",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "s-a2",
+      offset: 31_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-short",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.deepEqual(acceptedEdges(shortCompeting), []);
+
+  // T1 outside the 60s threshold (70s before T2) does NOT arbitrarily block T2 -> album.
+  const beyondWindow = [
+    message({
+      id: "w-t1",
+      offset: 0,
+      textBody: "خلاط كهربائي 500 واط السعر 14000 ريال متوفر",
+    }),
+    message({
+      id: "w-t2",
+      offset: 70_000,
+      textBody: "مكواة بخار عمودية السعر 18000 ريال متوفر",
+    }),
+    message({
+      id: "w-a1",
+      offset: 80_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-window",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "w-a2",
+      offset: 81_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "alb-window",
+      mediaGroupSource: "protocol_association",
+    }),
+  ];
+  assert.ok(acceptedEdges(beyondWindow).length > 0);
 });

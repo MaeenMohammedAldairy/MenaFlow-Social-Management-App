@@ -34,7 +34,7 @@ export async function storeWhatsAppDirectMediaForMessage(
   input: StoreWhatsAppDirectMediaInput,
 ): Promise<number> {
   const extracted = extractMediaItemsFromMessage(input.message);
-  const items = filterWhatsAppMediaItems(extracted, input.connection);
+  const items = filterWhatsAppMediaItems(extracted, input.connection, "direct");
   if (items.length === 0) return 0;
 
   let created = 0;

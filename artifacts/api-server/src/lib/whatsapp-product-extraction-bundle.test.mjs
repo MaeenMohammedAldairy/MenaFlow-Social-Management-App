@@ -2483,3 +2483,186 @@ test("conflicting members park a saved bundle before extraction without changing
   assert.equal(suggestions().length, 0);
   assert.deepEqual(rowsFor("menaWhatsAppContentAssociations"), edges);
 });
+
+test("terminal failure sets deadLetterAt while requeue, reopen, and waiting transitions clear it", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const messages = rowsFor("menaWhatsAppMessages");
+  messages.splice(1);
+  Object.assign(messages[0], {
+    messageType: "imageMessage",
+    textBody: null,
+    caption: null,
+    mediaAvailable: true,
+    mediaDownloadStatus: "failed",
+  });
+  assert.equal(job().deadLetterAt ?? null, null);
+
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "failed");
+  assert.equal(job().reasonCode, "FAILED_MEDIA_UNRECOVERABLE");
+  assert.ok(job().deadLetterAt instanceof Date);
+
+  // Requeueing a failed job in automatic mode resets status to pending and clears deadLetterAt.
+  rowsFor("menaWhatsAppGroupSelections")[0].productAutoExtract = true;
+  await requeueWhatsAppProductMessage(workspaceId, "name");
+  assert.equal(job().status, "pending");
+  assert.equal(job().deadLetterAt, null);
+
+  // Reopening a failed job via group review also clears deadLetterAt.
+  job().status = "failed";
+  job().deadLetterAt = new Date("2026-12-15T00:00:00.000Z");
+  await reopenWhatsAppProductExtractionGroup({
+    workspaceId,
+    messageIds: ["name"],
+    reason: "manual_reprocess",
+  });
+  assert.equal(job().status, "pending");
+  assert.equal(job().deadLetterAt, null);
+
+  // Parking in waiting_media clears any stale deadLetterAt.
+  messages[0].mediaDownloadStatus = "pending";
+  job().status = "processing";
+  job().deadLetterAt = new Date("2026-12-15T00:00:00.000Z");
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "waiting_media");
+  assert.equal(job().deadLetterAt, null);
+});
+
+test("textless failed video records NEEDS_TEXT without deleting the video row, and pending captioned video extracts immediately", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const messages = rowsFor("menaWhatsAppMessages");
+  messages.splice(1);
+  Object.assign(messages[0], {
+    messageType: "videoMessage",
+    textBody: null,
+    caption: null,
+    mediaAvailable: true,
+    mediaDownloadStatus: "failed",
+  });
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "complete");
+  assert.equal(job().reasonCode, "NEEDS_TEXT");
+  assert.equal(job().deadLetterAt ?? null, null);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].messageType, "videoMessage");
+  assert.equal(messages[0].mediaDownloadStatus, "failed");
+
+  // Pending video with caption proceeds immediately without waiting_media.
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const captioned = rowsFor("menaWhatsAppMessages");
+  captioned.splice(1);
+  Object.assign(captioned[0], {
+    messageType: "videoMessage",
+    textBody: null,
+    caption: "خلاط كهربائي 12000 ريال",
+    mediaAvailable: true,
+    mediaDownloadStatus: "pending",
+  });
+  await processProductExtractionJob(job());
+  assert.notEqual(job().status, "waiting_media");
+  assert.equal(suggestions().length, 1);
+});
+
+test("not_required media never stalls waiting_media and skipped album video counts toward completion", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const messages = rowsFor("menaWhatsAppMessages");
+  messages.splice(1);
+  Object.assign(messages[0], {
+    messageType: "imageMessage",
+    textBody: "سماعة بلوتوث 4500 ريال",
+    mediaAvailable: true,
+    mediaDownloadStatus: "not_required",
+  });
+  await processProductExtractionJob(job());
+  assert.notEqual(job().status, "waiting_media");
+  assert.equal(suggestions().length, 1);
+
+  // Confirmed album of 3: 2 stored photos + 1 skipped video completes immediately.
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const albumMessages = rowsFor("menaWhatsAppMessages");
+  albumMessages.splice(3);
+  const oldTs = new Date(Date.now() - 2 * 60_000);
+  Object.assign(albumMessages[0], {
+    id: "name",
+    messageType: "imageMessage",
+    textBody: "طقم عطر فاخر 9000 ريال",
+    mediaAvailable: true,
+    mediaDownloadStatus: "stored",
+    mediaGroupId: "album-vid",
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 3,
+    messageTimestamp: oldTs,
+    createdAt: oldTs,
+  });
+  Object.assign(albumMessages[1], {
+    id: "img2",
+    messageType: "imageMessage",
+    textBody: null,
+    caption: null,
+    mediaAvailable: true,
+    mediaDownloadStatus: "stored",
+    mediaGroupId: "album-vid",
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 3,
+    messageTimestamp: oldTs,
+    createdAt: oldTs,
+  });
+  Object.assign(albumMessages[2], {
+    id: "vid3",
+    messageType: "videoMessage",
+    textBody: null,
+    caption: null,
+    mediaAvailable: false,
+    mediaDownloadStatus: "not_required",
+    mediaGroupId: "album-vid",
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 3,
+    messageTimestamp: oldTs,
+    createdAt: oldTs,
+  });
+  addStoredMediaRow("name", 0);
+  addStoredMediaRow("img2", 0);
+  await processProductExtractionJob(job());
+  assert.notEqual(job().status, "waiting_media");
+  assert.equal(suggestions()[0].extractedData.album_completion, "complete");
+
+  // Confirmed album of 2: 1 stored photo + 1 pending video proceeds without claiming complete or sealed_partial.
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const pendingAlbum = rowsFor("menaWhatsAppMessages");
+  pendingAlbum.splice(2);
+  Object.assign(pendingAlbum[0], {
+    id: "name",
+    messageType: "imageMessage",
+    textBody: "ساعة كلاسيك 7000 ريال",
+    mediaAvailable: true,
+    mediaDownloadStatus: "stored",
+    mediaGroupId: "album-vid-pending",
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 2,
+    messageTimestamp: oldTs,
+    createdAt: oldTs,
+  });
+  Object.assign(pendingAlbum[1], {
+    id: "vid2",
+    messageType: "videoMessage",
+    textBody: null,
+    caption: null,
+    mediaAvailable: true,
+    mediaDownloadStatus: "pending",
+    mediaGroupId: "album-vid-pending",
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 2,
+    messageTimestamp: oldTs,
+    createdAt: oldTs,
+  });
+  addStoredMediaRow("name", 0);
+  await processProductExtractionJob(job());
+  assert.notEqual(job().status, "waiting_media");
+  assert.equal(suggestions()[0].extractedData.album_completion, "unknown");
+});

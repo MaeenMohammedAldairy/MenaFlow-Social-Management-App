@@ -32,6 +32,7 @@ export async function claimWhatsAppProductGroupExtraction(
         status: "pending",
         stage: "received",
         claimToken: null,
+        deadLetterAt: null,
         attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
         nextRunAt: new Date(now.getTime() + 5_000),
         updatedAt: now,

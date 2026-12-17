@@ -108,7 +108,11 @@ export type WhatsAppGroupJobDisplay = {
   status: "processing" | "pending" | "waiting_media" | "waiting_association" | "failed" | null;
   outcome: "needs_text" | "quota_paused" | null;
   failureHint?: string;
+  providerBackoff?: boolean;
 };
+
+const PROVIDER_BACKOFF_REASONS = /^(?:(?:OPENAI|GEMINI)_(?:HTTP_)?(?:429|503)|AI_PROVIDER_COOLING_DOWN)$/;
+const PROVIDER_BACKOFF_HINT = "مزود التحليل مزدحم مؤقتًا؛ ستُعاد المحاولة تلقائيًا.";
 
 /** Active work takes precedence; otherwise report only the newest terminal job,
  * so an earlier failed/no-text member doesn't mask a later successful reading. */
@@ -129,15 +133,28 @@ export function whatsappGroupJobDisplay(
     (job.reasonCode === "PAUSED_AI_QUOTA" ||
       job.lastError === "PAUSED_AI_QUOTA" ||
       job.lastError?.startsWith("SUBSCRIPTION_LIMIT_REACHED") === true);
+  const isProviderBackoff = (job: (typeof relevant)[number]) =>
+    job.status === "pending" &&
+    !isQuotaPaused(job) &&
+    Boolean(job.lastError && PROVIDER_BACKOFF_REASONS.test(job.lastError.trim()));
   const active = (
     ["processing", "pending", "waiting_media", "waiting_association"] as const
   ).find((status) =>
     relevant.some(
       (job) =>
-        job.status === status && !(status === "pending" && isQuotaPaused(job)),
+        job.status === status &&
+        !(status === "pending" && (isQuotaPaused(job) || isProviderBackoff(job))),
     ),
   );
   if (active) return { status: active, outcome: null };
+  if (relevant.some(isProviderBackoff)) {
+    return {
+      status: "pending",
+      outcome: null,
+      providerBackoff: true,
+      failureHint: PROVIDER_BACKOFF_HINT,
+    };
+  }
   if (relevant.some(isQuotaPaused)) {
     return { status: null, outcome: "quota_paused" };
   }

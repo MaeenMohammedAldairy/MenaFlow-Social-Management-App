@@ -871,3 +871,677 @@ test("regional prices preserve separate labels, evidence and currencies without 
     null,
   );
 });
+
+test("H3: deduplicates valid imageIndexes, auto-attaches only textless same-group unassigned photos, and rejects invalid indexes", () => {
+  const textMsg = { ...source, id: "t1", groupId: "g1" };
+  const photo1 = { ...source, id: "p1", groupId: "g1", text: "" };
+  const photoWithCaption = {
+    ...source,
+    id: "p2",
+    groupId: "g1",
+    text: "منتج آخر منفصل",
+  };
+  const photoOtherGroup = { ...source, id: "p3", groupId: "g2", text: "" };
+
+  // 1. Duplicate valid image index [1, 1] is deduplicated, and textless p1 is auto-attached
+  // even if the model placed p1 inside nonProductMessageIds.
+  const okPayload = extraction();
+  okPayload.products[0].sourceMessageIds = ["t1"];
+  okPayload.products[0].imageIndexes = [1, 1];
+  okPayload.nonProductMessageIds = ["p1"];
+  const okRes = normalizeProductExtractionResponse(
+    JSON.stringify(okPayload),
+    [textMsg, photo1],
+    { imageSourceIds: ["p1"] },
+  );
+  assert.equal(okRes.candidates.length, 1);
+  assert.deepEqual(okRes.candidates[0].imageIndexes, [1]);
+  assert.deepEqual(okRes.candidates[0].sourceMessageIds, ["t1", "p1"]);
+
+  // 2. Out-of-range, non-integer, and non-array imageIndexes are rejected.
+  for (const bad of [[0], [2], [1.5], ["1"], "1"]) {
+    const p = extraction();
+    p.products[0].sourceMessageIds = ["t1", "p1"];
+    p.products[0].imageIndexes = bad;
+    assert.throws(
+      () =>
+        normalizeProductExtractionResponse(
+          JSON.stringify(p),
+          [textMsg, photo1],
+          { imageSourceIds: ["p1"] },
+        ),
+      /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+    );
+  }
+
+  // 3. Caption-bearing photo is NOT auto-attached.
+  const capPayload = extraction();
+  capPayload.products[0].sourceMessageIds = ["t1"];
+  capPayload.products[0].imageIndexes = [1];
+  capPayload.nonProductMessageIds = ["p2"];
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify(capPayload),
+        [textMsg, photoWithCaption],
+        { imageSourceIds: ["p2"] },
+      ),
+    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  );
+
+  // 4. Cross-group photo is NOT auto-attached.
+  const crossPayload = extraction();
+  crossPayload.products[0].sourceMessageIds = ["t1"];
+  crossPayload.products[0].imageIndexes = [1];
+  crossPayload.nonProductMessageIds = ["p3"];
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify(crossPayload),
+        [textMsg, photoOtherGroup],
+        { imageSourceIds: ["p3"] },
+      ),
+    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  );
+
+  // 5. Photo claimed explicitly by a later product is NOT auto-attached to the first.
+  const textMsg2 = { ...source, id: "t2", groupId: "g1" };
+  const claimedLater = extraction();
+  claimedLater.products[0].sourceMessageIds = ["t1"];
+  claimedLater.products[0].imageIndexes = [1];
+  const second = structuredClone(extraction().products[0]);
+  second.sourceMessageIds = ["t2", "p1"];
+  second.imageIndexes = [1];
+  claimedLater.products.push(second);
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify(claimedLater),
+        [textMsg, textMsg2, photo1],
+        { imageSourceIds: ["p1"] },
+      ),
+    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  );
+
+  // 6. Photo auto-attached to product 1 cannot also be auto-attached to product 2.
+  const sharedPhoto = extraction();
+  sharedPhoto.products[0].sourceMessageIds = ["t1"];
+  sharedPhoto.products[0].imageIndexes = [1];
+  const secondAuto = structuredClone(extraction().products[0]);
+  secondAuto.sourceMessageIds = ["t2"];
+  secondAuto.imageIndexes = [1];
+  sharedPhoto.products.push(secondAuto);
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify(sharedPhoto),
+        [textMsg, textMsg2, photo1],
+        { imageSourceIds: ["p1"] },
+      ),
+    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  );
+});
+
+test("H3: shared-source accepts deterministic non-overlapping identity spans (missing or drifted offsets) and still rejects duplicates", () => {
+  const extended = { ...source, text: `${source.text}، معطف صوف فاخر` };
+  const makeSecond = () => {
+    const second = structuredClone(extraction().products[0]);
+    second.data = {
+      ...second.data,
+      name: "معطف صوف فاخر",
+      description: null,
+      price: null,
+      currency: null,
+      availability: null,
+    };
+    second.evidence = {
+      ...second.evidence,
+      name: "معطف صوف فاخر",
+      description: null,
+      price: null,
+      currency: null,
+      availability: null,
+    };
+    return second;
+  };
+  const expectedStart = extended.text.indexOf("معطف صوف فاخر");
+  const expectedSpan = {
+    sourceId: source.id,
+    start: expectedStart,
+    end: expectedStart + "معطف صوف فاخر".length,
+  };
+
+  // Missing evidence_spans on second product still passes with deterministic span.
+  const missingSpan = extraction();
+  const s1 = makeSecond();
+  delete s1.evidence_spans;
+  missingSpan.products.push(s1);
+  const res1 = normalizeProductExtractionResponse(JSON.stringify(missingSpan), [
+    extended,
+  ]);
+  assert.equal(res1.candidates.length, 2);
+  assert.deepEqual(res1.candidates[1].evidenceSpans.name, expectedSpan);
+
+  // Off-by-two model span on second product is corrected deterministically.
+  const driftedSpan = extraction();
+  const s2 = makeSecond();
+  s2.evidence_spans = {
+    name: {
+      source_id: source.id,
+      start: expectedStart + 2,
+      end: expectedStart + "معطف صوف فاخر".length + 2,
+    },
+  };
+  driftedSpan.products.push(s2);
+  const res2 = normalizeProductExtractionResponse(JSON.stringify(driftedSpan), [
+    extended,
+  ]);
+  assert.deepEqual(res2.candidates[1].evidenceSpans.name, expectedSpan);
+
+  // Repeating the exact same product with a duplicated price token in the text still fails.
+  const dupPriceSource = { ...source, text: `${source.text}، السعر 120` };
+  const dupPayload = extraction();
+  dupPayload.products.push(structuredClone(dupPayload.products[0]));
+  delete dupPayload.products[1].evidence_spans;
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(JSON.stringify(dupPayload), [
+        dupPriceSource,
+      ]),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+
+  // Non-literal fabricated evidence quote with no other grounded signal is demoted to not_product.
+  const fabricatedOnly = extraction();
+  const s3 = makeSecond();
+  s3.evidence.name = "منتج غير موجود بالنص";
+  delete s3.evidence_spans;
+  fabricatedOnly.products.push(s3);
+  const demoted = normalizeProductExtractionResponse(
+    JSON.stringify(fabricatedOnly),
+    [extended],
+  );
+  assert.equal(demoted.candidates[1].classification, "not_product");
+
+  // Non-literal fabricated name quote paired with a reused price still fails shared-source guard.
+  const fabricatedWithPrice = extraction();
+  const s4 = makeSecond();
+  s4.data.price = fabricatedWithPrice.products[0].data.price;
+  s4.evidence.price = fabricatedWithPrice.products[0].evidence.price;
+  s4.evidence.name = "منتج غير موجود بالنص";
+  delete s4.evidence_spans;
+  fabricatedWithPrice.products.push(s4);
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(JSON.stringify(fabricatedWithPrice), [
+        extended,
+      ]),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+});
+
+test("H3: prepareAlbumFoldedSources retains an empty album container if its id is in visionImageSourceIds", async () => {
+  const { prepareAlbumFoldedSources } =
+    await import("./whatsapp-album-vision-folding.ts");
+  const containerSource = { ...source, id: "alb-container", text: "" };
+  const photoSource = { ...source, id: "alb-photo", text: "" };
+  const meta = new Map([
+    [
+      "alb-container",
+      {
+        id: "alb-container",
+        messageType: "albumMessage",
+        mediaAvailable: false,
+        mediaGroupId: "grp-alb",
+        mediaGroupSource: "provider_album_container",
+      },
+    ],
+    [
+      "alb-photo",
+      {
+        id: "alb-photo",
+        messageType: "image",
+        mediaAvailable: true,
+        mediaGroupId: "grp-alb",
+        mediaGroupSource: "provider_album_container",
+      },
+    ],
+  ]);
+
+  const withoutVision = prepareAlbumFoldedSources({
+    sources: [containerSource, photoSource],
+    messageMetaById: meta,
+    visionImageSourceIds: ["alb-photo"],
+  });
+  assert.deepEqual(withoutVision.excludedContainerIds, ["alb-container"]);
+  assert.deepEqual(
+    withoutVision.aiSources.map((s) => s.id),
+    ["alb-photo"],
+  );
+
+  const withVisionOnContainer = prepareAlbumFoldedSources({
+    sources: [containerSource, photoSource],
+    messageMetaById: meta,
+    visionImageSourceIds: ["alb-container", "alb-photo"],
+  });
+  assert.deepEqual(withVisionOnContainer.excludedContainerIds, []);
+  assert.deepEqual(
+    withVisionOnContainer.aiSources.map((s) => s.id),
+    ["alb-container", "alb-photo"],
+  );
+});
+
+test("H3-1 & H3-2: shared-source blocks duplicate products across repeated quotes and description while allowing independent identity evidence", () => {
+  const makeProduct = (id, data, evidence, evidenceSpans) => ({
+    sourceMessageIds: [id],
+    data: {
+      name: null,
+      sku: null,
+      aliases: [],
+      description: null,
+      price: null,
+      currency: "SAR",
+      availability: null,
+      ...data,
+    },
+    evidence: {
+      name: null,
+      sku: null,
+      aliases: null,
+      description: null,
+      price: null,
+      currency: "ريال",
+      availability: null,
+      ...evidence,
+    },
+    confidence: {
+      name: evidence.name ? 0.92 : 0,
+      sku: evidence.sku ? 0.92 : 0,
+      aliases: 0,
+      description: evidence.description ? 0.9 : 0,
+      price: evidence.price ? 0.92 : 0,
+      currency: 0.9,
+      availability: 0,
+    },
+    ...(evidenceSpans ? { evidence_spans: evidenceSpans } : {}),
+  });
+
+  // 1. Repeated identical name twice in the same message without (and with) evidence_spans.
+  const repeatedNameSrc = {
+    ...source,
+    id: "m-rep-name",
+    text: "عرض قميص قطني — خصم على قميص قطني — السعر 120 ريال",
+  };
+  const shirt = () =>
+    makeProduct(
+      repeatedNameSrc.id,
+      { name: "قميص قطني", price: "120" },
+      { name: "قميص قطني", price: "120" },
+    );
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [shirt(), shirt()],
+          nonProductMessageIds: [],
+        }),
+        [repeatedNameSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+  const secondIdx = repeatedNameSrc.text.lastIndexOf("قميص قطني");
+  const shirtWithSecondSpan = makeProduct(
+    repeatedNameSrc.id,
+    { name: "قميص قطني", price: "120" },
+    { name: "قميص قطني", price: "120" },
+    {
+      name: {
+        source_id: repeatedNameSrc.id,
+        start: secondIdx,
+        end: secondIdx + "قميص قطني".length,
+      },
+    },
+  );
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [shirt(), shirtWithSecondSpan],
+          nonProductMessageIds: [],
+        }),
+        [repeatedNameSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+
+  // 2. Duplicate product via name -> description (overlapping, repeated phrase, and extra tagline with same name/price).
+  const singleSrc = { ...source, id: "m-desc-dup", text: "قميص قطني 120 ريال" };
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [
+            makeProduct(
+              singleSrc.id,
+              { name: "قميص قطني", price: "120" },
+              { name: "قميص قطني", price: "120" },
+            ),
+            makeProduct(
+              singleSrc.id,
+              {
+                name: "قميص قطني",
+                description: "قميص قطني 120 ريال",
+                price: "120",
+              },
+              {
+                name: "قميص قطني",
+                description: "قميص قطني 120 ريال",
+                price: "120",
+              },
+            ),
+          ],
+          nonProductMessageIds: [],
+        }),
+        [singleSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [
+            shirt(),
+            makeProduct(
+              repeatedNameSrc.id,
+              { name: null, description: "قميص قطني", price: "120" },
+              { name: null, description: "قميص قطني", price: "120" },
+            ),
+          ],
+          nonProductMessageIds: [],
+        }),
+        [repeatedNameSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+  const taglineSrc = {
+    ...source,
+    id: "m-tagline",
+    text: "قميص قطني 120 ريال — أصلي 100%",
+  };
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [
+            makeProduct(
+              taglineSrc.id,
+              { name: "قميص قطني", price: "120" },
+              { name: "قميص قطني", price: "120" },
+            ),
+            makeProduct(
+              taglineSrc.id,
+              { name: "قميص قطني", description: "أصلي 100%", price: "120" },
+              { name: "قميص قطني", description: "أصلي 100%", price: "120" },
+            ),
+          ],
+          nonProductMessageIds: [],
+        }),
+        [taglineSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+
+  // 3. Two distinct products sharing a similar/identical base name with independent evidence (SKU, or distinct description + price, or distinct descriptions on both).
+  const skuSrc = {
+    ...source,
+    id: "m-sku",
+    text: "قميص قطني SKU-101 السعر 120 ريال\nقميص قطني SKU-202 السعر 120 ريال",
+  };
+  const skuRes = normalizeProductExtractionResponse(
+    JSON.stringify({
+      products: [
+        makeProduct(
+          skuSrc.id,
+          { name: "قميص قطني", sku: "SKU-101", price: "120" },
+          { name: "قميص قطني", sku: "SKU-101", price: "120" },
+        ),
+        makeProduct(
+          skuSrc.id,
+          { name: "قميص قطني", sku: "SKU-202", price: "120" },
+          { name: "قميص قطني", sku: "SKU-202", price: "120" },
+        ),
+      ],
+      nonProductMessageIds: [],
+    }),
+    [skuSrc],
+  );
+  assert.equal(skuRes.candidates.length, 2);
+
+  const variantDescSrc = {
+    ...source,
+    id: "m-var-desc",
+    text: "قميص قطني — موديل صيفي 120 ريال\nقميص قطني — موديل شتوي 180 ريال",
+  };
+  const variantDescRes = normalizeProductExtractionResponse(
+    JSON.stringify({
+      products: [
+        makeProduct(
+          variantDescSrc.id,
+          { name: "قميص قطني", description: "موديل صيفي", price: "120" },
+          { name: "قميص قطني", description: "موديل صيفي", price: "120" },
+        ),
+        makeProduct(
+          variantDescSrc.id,
+          { name: "قميص قطني", description: "موديل شتوي", price: "180" },
+          { name: "قميص قطني", description: "موديل شتوي", price: "180" },
+        ),
+      ],
+      nonProductMessageIds: [],
+    }),
+    [variantDescSrc],
+  );
+  assert.equal(variantDescRes.candidates.length, 2);
+
+  const similarNameSrc = {
+    ...source,
+    id: "m-similar",
+    text: "قميص قطني أزرق 120 ريال\nقميص قطني أحمر 130 ريال",
+  };
+  const similarNameRes = normalizeProductExtractionResponse(
+    JSON.stringify({
+      products: [
+        makeProduct(
+          similarNameSrc.id,
+          { name: "قميص قطني أزرق", price: "120" },
+          { name: "قميص قطني أزرق", price: "120" },
+        ),
+        makeProduct(
+          similarNameSrc.id,
+          { name: "قميص قطني أحمر", price: "130" },
+          { name: "قميص قطني أحمر", price: "130" },
+        ),
+      ],
+      nonProductMessageIds: [],
+    }),
+    [similarNameSrc],
+  );
+  assert.equal(similarNameRes.candidates.length, 2);
+
+  // 4. Two distinct products in the same message with distinct names and prices.
+  const twoDistinctSrc = {
+    ...source,
+    id: "m-two",
+    text: "قميص قطني 120 ريال\nمعطف صوف 250 ريال",
+  };
+  const twoDistinctRes = normalizeProductExtractionResponse(
+    JSON.stringify({
+      products: [
+        makeProduct(
+          twoDistinctSrc.id,
+          { name: "قميص قطني", price: "120" },
+          { name: "قميص قطني", price: "120" },
+        ),
+        makeProduct(
+          twoDistinctSrc.id,
+          { name: "معطف صوف", price: "250" },
+          { name: "معطف صوف", price: "250" },
+        ),
+      ],
+      nonProductMessageIds: [],
+    }),
+    [twoDistinctSrc],
+  );
+  assert.equal(twoDistinctRes.candidates.length, 2);
+
+  // 5. Repeated price alone (even with explicit model span or discount price) without independent identity fails.
+  const priceOnlySrc = {
+    ...source,
+    id: "m-price-only",
+    text: "قميص قطني 150 ريال — بعد الخصم 120 ريال — متوفر 120 ريال",
+  };
+  const secondPriceIdx = priceOnlySrc.text.indexOf("120");
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [
+            makeProduct(
+              priceOnlySrc.id,
+              { name: "قميص قطني", price: "150" },
+              { name: "قميص قطني", price: "150" },
+            ),
+            makeProduct(
+              priceOnlySrc.id,
+              { name: "قميص قطني", price: "120" },
+              { name: "قميص قطني", price: "120" },
+              {
+                price: {
+                  source_id: priceOnlySrc.id,
+                  start: secondPriceIdx,
+                  end: secondPriceIdx + 3,
+                },
+              },
+            ),
+          ],
+          nonProductMessageIds: [],
+        }),
+        [priceOnlySrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+
+  // 6. Valid literal quote vs non-literal quote (diacritics mismatch without matching span & fabricated quote).
+  const diacriticSrc = {
+    ...source,
+    id: "m-diacritic",
+    text: "قميص قطني 120 ريال\nمِعْطف صوف 250 ريال",
+  };
+  const literalOk = normalizeProductExtractionResponse(
+    JSON.stringify({
+      products: [
+        makeProduct(
+          diacriticSrc.id,
+          { name: "قميص قطني", price: "120" },
+          { name: "قميص قطني", price: "120" },
+        ),
+        makeProduct(
+          diacriticSrc.id,
+          { name: "مِعْطف صوف", price: "250" },
+          { name: "مِعْطف صوف", price: "250" },
+        ),
+      ],
+      nonProductMessageIds: [],
+    }),
+    [diacriticSrc],
+  );
+  assert.equal(literalOk.candidates.length, 2);
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [
+            makeProduct(
+              diacriticSrc.id,
+              { name: "قميص قطني", price: "120" },
+              { name: "قميص قطني", price: "120" },
+            ),
+            makeProduct(
+              diacriticSrc.id,
+              { name: "معطف صوف", price: "250" },
+              { name: "معطف صوف", price: "250" },
+            ),
+          ],
+          nonProductMessageIds: [],
+        }),
+        [diacriticSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+
+  // 7. Arabic + emoji surrogate-pair offsets (drifted code-point offset corrected to exact UTF-16 slice)
+  //    and Arabic orthographic duplicate (أ/ا, ة/ه) rejected.
+  const emojiSrc = {
+    ...source,
+    id: "m-emoji",
+    text: "🔥 عرض: قميص قطني 👕 120 ريال\n🧥 جديد: معطف صوف فاخر 250 ريال",
+  };
+  const coatQuote = "معطف صوف فاخر";
+  const emojiRes = normalizeProductExtractionResponse(
+    JSON.stringify({
+      products: [
+        makeProduct(
+          emojiSrc.id,
+          { name: "قميص قطني", price: "120" },
+          { name: "قميص قطني", price: "120" },
+        ),
+        makeProduct(
+          emojiSrc.id,
+          { name: coatQuote, price: "250" },
+          { name: coatQuote, price: "250" },
+          {
+            // Simulated off-by-3 offset from counting surrogate pairs as 1 unit.
+            name: {
+              source_id: emojiSrc.id,
+              start: emojiSrc.text.indexOf(coatQuote) - 3,
+              end: emojiSrc.text.indexOf(coatQuote) + coatQuote.length - 3,
+            },
+          },
+        ),
+      ],
+      nonProductMessageIds: [],
+    }),
+    [emojiSrc],
+  );
+  assert.equal(emojiRes.candidates.length, 2);
+  const coatSpan = emojiRes.candidates[1].evidenceSpans.name;
+  assert.equal(emojiSrc.text.slice(coatSpan.start, coatSpan.end), coatQuote);
+
+  const orthoSrc = {
+    ...source,
+    id: "m-ortho",
+    text: "أحذية جلدية 100 ريال — احذيه جلديه 100 ريال",
+  };
+  assert.throws(
+    () =>
+      normalizeProductExtractionResponse(
+        JSON.stringify({
+          products: [
+            makeProduct(
+              orthoSrc.id,
+              { name: "أحذية جلدية", price: "100" },
+              { name: "أحذية جلدية", price: "100" },
+            ),
+            makeProduct(
+              orthoSrc.id,
+              { name: "احذيه جلديه", price: "100" },
+              { name: "احذيه جلديه", price: "100" },
+            ),
+          ],
+          nonProductMessageIds: [],
+        }),
+        [orthoSrc],
+      ),
+    /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
+  );
+});

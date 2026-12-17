@@ -509,3 +509,22 @@ test("a conflict cannot be hidden by a high score and OCR units stay distinct", 
     }).includes("من الصور: 6800 RPM · 600 mAh"),
   );
 });
+
+test("informational vision review notes show Arabic labels without being tagged as conflicts", async () => {
+  const { reviewTier } = await import("./whatsapp-link-review-copy.ts");
+  for (const [note, expected] of [
+    ["ambiguous_match", "يوجد أكثر من إعلان متقارب في النتيجة"],
+    ["weak_match", "تطابق بصري ضعيف — يحتاج تأكيدًا"],
+    ["brand_not_in_text", "العلامة على الصورة غير مذكورة في النص"],
+  ]) {
+    assert.ok(
+      linkEvidenceChips({ evidence: { note } }).includes(expected),
+      `missing Arabic chip for ${note}`,
+    );
+    assert.notEqual(
+      reviewTier({ confidence: 0.6, evidence: { note } }),
+      "conflict",
+      `${note} should not be classified as conflict`,
+    );
+  }
+});

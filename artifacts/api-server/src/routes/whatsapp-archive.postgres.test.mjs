@@ -50,7 +50,7 @@ test(
       );
     }
     await pool.query(`CREATE UNIQUE INDEX archive_run ON mena_whatsapp_sync_states(workspace_id,instance_name,group_id);
-    CREATE UNIQUE INDEX archive_msg ON mena_whatsapp_messages(owner_id,instance_name,group_id,remote_message_id);
+    CREATE UNIQUE INDEX archive_msg ON mena_whatsapp_messages(workspace_id,instance_name,group_id,remote_message_id);
     INSERT INTO mena_whatsapp_connections(owner_id,workspace_id,instance_name,status,sync_messages_enabled,sync_images_enabled) VALUES ('o','w','i','connected',true,true);
     INSERT INTO mena_whatsapp_groups(id,workspace_id,instance_name,name,kind) VALUES ('g','w','i','Group','group');
     INSERT INTO mena_whatsapp_group_selections(group_id,workspace_id,instance_name,group_jid,group_name,selected,product_auto_extract,link_automation) VALUES ('g','w','i','g@g.us','Group',true,true,'manual');`);
@@ -69,10 +69,10 @@ test(
     const overrides = {
       "@workspace/db": `export * from '@workspace/db/schema';export const {db,pool}=globalThis.archiveTest;`,
       "whatsapp-evolution": `export class EvolutionApiError extends Error{}; export const evolutionRequest=async()=>({messages:{records:globalThis.archiveTest.records}});`,
-      "owner-access": `export const requestOwnerId=()=>"o";export const requireOwnerId=requestOwnerId;`,
-      "workspace-context": `export const requireWorkspace=(q,r,n)=>n();export const requestWorkspaceId=()=>"w";`,
+      "owner-access": `export const requestOwnerId=()=>"o";export const requireOwnerId=requestOwnerId;export const canWriteProducts=(role)=>role==="owner"||role==="admin";export const isLocalAuthDisabled=()=>false;`,
+      "workspace-context": `export const requireWorkspace=(q,r,n)=>n();export const requestWorkspaceId=()=>"w";export const requestWorkspaceContext=()=>({userId:"o",workspaceId:"w",workspaceName:"W",role:"owner"});`,
       logger: `export const logger={info(){},warn(){},debug(){},error(e){globalThis.archiveTest.errors.push(e.error?.stack??e)}}`,
-      "whatsapp-sender-registry": `export const recordWhatsAppSenderObservation=async()=>{},getWhatsAppSenderAliasMap=async()=>new Map(),getWhatsAppSenderPolicies=getWhatsAppSenderAliasMap,senderPolicyBlocksAutoLink=()=>false;`,
+      "whatsapp-sender-registry": `export const recordWhatsAppSenderObservation=async()=>{},getWhatsAppSenderAliasMap=async()=>new Map(),getWhatsAppSenderPolicies=getWhatsAppSenderAliasMap,senderPolicyBlocksAutoLink=()=>false,resolveWhatsAppSenderByNumericLid=async()=>null;`,
     };
     const bundle = await build({
       stdin: {

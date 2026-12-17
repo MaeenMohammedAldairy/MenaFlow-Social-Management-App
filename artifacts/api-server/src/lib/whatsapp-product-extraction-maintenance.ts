@@ -60,7 +60,10 @@ export async function releaseJobsWaitingOnTerminalMedia(
           ),
           and(
             eq(menaWhatsAppMessages.mediaAvailable, true),
-            eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
+            inArray(menaWhatsAppMessages.mediaDownloadStatus, [
+              "failed",
+              "not_required",
+            ]),
           ),
         ),
       ),
@@ -75,6 +78,7 @@ export async function releaseJobsWaitingOnTerminalMedia(
       status: "pending",
       stage: "received",
       lastError: null,
+      deadLetterAt: null,
       nextRunAt: new Date(now),
       updatedAt: new Date(now),
     })

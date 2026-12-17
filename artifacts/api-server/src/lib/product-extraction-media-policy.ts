@@ -62,7 +62,79 @@ export type MediaGateMessage = {
   mediaAvailable: boolean;
   /** `mena_whatsapp_messages.media_download_status`. */
   mediaDownloadStatus: string | null;
+  /**
+   * Whether the vision extractor can inspect this message's media. Videos are
+   * kept for display/relinking only, so `false` keeps them from blocking text
+   * or photos and from failing a textless message as unrecoverable media.
+   * Defaults to `true` for callers that do not distinguish media kinds.
+   */
+  visionReadable?: boolean;
 };
+
+/** Download statuses that the worker will never revisit automatically. */
+export function isSettledWhatsAppMediaDownloadStatus(
+  status: string | null | undefined,
+): boolean {
+  return (
+    status === "stored" || status === "failed" || status === "not_required"
+  );
+}
+
+/** True for WhatsApp video message/media types (including round PTV video notes). */
+export function isWhatsAppVideoMessageType(
+  value: string | null | undefined,
+): boolean {
+  const normalized = value?.trim().toLowerCase() ?? "";
+  return (
+    normalized === "video" ||
+    normalized === "videomessage" ||
+    normalized === "ptv" ||
+    normalized === "ptvmessage"
+  );
+}
+
+function isVideoMediaEntry(entry: {
+  mediaType?: unknown;
+  mimeType?: unknown;
+}): boolean {
+  if (
+    typeof entry.mediaType === "string" &&
+    isWhatsAppVideoMessageType(entry.mediaType)
+  ) {
+    return true;
+  }
+  return (
+    typeof entry.mimeType === "string" &&
+    entry.mimeType.trim().toLowerCase().startsWith("video/")
+  );
+}
+
+/** True when a message carries only video attachments (no still image for vision). */
+export function isWhatsAppVideoOnlyMedia(input: {
+  messageType?: string | null;
+  mediaRows?: ReadonlyArray<{
+    mediaType?: string | null;
+    mimeType?: string | null;
+  }> | null;
+  sourceMediaPayload?: unknown;
+}): boolean {
+  if (input.mediaRows && input.mediaRows.length > 0) {
+    return input.mediaRows.every((row) => isVideoMediaEntry(row));
+  }
+  if (
+    Array.isArray(input.sourceMediaPayload) &&
+    input.sourceMediaPayload.length > 0
+  ) {
+    const records = input.sourceMediaPayload.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === "object" && !Array.isArray(item)),
+    );
+    if (records.length > 0) {
+      return records.every((entry) => isVideoMediaEntry(entry));
+    }
+  }
+  return isWhatsAppVideoMessageType(input.messageType);
+}
 
 export type WhatsAppMediaGateDecision =
   | {
@@ -112,6 +184,9 @@ export type WhatsAppMediaGateDecision =
 export function decideWhatsAppMediaGate(
   messages: readonly MediaGateMessage[],
 ): WhatsAppMediaGateDecision {
+  const isVisionBlocking = (message: MediaGateMessage): boolean =>
+    message.mediaAvailable && message.visionReadable !== false;
+
   const failed = [
     ...new Set(
       messages
@@ -123,11 +198,22 @@ export function decideWhatsAppMediaGate(
     ),
   ];
 
+  const blockingFailed = [
+    ...new Set(
+      messages
+        .filter(
+          (message) =>
+            isVisionBlocking(message) &&
+            message.mediaDownloadStatus === "failed",
+        )
+        .map((message) => message.id),
+    ),
+  ];
+
   const inFlight = messages.some(
     (message) =>
-      message.mediaAvailable &&
-      message.mediaDownloadStatus !== "stored" &&
-      message.mediaDownloadStatus !== "failed",
+      isVisionBlocking(message) &&
+      !isSettledWhatsAppMediaDownloadStatus(message.mediaDownloadStatus),
   );
   if (inFlight) {
     return {
@@ -141,13 +227,13 @@ export function decideWhatsAppMediaGate(
     messages.some((message) => message.hasText) ||
     messages.some(
       (message) =>
-        message.mediaAvailable && message.mediaDownloadStatus === "stored",
+        isVisionBlocking(message) && message.mediaDownloadStatus === "stored",
     );
-  if (!anythingReadable && failed.length > 0) {
+  if (!anythingReadable && blockingFailed.length > 0) {
     return {
       outcome: "terminal",
       reason: "WHATSAPP_MEDIA_DOWNLOAD_FAILED",
-      messageIds: failed,
+      messageIds: blockingFailed,
     };
   }
 

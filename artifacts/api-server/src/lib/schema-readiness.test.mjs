@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { mock } from "node:test";
 import "./test-support/ts-extension-hooks.mjs";
 import {
   REQUIRED_SCHEMA_COLUMNS,
   REQUIRED_SCHEMA_CONSTRAINTS,
   REQUIRED_SCHEMA_FUNCTIONS,
+  REQUIRED_SCHEMA_INDEXES,
   createSchemaGate,
   flattenRequiredSchemaColumns,
   isMissingSchemaError,
+  missingSchemaRequirementsSql,
 } from "./schema-readiness.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -115,6 +117,87 @@ test("sentinel map covers every table and column added since the 0000 baseline s
     ),
     "plan.self_change audit constraint sentinel must be present",
   );
+  assert.ok(
+    REQUIRED_SCHEMA_CONSTRAINTS.some(
+      (item) =>
+        item.kind === "fk" &&
+        item.table === "mena_whatsapp_message_media" &&
+        item.name === "mena_whatsapp_message_media_message_fk",
+    ),
+    "H4-b composite message/media FK sentinel must be present",
+  );
+
+  // Every required index must exist in the latest snapshot with the exact
+  // uniqueness flag, key columns, and column order.
+  assert.ok(
+    REQUIRED_SCHEMA_INDEXES.some(
+      (item) =>
+        item.table === "mena_whatsapp_messages" &&
+        item.name ===
+          "mena_whatsapp_messages_ws_instance_group_id_remote_id_key" &&
+        item.unique === true,
+    ),
+    "whatsapp-sync ON CONFLICT unique index sentinel must be present",
+  );
+  assert.ok(
+    REQUIRED_SCHEMA_INDEXES.some(
+      (item) =>
+        item.table === "mena_whatsapp_message_media" &&
+        item.name === "mena_whatsapp_message_media_msg_ws_inst_idx" &&
+        item.unique === false,
+    ),
+    "H4-b supporting FK child index sentinel must be present",
+  );
+  for (const item of REQUIRED_SCHEMA_INDEXES) {
+    const table = latest.tables[`public.${item.table}`];
+    assert.ok(
+      table,
+      `index sentinel table ${item.table} missing from snapshot`,
+    );
+    const snapIdx = table.indexes?.[item.name];
+    assert.ok(
+      snapIdx,
+      `index sentinel ${item.table}.${item.name} missing from snapshot`,
+    );
+    assert.equal(
+      Boolean(snapIdx.isUnique),
+      item.unique,
+      `index sentinel ${item.name} uniqueness mismatch`,
+    );
+    const snapCols = (snapIdx.columns ?? []).map((col) =>
+      String(col.expression),
+    );
+    assert.deepEqual(
+      snapCols,
+      [...item.columns],
+      `index sentinel ${item.name} columns/order mismatch`,
+    );
+  }
+});
+
+test("missingSchemaRequirementsSql checks pg_index validity/readiness, columns, non-partial predicate, and FK/CHECK validation", () => {
+  const query = missingSchemaRequirementsSql();
+  const fragments = [];
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node.queryChunks)) {
+      for (const chunk of node.queryChunks) walk(chunk);
+    } else if (Array.isArray(node.value)) {
+      fragments.push(node.value.join(""));
+    }
+  };
+  walk(query);
+  const sqlText = fragments.join(" ");
+  assert.match(sqlText, /FROM pg_index AS ix/i);
+  assert.match(sqlText, /\bAND\s+ix\.indisvalid\s+AND\s+ix\.indisready\b/);
+  assert.match(sqlText, /\bAND\s+ix\.indpred IS NULL\b/i);
+  assert.match(sqlText, /\bAND\s+ix\.indisunique\s*=\s*required\.is_unique\b/);
+  assert.match(sqlText, /\bAND\s+ix\.indnkeyatts\b/);
+  assert.match(sqlText, /\bAND\s+c\.convalidated\b/);
+  assert.match(sqlText, /required\.kind = 'fk' AND c\.contype = 'f'/i);
+  assert.match(sqlText, /\bc\.confdeltype\b/);
+  assert.match(sqlText, /\bc\.confupdtype\b/);
+  assert.match(sqlText, /\bAS missing_indexes\b/i);
 });
 
 test("readiness probe, worker loops and cron pass all delegate to the shared schema gate", () => {
@@ -389,4 +472,344 @@ test("startBackgroundWorkerLoop suppresses duplicate stack logs only for flagged
   } finally {
     await loop2.stop();
   }
+});
+
+test("isMissingSchemaError accepts 42P10 (direct and wrapped) and rejects non-schema PG errors", async () => {
+  assert.equal(isMissingSchemaError({ code: "42P10" }), true);
+  assert.equal(
+    isMissingSchemaError({ cause: { cause: { code: "42P10" } } }),
+    true,
+  );
+  assert.equal(
+    isMissingSchemaError(
+      new Error("wrapped", {
+        cause: Object.assign(
+          new Error("no unique or exclusion constraint matching ON CONFLICT"),
+          { code: "42P10" },
+        ),
+      }),
+    ),
+    true,
+  );
+  for (const code of [
+    "23505",
+    "23503",
+    "23514",
+    "40P01",
+    "42601",
+    "55P03",
+    "57014",
+    "08006",
+  ]) {
+    assert.equal(
+      isMissingSchemaError({ code }),
+      false,
+      `code ${code} must not match isMissingSchemaError`,
+    );
+  }
+  assert.equal(isMissingSchemaError(new Error("generic error")), false);
+  assert.equal(isMissingSchemaError(null), false);
+
+  // createSchemaGate respects recheckMs on a fresh ready result, and re-probes
+  // once the ready result ages past recheckMs.
+  let clock = 1_000;
+  let missing = [];
+  let probes = 0;
+  const errors = [];
+  const infos = [];
+  const gate = createSchemaGate({
+    now: () => clock,
+    probe: async () => {
+      probes += 1;
+      return missing;
+    },
+    recheckMs: 15_000,
+    logError: (fields, message) => errors.push({ fields, message }),
+    logInfo: (fields, message) => infos.push({ fields, message }),
+  });
+  assert.equal(await gate.shouldRun(), true);
+  assert.equal(probes, 1);
+  // Non-schema error does not invalidate cached ready state.
+  assert.equal(gate.noteError({ code: "23505" }), false);
+  assert.equal(await gate.shouldRun(), true);
+  assert.equal(probes, 1);
+  // Repeated 42P10 while ready is still fresh (< recheckMs) returns true
+  // (suppressing noisy logs) without triggering a new catalog query per row.
+  clock += 500;
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(gate.noteError({ cause: { code: "42P10" } }), true);
+    assert.equal(await gate.shouldRun(), true);
+  }
+  assert.equal(probes, 1, "fresh ready cache avoids repeated catalog probes");
+  // Once ready ages past recheckMs, 42P10 invalidates and detects missing schema.
+  clock += 15_000;
+  missing = ["index:mena_whatsapp_messages_ws_instance_group_id_remote_id_key"];
+  assert.equal(gate.noteError({ cause: { code: "42P10" } }), true);
+  assert.equal(await gate.shouldRun(), false);
+  assert.equal(probes, 2);
+  assert.equal(errors.length, 1);
+  assert.equal(infos.length, 0);
+});
+
+test("transient probe failure after noteError preserves known behind status without altering unknown/ready behavior", async () => {
+  let clock = 1_000;
+  let failProbe = false;
+  let missing = [
+    "index:mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
+  ];
+  let probes = 0;
+  const gate = createSchemaGate({
+    now: () => clock,
+    recheckMs: 15_000,
+    probe: async () => {
+      probes += 1;
+      if (failProbe) throw new Error("connection terminated unexpectedly");
+      return missing;
+    },
+    logError: () => {},
+    logInfo: () => {},
+  });
+
+  // 1. Gate is behind.
+  assert.equal(await gate.shouldRun(), false);
+  assert.equal(gate.snapshot().status, "behind");
+  assert.equal(probes, 1);
+
+  // 2. 42P10 occurs -> triggers re-probe on next shouldRun.
+  assert.equal(gate.noteError({ cause: { code: "42P10" } }), true);
+
+  // 3–4. Probe starts and fails with a transient DB connection error.
+  failProbe = true;
+  assert.equal(
+    await gate.shouldRun(),
+    false,
+    "behind gate must NOT flip to ready on a transient probe error",
+  );
+  // 5. Status stays behind and missing list stays intact.
+  assert.equal(gate.snapshot().status, "behind");
+  assert.deepEqual(gate.snapshot().missing, missing);
+  assert.equal(probes, 2);
+
+  // Once the DB recovers and the migration is applied, gate resumes cleanly.
+  failProbe = false;
+  missing = [];
+  clock += 15_000;
+  assert.equal(await gate.shouldRun(), true);
+  assert.equal(gate.snapshot().status, "ready");
+  assert.equal(probes, 3);
+
+  // After a confirmed ready state, a transient probe failure still does not
+  // falsely mark the gate behind.
+  clock += 20_000;
+  assert.equal(gate.noteError({ cause: { code: "42P10" } }), true);
+  failProbe = true;
+  assert.equal(await gate.shouldRun(), true);
+  assert.notEqual(gate.snapshot().status, "behind");
+  assert.equal(probes, 4);
+});
+
+test("processWhatsAppWebhookInbox preserves attempts when behind + probe connection error, and avoids per-message catalog probes when ready", async (t) => {
+  const previousKey = process.env.ENCRYPTION_KEY;
+  process.env.ENCRYPTION_KEY = "test-only-encryption-key-for-readiness";
+  const { encryptSensitiveValue } = await import("./meta-token-crypto.ts");
+  const realSchema = await import("@workspace/db/schema");
+  const { processSchemaGate } = await import("./schema-readiness.ts");
+
+  let probeMode = "behind";
+  let probeCalls = 0;
+  const rows = [];
+  const updateOps = [];
+  const logs = [];
+  let syncCalls = 0;
+
+  const makeRow = (key, body) => ({
+    deliveryKey: key,
+    instanceName: "shop-1",
+    encryptedPayload: encryptSensitiveValue(JSON.stringify(body)),
+    attempts: 0,
+    claimToken: null,
+    deadLetteredAt: null,
+    lastError: null,
+    availableAt: new Date(Date.now() - 10_000),
+    createdAt: new Date(),
+  });
+
+  const makeDb = () => ({
+    execute: async () => {
+      probeCalls += 1;
+      if (probeMode === "error") {
+        throw new Error("ECONNRESET during catalog probe");
+      }
+      if (probeMode === "behind") {
+        return {
+          rows: [
+            {
+              missing_columns: [],
+              missing_functions: [],
+              missing_constraints: [],
+              missing_indexes: [
+                "index:mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
+              ],
+            },
+          ],
+        };
+      }
+      return {
+        rows: [
+          {
+            missing_columns: [],
+            missing_functions: [],
+            missing_constraints: [],
+            missing_indexes: [],
+          },
+        ],
+      };
+    },
+    transaction: async (fn) => {
+      let picked = null;
+      const tx = {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              orderBy: () => ({
+                limit: () => ({
+                  for: async () => {
+                    const nowMs = Date.now();
+                    picked =
+                      rows.find(
+                        (r) =>
+                          r.encryptedPayload !== null &&
+                          r.deadLetteredAt === null &&
+                          r.claimToken === null &&
+                          r.availableAt.getTime() <= nowMs,
+                      ) ?? null;
+                    return picked ? [{ deliveryKey: picked.deliveryKey }] : [];
+                  },
+                }),
+              }),
+            }),
+          }),
+        }),
+        update: () => ({
+          set: (values) => ({
+            where: () => ({
+              returning: async () => {
+                if (!picked) return [];
+                picked.claimToken = values.claimToken;
+                picked.attempts += 1;
+                picked.availableAt = new Date(Date.now() + 60_000);
+                return [{ ...picked }];
+              },
+            }),
+          }),
+        }),
+      };
+      return fn(tx);
+    },
+    update: () => ({
+      set: (values) => ({
+        where: async () => {
+          const target = rows.find((r) => r.claimToken !== null);
+          if (!target) return;
+          updateOps.push({ key: target.deliveryKey, values });
+          target.claimToken = values.claimToken;
+          if ("deadLetteredAt" in values) {
+            target.deadLetteredAt = values.deadLetteredAt;
+          }
+          if ("lastError" in values) target.lastError = values.lastError;
+          if ("attempts" in values) {
+            target.attempts = Math.max(target.attempts - 1, 0);
+          }
+          if ("availableAt" in values) {
+            target.availableAt = new Date(Date.now() + 15_000);
+          }
+        },
+      }),
+    }),
+  });
+
+  const dbMock = mock.module("@workspace/db", {
+    namedExports: { ...realSchema, db: makeDb() },
+  });
+  const loggerMock = mock.module("./logger.ts", {
+    namedExports: {
+      logger: {
+        info: (...args) => logs.push({ level: "info", args }),
+        warn: (...args) => logs.push({ level: "warn", args }),
+        error: (...args) => logs.push({ level: "error", args }),
+      },
+    },
+  });
+  const syncMock = mock.module("./whatsapp-sync.ts", {
+    namedExports: {
+      processAcceptedWhatsAppWebhookEvent: async () => {
+        syncCalls += 1;
+        throw new Error("Failed query", {
+          cause: Object.assign(new Error("no matching unique constraint"), {
+            code: "42P10",
+          }),
+        });
+      },
+    },
+  });
+
+  t.after(() => {
+    syncMock.restore();
+    loggerMock.restore();
+    dbMock.restore();
+    processSchemaGate.invalidate();
+    if (previousKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = previousKey;
+  });
+
+  const { processWhatsAppWebhookInbox } =
+    await import("./whatsapp-webhook-inbox.ts?case=readiness-unit");
+
+  // Scenario A: gate starts behind, then catalog probe throws a connection error
+  // on 42P10 -> webhook delivery MUST be deferred without burning an attempt.
+  processSchemaGate.invalidate();
+  probeMode = "behind";
+  assert.equal(await processSchemaGate.shouldRun(), false);
+  assert.equal(probeCalls, 1);
+
+  probeMode = "error";
+  rows.push(
+    makeRow("k1", { event: "messages.upsert", id: "1" }),
+    makeRow("k2", { event: "messages.upsert", id: "2" }),
+  );
+  const countA = await processWhatsAppWebhookInbox();
+  assert.equal(countA, 0);
+  assert.equal(syncCalls, 1, "stops draining after first deferred row");
+  assert.equal(probeCalls, 2);
+  assert.equal(rows[0].attempts, 0, "attempt must not be burned");
+  assert.equal(rows[0].claimToken, null);
+  assert.equal(rows[0].deadLetteredAt, null);
+  assert.equal(rows[1].attempts, 0);
+  assert.equal(processSchemaGate.snapshot().status, "behind");
+
+  // Scenario B: gate confirms ready, then 3 rows in one batch throw 42P10 ->
+  // at most ONE catalog probe confirms ready; subsequent rows reuse cache/flag.
+  processSchemaGate.invalidate();
+  probeMode = "ready";
+  probeCalls = 0;
+  syncCalls = 0;
+  rows.length = 0;
+  rows.push(
+    makeRow("r1", { event: "messages.upsert", id: "1" }),
+    makeRow("r2", { event: "messages.upsert", id: "2" }),
+    makeRow("r3", { event: "messages.upsert", id: "3" }),
+  );
+  const countB = await processWhatsAppWebhookInbox();
+  assert.equal(countB, 3);
+  assert.equal(syncCalls, 3);
+  assert.equal(
+    probeCalls,
+    1,
+    "ready batch must not run a catalog probe per failing webhook",
+  );
+  assert.deepEqual(
+    rows.map((r) => r.attempts),
+    [1, 1, 1],
+  );
+  assert.ok(logs.some((entry) => entry.level === "warn"));
 });

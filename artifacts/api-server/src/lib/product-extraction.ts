@@ -10,6 +10,7 @@ import {
   boundedString as extractedString,
 } from "./value-utils.ts";
 import { logger } from "./logger.ts";
+import { sanitizePostgresText } from "./product-extraction-reasons.ts";
 
 import {
   collapseWhitespace,
@@ -344,31 +345,100 @@ function sourceQuote(
   maxLength = 500,
 ): string | null {
   if (typeof quote !== "string") return null;
-  const trimmed = quote.trim().slice(0, maxLength);
+  const trimmed = sanitizePostgresText(quote.trim().slice(0, maxLength));
   if (!trimmed) return null;
   return groundingContains(sourceText, trimmed) ? trimmed : null;
+}
+
+type PriorEvidenceSpan = {
+  field: string;
+  start: number;
+  end: number;
+  quoteKey: string;
+};
+
+const DETERMINISTIC_SHARED_SOURCE_FIELDS = new Set([
+  "name",
+  "sku",
+  "description",
+]);
+
+function evidenceQuoteKey(quote: string | null | undefined): string {
+  if (!quote) return "";
+  return normalizeForGrounding(quote) || normalizedText(quote);
+}
+
+function overlapsPriorFieldSpan(
+  sourceId: string,
+  field: string | undefined,
+  start: number,
+  end: number,
+  priorSpans?: ReadonlyMap<string, ReadonlyArray<PriorEvidenceSpan>>,
+): boolean {
+  if (!field || !priorSpans) return false;
+  const checkCrossField = DETERMINISTIC_SHARED_SOURCE_FIELDS.has(field);
+  return (priorSpans.get(sourceId) ?? []).some(
+    (prior) =>
+      (checkCrossField || prior.field === field) &&
+      start < prior.end &&
+      prior.start < end,
+  );
+}
+
+function repeatsPriorEvidenceQuote(
+  sourceId: string,
+  field: string,
+  quote: string,
+  priorSpans: ReadonlyMap<string, ReadonlyArray<PriorEvidenceSpan>>,
+): boolean {
+  const key = evidenceQuoteKey(quote);
+  if (!key) return false;
+  const checkCrossIdentity = DETERMINISTIC_SHARED_SOURCE_FIELDS.has(field);
+  return (priorSpans.get(sourceId) ?? []).some(
+    (prior) =>
+      prior.quoteKey === key &&
+      (checkCrossIdentity
+        ? DETERMINISTIC_SHARED_SOURCE_FIELDS.has(prior.field)
+        : prior.field === field),
+  );
 }
 
 function computeVerifiedEvidenceSpan(
   quote: string,
   sourceMessageIds: readonly string[],
   sourceById: ReadonlyMap<string, ProductExtractionSource>,
+  options?: {
+    field?: string;
+    priorSpans?: ReadonlyMap<string, ReadonlyArray<PriorEvidenceSpan>>;
+  },
 ): { sourceId: string; start: number; end: number } | null {
   const trimmed = quote.trim();
   if (!trimmed) return null;
+  const lowerTrimmed = trimmed.toLocaleLowerCase();
+  let firstOverlapping: { sourceId: string; start: number; end: number } | null = null;
   for (const id of sourceMessageIds) {
     const text = sourceById.get(id)?.text ?? "";
     if (!text) continue;
-    const direct = text.indexOf(trimmed);
-    if (direct >= 0) {
-      return { sourceId: id, start: direct, end: direct + trimmed.length };
-    }
-    const lowerDirect = text.toLocaleLowerCase().indexOf(trimmed.toLocaleLowerCase());
-    if (lowerDirect >= 0) {
-      return { sourceId: id, start: lowerDirect, end: lowerDirect + trimmed.length };
+    const lowerText = text.toLocaleLowerCase();
+    for (const [haystack, needle] of [
+      [text, trimmed],
+      [lowerText, lowerTrimmed],
+    ] as const) {
+      if (haystack.length !== text.length || needle.length !== trimmed.length) continue;
+      let from = 0;
+      while (from <= haystack.length - needle.length) {
+        const idx = haystack.indexOf(needle, from);
+        if (idx < 0) break;
+        const end = idx + trimmed.length;
+        if (!overlapsPriorFieldSpan(id, options?.field, idx, end, options?.priorSpans)) {
+          return { sourceId: id, start: idx, end };
+        }
+        firstOverlapping ??= { sourceId: id, start: idx, end };
+        from = idx + 1;
+      }
     }
   }
-  return null;
+  return firstOverlapping;
 }
 
 function supportedEvidence(
@@ -474,10 +544,19 @@ export function normalizeProductExtractionResponse(
 
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const assignedIds = new Set<string>();
-  const priorSpans = new Map<string, Array<{ field: string; start: number; end: number }>>();
+  const autoAddedImageSourceIds = new Set<string>();
+  const explicitProductSourceIdsByIndex = root.products.map((entry) => {
+    const rec = record(entry);
+    const ids = Array.isArray(rec?.sourceMessageIds)
+      ? rec.sourceMessageIds.filter((id): id is string => typeof id === "string")
+      : [];
+    return new Set(ids);
+  });
+  const priorSpans = new Map<string, Array<PriorEvidenceSpan>>();
   const results: ProductExtractionCandidate[] = [];
 
-  for (const rawProduct of root.products) {
+  for (let productIndex = 0; productIndex < root.products.length; productIndex++) {
+    const rawProduct = root.products[productIndex];
     const candidate = record(rawProduct);
     if (
       !candidate ||
@@ -525,11 +604,13 @@ export function normalizeProductExtractionResponse(
         }
       }
     }
-    sourceMessageIds.forEach((id) => assignedIds.add(id));
-
-    const writtenText = sourceMessageIds
-      .map((id) => sourceById.get(id)!.text)
-      .join("\n");
+    const sourceGroupIds = new Set(
+      sourceMessageIds.map((id) => sourceById.get(id)!.groupId),
+    );
+    if (sourceGroupIds.size !== 1) {
+      throw new Error("PRODUCT_EXTRACTION_CROSS_GROUP_CANDIDATE");
+    }
+    const candidateGroupId = [...sourceGroupIds][0]!;
     // Each candidate names the attached image numbers it claims. Message IDs
     // alone cannot distinguish multiple photos carried by one message.
     const rawImageIndexes = candidate.imageIndexes;
@@ -539,25 +620,52 @@ export function normalizeProductExtractionResponse(
       // one image; never spread an unindexed album transcript across products.
       candidateImageIndexes = imageSources.flatMap((id, index) =>
         sourceMessageIds.includes(id) && imageSources.filter((item) => item === id).length === 1 ? [index + 1] : []);
-    } else if (!Array.isArray(rawImageIndexes) || rawImageIndexes.some((index) =>
-      typeof index !== "number" || !Number.isInteger(index) || index < 1 ||
-      index > imageSources.length || !sourceMessageIds.includes(imageSources[index - 1]!)) ||
-      new Set(rawImageIndexes).size !== rawImageIndexes.length) {
+    } else if (
+      !Array.isArray(rawImageIndexes) ||
+      rawImageIndexes.some(
+        (index) =>
+          typeof index !== "number" ||
+          !Number.isInteger(index) ||
+          index < 1 ||
+          index > imageSources.length,
+      )
+    ) {
       throw new Error("PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH");
     } else {
-      candidateImageIndexes = rawImageIndexes as number[];
+      const dedupedImageIndexes = [...new Set(rawImageIndexes as number[])];
+      for (const index of dedupedImageIndexes) {
+        const imgSourceId = imageSources[index - 1]!;
+        if (sourceMessageIds.includes(imgSourceId)) continue;
+        const imgSource = sourceById.get(imgSourceId);
+        const claimedByOtherProduct = explicitProductSourceIdsByIndex.some(
+          (otherSet, otherIdx) => otherIdx !== productIndex && otherSet.has(imgSourceId),
+        );
+        // Auto-attach only a textless, same-group, unassigned photo omitted from sourceMessageIds.
+        if (
+          imgSource &&
+          imgSource.text.trim().length === 0 &&
+          imgSource.groupId === candidateGroupId &&
+          !assignedIds.has(imgSourceId) &&
+          !claimedByOtherProduct
+        ) {
+          sourceMessageIds.push(imgSourceId);
+          autoAddedImageSourceIds.add(imgSourceId);
+          continue;
+        }
+        throw new Error("PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH");
+      }
+      candidateImageIndexes = dedupedImageIndexes;
     }
+    sourceMessageIds.forEach((id) => assignedIds.add(id));
+
+    const writtenText = sourceMessageIds
+      .map((id) => sourceById.get(id)!.text)
+      .join("\n");
     // The transcript is still the model's own assertion, not independent OCR.
     const candidateVisibleText = candidateImageIndexes.flatMap((index) => imageTextByIndex.get(index) ?? []).join("\n");
     const sourceText = candidateVisibleText
       ? `${writtenText}\n${candidateVisibleText}`.trim()
       : writtenText;
-    const sourceGroupIds = new Set(
-      sourceMessageIds.map((id) => sourceById.get(id)!.groupId),
-    );
-    if (sourceGroupIds.size !== 1) {
-      throw new Error("PRODUCT_EXTRACTION_CROSS_GROUP_CANDIDATE");
-    }
     const rawData = record(candidate.data);
     const rawEvidence = record(candidate.evidence);
     const rawConfidence = record(candidate.confidence);
@@ -828,40 +936,92 @@ export function normalizeProductExtractionResponse(
       const modelSourceText = modelSpan
         ? sourceById.get(modelSpan.sourceId)?.text ?? ""
         : "";
-      if (modelSpan && modelSpan.end <= modelSourceText.length && evidence[field] &&
-          normalizeForGrounding(modelSourceText.slice(modelSpan.start, modelSpan.end)) === normalizeForGrounding(evidence[field]!)) {
+      const fieldQuote = evidence[field];
+      const normalizedFieldQuote = fieldQuote
+        ? normalizeForGrounding(fieldQuote)
+        : "";
+      if (
+        modelSpan &&
+        modelSpan.end <= modelSourceText.length &&
+        fieldQuote &&
+        normalizedFieldQuote &&
+        normalizeForGrounding(
+          modelSourceText.slice(modelSpan.start, modelSpan.end),
+        ) === normalizedFieldQuote
+      ) {
         verifiedSpans[field] = modelSpan;
         continue;
       }
-      if (evidence[field]) {
+      if (fieldQuote) {
         const computed = computeVerifiedEvidenceSpan(
-          evidence[field]!,
+          fieldQuote,
           sourceMessageIds,
           sourceById,
+          { field, priorSpans },
         );
         if (computed) {
           verifiedSpans[field] = computed;
         }
       }
     }
-    // Shared-source items require an actual model span that matches its evidence,
-    // not a fabricated offset or a fallback to another item’s quote.
-    if (reusesSource && !fieldNames.some((field) => {
-      const supplied = evidenceSpans[field];
-      const verified = verifiedSpans[field];
-      if (!supplied || !verified || supplied.sourceId !== verified.sourceId ||
-          supplied.start !== verified.start || supplied.end !== verified.end ||
-          !priorSpans.has(supplied.sourceId)) return false;
-      // A second item cannot satisfy the guard by quoting the same part of the
-      // same message as a previous item for this field.
-      return !(priorSpans.get(supplied.sourceId) ?? []).some((prior) =>
-        prior.field === field && supplied.start < prior.end && prior.start < supplied.end);
-    })) {
-      throw new Error("PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE");
+    // Shared-source items require independent, non-overlapping, non-repeated
+    // identity evidence (name, sku, or a distinct description) on the shared
+    // source. Identity spans are checked for overlap across all prior fields so
+    // copying a prior product's text into `description` cannot bypass the guard,
+    // and repeating the exact same quote (e.g. a product name repeated twice in
+    // one ad) does not count unless separate distinguishing evidence exists.
+    if (reusesSource) {
+      const isDistinctSpan = (field: (typeof fieldNames)[number]): boolean => {
+        const verified = verifiedSpans[field];
+        const quote = evidence[field];
+        if (!verified || !quote || !priorSpans.has(verified.sourceId)) {
+          return false;
+        }
+        return (
+          !overlapsPriorFieldSpan(
+            verified.sourceId,
+            field,
+            verified.start,
+            verified.end,
+            priorSpans,
+          ) &&
+          !repeatsPriorEvidenceQuote(verified.sourceId, field, quote, priorSpans)
+        );
+      };
+      const hasDistinctName = isDistinctSpan("name");
+      const hasDistinctSku = isDistinctSpan("sku");
+      const hasDistinctPrice = isDistinctSpan("price");
+      const nameQuoteKey = evidenceQuoteKey(evidence.name);
+      const reusesPriorName =
+        Boolean(nameQuoteKey) &&
+        sourceMessageIds.some((id) =>
+          (priorSpans.get(id) ?? []).some(
+            (prior) => prior.field === "name" && prior.quoteKey === nameQuoteKey,
+          ),
+        );
+      const hasPriorDistinctDescription = sourceMessageIds.some((id) =>
+        (priorSpans.get(id) ?? []).some(
+          (prior) =>
+            prior.field === "description" &&
+            Boolean(prior.quoteKey) &&
+            prior.quoteKey !== nameQuoteKey,
+        ),
+      );
+      const hasDistinctDescription =
+        isDistinctSpan("description") &&
+        (!reusesPriorName || hasDistinctPrice || hasPriorDistinctDescription);
+      if (!hasDistinctName && !hasDistinctSku && !hasDistinctDescription) {
+        throw new Error("PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE");
+      }
     }
     for (const [field, span] of Object.entries(verifiedSpans)) {
       const previous = priorSpans.get(span.sourceId) ?? [];
-      previous.push({ field, start: span.start, end: span.end });
+      previous.push({
+        field,
+        start: span.start,
+        end: span.end,
+        quoteKey: evidenceQuoteKey(evidence[field]),
+      });
       priorSpans.set(span.sourceId, previous);
     }
     const requiredFields: Array<{
@@ -896,11 +1056,12 @@ export function normalizeProductExtractionResponse(
     });
   }
 
-  const nonProductMessageIds = [...new Set(
-    root.nonProductMessageIds as string[],
-  )];
+  const rawNonProductMessageIds = (root.nonProductMessageIds as string[]).filter(
+    (id) => !autoAddedImageSourceIds.has(id),
+  );
+  const nonProductMessageIds = [...new Set(rawNonProductMessageIds)];
   if (
-    nonProductMessageIds.length !== root.nonProductMessageIds.length ||
+    nonProductMessageIds.length !== rawNonProductMessageIds.length ||
     nonProductMessageIds.some(
       (id) => !sourceById.has(id) || assignedIds.has(id),
     )
@@ -1077,7 +1238,9 @@ function attachRejectedResponses(
 ): unknown {
   if (error instanceof Error) {
     Object.assign(error, {
-      rejectedResponses: responses.map((response) => response.slice(0, 20_000)),
+      rejectedResponses: responses.map((response) =>
+        sanitizePostgresText(response.slice(0, 20_000)),
+      ),
     });
   }
   return error;
@@ -1122,7 +1285,7 @@ export async function extractWhatsAppProductCandidates(
       groupId: source.groupId,
       time: source.messageTimestamp,
       replyToMessageId: source.replyToMessageId,
-      text: source.text.slice(0, 6000),
+      text: sanitizePostgresText(source.text.slice(0, 6000)),
     })),
   );
   const instruction = [
@@ -1164,6 +1327,7 @@ export async function extractWhatsAppProductCandidates(
       required: ["value", "evidence"],
     },
   };
+  const userPrompt = `رسائل المصدر بصيغة JSON:\n${input}${images.length > 0 ? `\nمصادر الصور بالترتيب المرفق بصيغة JSON:\n${JSON.stringify(imageSources)}` : ""}`;
   const providerOptions = {
     // One reading of the group: its text and its photos in the same request. Two
     // calls let the second answer overwrite the first, which is how a bundle's
@@ -1181,7 +1345,7 @@ export async function extractWhatsAppProductCandidates(
     // on `AiProviderOptions` and a spread does not report unknown properties.
     ...textAiProviderOptions({
       system: instruction,
-      user: `رسائل المصدر بصيغة JSON:\n${input}${images.length > 0 ? `\nمصادر الصور بالترتيب المرفق بصيغة JSON:\n${JSON.stringify(imageSources)}` : ""}`,
+      user: userPrompt,
     }),
     ...(images.length > 0 ? { images: [...images] } : {}),
     openAiResponseFormat: { type: "json_object" },
@@ -1373,10 +1537,22 @@ export async function extractWhatsAppProductCandidates(
       },
       "Product extraction response was invalid; retrying with alternate provider",
     );
-    const fallbackResult = await callMeteredAiProvider(workspaceId, {
-      ...providerOptions,
-      preferredProvider: alternateProvider,
-    }, undefined, { purpose: "product_extraction" });
+    const retryHint = buildExtractionRetryHint(error.message);
+    const fallbackResult = await callMeteredAiProvider(
+      workspaceId,
+      {
+        ...providerOptions,
+        ...(retryHint
+          ? textAiProviderOptions({
+              system: instruction,
+              user: `${userPrompt}\n\n${retryHint}`,
+            })
+          : {}),
+        preferredProvider: alternateProvider,
+      },
+      undefined,
+      { purpose: "product_extraction" },
+    );
     try {
       normalized = normalizeProductExtractionResponse(
         fallbackResult.content,
@@ -1398,6 +1574,22 @@ export async function extractWhatsAppProductCandidates(
     promptVersion: PRODUCT_EXTRACTION_PROMPT_VERSION,
     rawResponse,
   };
+}
+
+function buildExtractionRetryHint(errorCode: string): string | null {
+  switch (errorCode) {
+    case "PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH":
+      return "تصحيح من المحاولة السابقة: طابق كل رقم في imageIndexes مع ترتيب الصور المرفقة (1..N) وأدرج معرّف مصدر كل صورة في sourceMessageIds للمنتج نفسه فقط.";
+    case "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE":
+      return "تصحيح من المحاولة السابقة: عند استخراج أكثر من منتج من الرسالة نفسها، أعطِ لكل منتج اقتباساً حرفياً مميزاً في evidence.name مع مواضع evidence_spans غير متداخلة، ولا تكرر المنتج نفسه.";
+    case "PRODUCT_EXTRACTION_INCOMPLETE_SOURCE_CLASSIFICATION":
+      return "تصحيح من المحاولة السابقة: صنّف كل معرّف مصدر مرة واحدة على الأقل إما ضمن products أو ضمن nonProductMessageIds.";
+    case "PRODUCT_EXTRACTION_INVALID_SOURCE_CLASSIFICATION":
+    case "PRODUCT_EXTRACTION_INVALID_SOURCE_GROUPING":
+      return "تصحيح من المحاولة السابقة: استخدم معرّفات المصادر المزوّدة فقط، ولا تضع نفس المعرّف في products وnonProductMessageIds معاً.";
+    default:
+      return null;
+  }
 }
 
 export function isCompleteProductExtraction(

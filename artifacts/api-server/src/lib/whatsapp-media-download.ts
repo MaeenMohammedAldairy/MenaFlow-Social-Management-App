@@ -15,6 +15,7 @@ import {
   notLike,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import {
   db,
@@ -29,7 +30,10 @@ import {
   type WhatsAppMediaDetails,
 } from "./whatsapp-message-scope";
 import { evolutionRequest } from "./whatsapp-evolution";
-import { filterWhatsAppMediaItems } from "./whatsapp-sync-options";
+import {
+  filterWhatsAppMediaItems,
+  type WhatsAppMediaScope,
+} from "./whatsapp-sync-options";
 import { assertWorkspaceContext } from "./workspace-record-access";
 import {
   mediaDownloadAttemptLimit,
@@ -60,6 +64,169 @@ const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 15 * 60_000;
 const MAX_WHATSAPP_MEDIA_BYTES = 20 * 1024 * 1024;
 const MAX_EVOLUTION_MEDIA_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+export const ALLOWED_WHATSAPP_MIME_BY_TYPE: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  image: new Set([
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+  ]),
+  video: new Set(["video/mp4", "video/3gpp", "video/quicktime", "video/webm"]),
+  audio: new Set([
+    "audio/ogg",
+    "audio/opus",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/amr",
+    "audio/wav",
+    "audio/webm",
+    "audio/x-m4a",
+  ]),
+  document: new Set(["application/pdf"]),
+};
+
+const ALLOWED_MEDIA_TYPES_BY_SCOPE: Readonly<
+  Record<WhatsAppMediaScope, ReadonlySet<string>>
+> = {
+  group: new Set(["image", "video"]),
+  direct: new Set(["image", "video", "audio", "document"]),
+};
+
+export const ALLOWED_WHATSAPP_MEDIA_MIME_TYPES = new Set([
+  ...ALLOWED_WHATSAPP_MIME_BY_TYPE.image,
+  ...ALLOWED_WHATSAPP_MIME_BY_TYPE.video,
+]);
+
+export function isAllowedWhatsAppMediaType(
+  mediaType: unknown,
+  scope: WhatsAppMediaScope = "group",
+): boolean {
+  if (typeof mediaType !== "string") return false;
+  return ALLOWED_MEDIA_TYPES_BY_SCOPE[scope].has(
+    mediaType.trim().toLowerCase(),
+  );
+}
+
+export function isAllowedWhatsAppMediaMimeType(
+  value: unknown,
+  mediaType?: unknown,
+  scope: WhatsAppMediaScope = "group",
+): boolean {
+  const normalized = normalizeMimeType(value);
+  if (normalized === null) return false;
+  if (mediaType !== undefined) {
+    if (typeof mediaType !== "string") return false;
+    const kind = mediaType.trim().toLowerCase();
+    if (!ALLOWED_MEDIA_TYPES_BY_SCOPE[scope].has(kind)) return false;
+    return ALLOWED_WHATSAPP_MIME_BY_TYPE[kind]?.has(normalized) ?? false;
+  }
+  for (const kind of ALLOWED_MEDIA_TYPES_BY_SCOPE[scope]) {
+    if (ALLOWED_WHATSAPP_MIME_BY_TYPE[kind]?.has(normalized)) return true;
+  }
+  return false;
+}
+
+/** Verifies binary magic bytes match the claimed allowlisted MIME type before storing. */
+export function matchesWhatsAppMediaSignature(
+  buffer: Buffer,
+  mimeType: string,
+): boolean {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return false;
+  const ascii = (start: number, end: number) =>
+    buffer.length >= end ? buffer.toString("ascii", start, end) : "";
+  switch (mimeType) {
+    case "image/jpeg":
+    case "image/jpg":
+      return (
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff
+      );
+    case "image/png":
+      return (
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        ascii(1, 4) === "PNG" &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+      );
+    case "image/gif": {
+      const head = ascii(0, 6);
+      return head === "GIF87a" || head === "GIF89a";
+    }
+    case "image/webp":
+      return ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP";
+    case "image/heic":
+    case "image/heif":
+    case "image/avif":
+    case "video/mp4":
+    case "video/3gpp":
+    case "audio/mp4":
+    case "audio/x-m4a":
+      return ascii(4, 8) === "ftyp";
+    case "video/quicktime": {
+      const box = ascii(4, 8);
+      return (
+        box === "ftyp" ||
+        box === "moov" ||
+        box === "mdat" ||
+        box === "wide" ||
+        box === "free"
+      );
+    }
+    case "video/webm":
+    case "audio/webm":
+      return (
+        buffer.length >= 4 &&
+        buffer[0] === 0x1a &&
+        buffer[1] === 0x45 &&
+        buffer[2] === 0xdf &&
+        buffer[3] === 0xa3
+      );
+    case "audio/ogg":
+    case "audio/opus":
+      return ascii(0, 4) === "OggS";
+    case "audio/mpeg":
+      return (
+        ascii(0, 3) === "ID3" ||
+        (buffer.length >= 2 &&
+          buffer[0] === 0xff &&
+          (buffer[1] & 0xe0) === 0xe0)
+      );
+    case "audio/aac":
+      return (
+        ascii(0, 4) === "ADIF" ||
+        (buffer.length >= 2 &&
+          buffer[0] === 0xff &&
+          (buffer[1] & 0xf6) === 0xf0)
+      );
+    case "audio/amr":
+      return ascii(0, 5) === "#!AMR";
+    case "audio/wav":
+      return ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE";
+    case "application/pdf":
+      return ascii(0, 5) === "%PDF-";
+    default:
+      return false;
+  }
+}
+
+const UNSUPPORTED_MEDIA_REASONS = new Set([
+  "WHATSAPP_MEDIA_UNSUPPORTED_TYPE",
+  "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE",
+  "WHATSAPP_MEDIA_SIGNATURE_MISMATCH",
+]);
 
 type WhatsAppMessage = typeof WhatsAppMessageTable.$inferSelect;
 type MediaEntry = Record<string, unknown>;
@@ -261,11 +428,27 @@ async function acquireAndStoreMediaBuffer(input: {
   workspaceId: string;
   ownerId: string;
   storageScope: string;
+  scope: WhatsAppMediaScope;
   details: WhatsAppMediaDetails;
   sourceMessage: Record<string, unknown>;
   messageKey: Record<string, unknown>;
   findReusable?: (hash: string) => Promise<ReusableMedia | null>;
 }): Promise<AcquiredMedia> {
+  const normalizedMediaType = input.details.mediaType.trim().toLowerCase();
+  if (!isAllowedWhatsAppMediaType(normalizedMediaType, input.scope)) {
+    throw new Error("WHATSAPP_MEDIA_UNSUPPORTED_TYPE");
+  }
+  if (
+    input.details.mimeType !== null &&
+    input.details.mimeType.trim().length > 0 &&
+    !isAllowedWhatsAppMediaMimeType(
+      input.details.mimeType,
+      normalizedMediaType,
+      input.scope,
+    )
+  ) {
+    throw new Error("WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE");
+  }
   if (
     input.details.sizeBytes !== null &&
     input.details.sizeBytes > MAX_WHATSAPP_MEDIA_BYTES
@@ -278,6 +461,11 @@ async function acquireAndStoreMediaBuffer(input: {
     const reusable = await input.findReusable(advertisedHash);
     if (
       reusable &&
+      isAllowedWhatsAppMediaMimeType(
+        reusable.mimeType,
+        normalizedMediaType,
+        input.scope,
+      ) &&
       (!input.details.sizeBytes ||
         !reusable.sizeBytes ||
         input.details.sizeBytes === reusable.sizeBytes) &&
@@ -310,16 +498,17 @@ async function acquireAndStoreMediaBuffer(input: {
   const mimeType = normalizeMimeType(
     downloaded.mimeType ?? input.details.mimeType,
   );
-  const mimeExtension = mimeType?.split("/")[1];
-  const fileExtension = input.details.fileName?.slice(
-    input.details.fileName.lastIndexOf("."),
-  );
-  const extension =
-    mimeExtension && /^[a-z0-9.+-]{1,20}$/i.test(mimeExtension)
-      ? `.${mimeExtension}`
-      : fileExtension && /^\.[a-z0-9]{1,12}$/i.test(fileExtension)
-        ? fileExtension
-        : ".bin";
+  if (
+    !mimeType ||
+    !isAllowedWhatsAppMediaMimeType(mimeType, normalizedMediaType, input.scope)
+  ) {
+    throw new Error("WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE");
+  }
+  if (!matchesWhatsAppMediaSignature(downloaded.buffer, mimeType)) {
+    throw new Error("WHATSAPP_MEDIA_SIGNATURE_MISMATCH");
+  }
+  const mimeExtension = mimeType.split("/")[1];
+  const extension = `.${mimeExtension}`;
   const hash = createHash("sha256").update(downloaded.buffer).digest("hex");
   if (advertisedHash && hash !== advertisedHash) {
     throw new Error("MEDIA_SOURCE_HASH_MISMATCH");
@@ -335,7 +524,7 @@ async function acquireAndStoreMediaBuffer(input: {
   const provider = await storeMediaObject(
     objectPath,
     downloaded.buffer,
-    mimeType ?? "application/octet-stream",
+    mimeType,
   );
   const uploadMs = Math.round(performance.now() - uploadStartedAt);
   const storagePath =
@@ -403,10 +592,72 @@ async function acquireAndStoreMediaBuffer(input: {
   };
 }
 
+type MediaWriteTransaction = Parameters<
+  Parameters<typeof db.transaction>[0]
+>[0];
+
+/**
+ * Locks the parent message row in `SHARE` mode inside a short transaction
+ * before inserting or updating `mena_whatsapp_message_media` (matching the
+ * deletion lock order `messages -> message_media`). Unlike a plain `EXISTS`
+ * subquery under `READ COMMITTED`, `FOR SHARE` blocks on any uncommitted
+ * deletion of the parent row and re-checks `message_status <> 'deleted'` once
+ * it commits. Callers MUST keep all network/storage I/O and bundle requeues
+ * outside this helper so the row lock is never held across I/O.
+ */
+async function runWithActiveParentMessageLock<T>(
+  workspaceId: string,
+  messageId: string,
+  work: (tx: MediaWriteTransaction) => Promise<T>,
+): Promise<T | null> {
+  return db.transaction(async (tx) => {
+    const [activeParent] = await tx
+      .select({ id: menaWhatsAppMessages.id })
+      .from(menaWhatsAppMessages)
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, workspaceId),
+          eq(menaWhatsAppMessages.id, messageId),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
+        ),
+      )
+      .limit(1)
+      .for("share");
+    if (!activeParent) return null;
+    return work(tx);
+  });
+}
+
+async function resolveLostClaimOutcome(
+  workspaceId: string,
+  messageId: string,
+  identity: SQL | undefined,
+): Promise<"stored" | "not_required" | "pending"> {
+  const [parent] = await db
+    .select({ messageStatus: menaWhatsAppMessages.messageStatus })
+    .from(menaWhatsAppMessages)
+    .where(
+      and(
+        eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        eq(menaWhatsAppMessages.id, messageId),
+      ),
+    )
+    .limit(1);
+  if (!parent || parent.messageStatus === "deleted") return "not_required";
+  const [current] = await db
+    .select({ downloadStatus: menaWhatsAppMessageMedia.downloadStatus })
+    .from(menaWhatsAppMessageMedia)
+    .where(identity)
+    .limit(1);
+  if (!current || current.downloadStatus === "not_required")
+    return "not_required";
+  return current.downloadStatus === "stored" ? "stored" : "pending";
+}
+
 async function storeMedia(
   message: WhatsAppMessage,
   entry: MediaEntry,
-): Promise<"stored" | "pending" | "failed"> {
+): Promise<"stored" | "pending" | "failed" | "not_required"> {
   if (!message.groupId) throw new Error("WHATSAPP_GROUP_IDENTITY_REQUIRED");
   const sourceMessage = asRecord(entry.sourceMessage);
   if (!sourceMessage) throw new Error("MEDIA_SOURCE_UNAVAILABLE");
@@ -435,36 +686,48 @@ async function storeMedia(
     eq(menaWhatsAppMessageMedia.mediaType, details.mediaType),
   );
 
-  await db
-    .insert(menaWhatsAppMessageMedia)
-    .values({
-      id: randomUUID(),
-      ownerId: message.ownerId,
-      workspaceId: message.workspaceId,
-      instanceName: message.instanceName,
-      groupJid: message.groupJid,
-      groupId: message.groupId,
-      messageId: message.id,
-      mediaIndex,
-      mediaType: details.mediaType,
-      fileName: details.fileName,
-      mimeType: details.mimeType,
-      sizeBytes: details.sizeBytes,
-      storageKey: "",
-      storagePath: "",
-      downloadStatus: "pending",
-      downloadAttempts: 0,
-      failureReason: null,
-      lastError: null,
-    })
-    .onConflictDoNothing();
+  // Lock the parent message row in SHARE mode while ensuring the tracking row
+  // exists (same lock order as deletion: messages -> message_media). Either
+  // deletion commits first and we skip inserting an orphan `pending` row, or
+  // we commit first and the deletion's sweep neutralizes the new row.
+  const existing = await runWithActiveParentMessageLock(
+    message.workspaceId,
+    message.id,
+    async (tx) => {
+      await tx
+        .insert(menaWhatsAppMessageMedia)
+        .values({
+          id: randomUUID(),
+          ownerId: message.ownerId,
+          workspaceId: message.workspaceId,
+          instanceName: message.instanceName,
+          groupJid: message.groupJid,
+          groupId: message.groupId,
+          messageId: message.id,
+          mediaIndex,
+          mediaType: details.mediaType,
+          fileName: details.fileName,
+          mimeType: details.mimeType,
+          sizeBytes: details.sizeBytes,
+          storageKey: "",
+          storagePath: "",
+          downloadStatus: "pending",
+          downloadAttempts: 0,
+          failureReason: null,
+          lastError: null,
+        })
+        .onConflictDoNothing();
 
-  const [existing] = await db
-    .select()
-    .from(menaWhatsAppMessageMedia)
-    .where(identity)
-    .limit(1);
-  if (!existing) throw new Error("MEDIA_TRACKING_ROW_UNAVAILABLE");
+      const [row] = await tx
+        .select()
+        .from(menaWhatsAppMessageMedia)
+        .where(identity)
+        .limit(1);
+      return row ?? null;
+    },
+  );
+  if (!existing) return "not_required";
+  if (existing.downloadStatus === "not_required") return "not_required";
   if (
     existing.downloadStatus === "stored" &&
     (await hasUsableFile(existing.storagePath, existing.storageProvider))
@@ -492,46 +755,56 @@ async function storeMedia(
     return "failed";
   if (existing.nextAttemptAt && existing.nextAttemptAt > now) return "pending";
 
-  const [attempt] = await db
-    .update(menaWhatsAppMessageMedia)
-    .set({
-      downloadStatus: "pending",
-      downloadAttempts: sql`${menaWhatsAppMessageMedia.downloadAttempts} + 1`,
-      lastAttemptAt: now,
-      nextAttemptAt: new Date(now.getTime() + MEDIA_DOWNLOAD_CLAIM_LEASE_MS),
-      failureReason: null,
-      lastError: null,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        identity,
-        eq(
-          menaWhatsAppMessageMedia.downloadAttempts,
-          existing.downloadAttempts,
-        ),
-        or(
-          isNull(menaWhatsAppMessageMedia.nextAttemptAt),
-          lte(menaWhatsAppMessageMedia.nextAttemptAt, now),
-        ),
-      ),
-    )
-    .returning({ downloadAttempts: menaWhatsAppMessageMedia.downloadAttempts });
+  const attempt = await runWithActiveParentMessageLock(
+    message.workspaceId,
+    message.id,
+    async (tx) => {
+      const [row] = await tx
+        .update(menaWhatsAppMessageMedia)
+        .set({
+          downloadStatus: "pending",
+          downloadAttempts: sql`${menaWhatsAppMessageMedia.downloadAttempts} + 1`,
+          lastAttemptAt: now,
+          nextAttemptAt: new Date(
+            now.getTime() + MEDIA_DOWNLOAD_CLAIM_LEASE_MS,
+          ),
+          failureReason: null,
+          lastError: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            identity,
+            eq(
+              menaWhatsAppMessageMedia.downloadAttempts,
+              existing.downloadAttempts,
+            ),
+            ne(menaWhatsAppMessageMedia.downloadStatus, "not_required"),
+            ne(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+            or(
+              isNull(menaWhatsAppMessageMedia.nextAttemptAt),
+              lte(menaWhatsAppMessageMedia.nextAttemptAt, now),
+            ),
+          ),
+        )
+        .returning({
+          downloadAttempts: menaWhatsAppMessageMedia.downloadAttempts,
+        });
+      return row ?? null;
+    },
+  );
   if (!attempt) {
-    const [current] = await db
-      .select({ downloadStatus: menaWhatsAppMessageMedia.downloadStatus })
-      .from(menaWhatsAppMessageMedia)
-      .where(identity)
-      .limit(1);
-    return current?.downloadStatus === "stored" ? "stored" : "pending";
+    return resolveLostClaimOutcome(message.workspaceId, message.id, identity);
   }
 
-  // Only the worker whose claim is still current may settle the row. If the
-  // lease expired and another worker claimed it, the attempt fence rejects
-  // this late write instead of clobbering the newer result.
+  // Only the worker whose claim is still current may settle the row. Combined
+  // with `runWithActiveParentMessageLock` (`FOR SHARE` on the parent message),
+  // a late write after lease expiry or parent deletion (even an uncommitted
+  // deletion under `READ COMMITTED`) is rejected instead of reviving media.
   const claimFence = and(
     identity,
     eq(menaWhatsAppMessageMedia.downloadAttempts, attempt.downloadAttempts),
+    ne(menaWhatsAppMessageMedia.downloadStatus, "not_required"),
   );
 
   const startedAt = performance.now();
@@ -546,6 +819,7 @@ async function storeMedia(
       workspaceId: message.workspaceId,
       ownerId: message.ownerId,
       storageScope: message.groupJid,
+      scope: "group",
       details,
       sourceMessage,
       messageKey: key,
@@ -568,26 +842,39 @@ async function storeMedia(
 
     if (acquired.kind === "reuse") {
       const reusable = acquired.reusable;
-      const [storedRow] = await db
-        .update(menaWhatsAppMessageMedia)
-        .set({
-          fileName: details.fileName ?? reusable.fileName,
-          mimeType: reusable.mimeType ?? normalizeMimeType(details.mimeType),
-          sizeBytes: details.sizeBytes ?? reusable.sizeBytes,
-          storageKey: reusable.storageKey ?? "",
-          storagePath: reusable.storagePath ?? "",
-          storageProvider: reusable.storageProvider ?? "local",
-          thumbnailPath: reusable.thumbnailPath,
-          sha256: reusable.hash,
-          downloadStatus: "stored",
-          failureReason: null,
-          lastError: null,
-          nextAttemptAt: null,
-          updatedAt: new Date(),
-        })
-        .where(claimFence)
-        .returning({ id: menaWhatsAppMessageMedia.id });
-      if (!storedRow) return "pending";
+      const storedRow = await runWithActiveParentMessageLock(
+        message.workspaceId,
+        message.id,
+        async (tx) => {
+          const [row] = await tx
+            .update(menaWhatsAppMessageMedia)
+            .set({
+              fileName: details.fileName ?? reusable.fileName,
+              mimeType:
+                reusable.mimeType ?? normalizeMimeType(details.mimeType),
+              sizeBytes: details.sizeBytes ?? reusable.sizeBytes,
+              storageKey: reusable.storageKey ?? "",
+              storagePath: reusable.storagePath ?? "",
+              storageProvider: reusable.storageProvider ?? "local",
+              thumbnailPath: reusable.thumbnailPath,
+              sha256: reusable.hash,
+              downloadStatus: "stored",
+              failureReason: null,
+              lastError: null,
+              nextAttemptAt: null,
+              updatedAt: new Date(),
+            })
+            .where(claimFence)
+            .returning({ id: menaWhatsAppMessageMedia.id });
+          return row ?? null;
+        },
+      );
+      if (!storedRow)
+        return resolveLostClaimOutcome(
+          message.workspaceId,
+          message.id,
+          identity,
+        );
       await requeueWhatsAppProductBundle(message.workspaceId, message.id);
       return "stored";
     }
@@ -597,26 +884,34 @@ async function storeMedia(
     localWriteMs = acquired.localWriteMs;
     downloadedBytes = acquired.bytes;
     storageProvider = acquired.provider;
-    const [storedRow] = await db
-      .update(menaWhatsAppMessageMedia)
-      .set({
-        fileName: acquired.fileName,
-        mimeType: acquired.mimeType,
-        sizeBytes: acquired.sizeBytes,
-        storageKey: acquired.storageKey,
-        storagePath: acquired.storagePath,
-        storageProvider: acquired.provider,
-        thumbnailPath: acquired.thumbnailPath,
-        sha256: acquired.hash,
-        downloadStatus: "stored",
-        failureReason: null,
-        lastError: null,
-        nextAttemptAt: null,
-        updatedAt: new Date(),
-      })
-      .where(claimFence)
-      .returning({ id: menaWhatsAppMessageMedia.id });
-    if (!storedRow) return "pending";
+    const storedRow = await runWithActiveParentMessageLock(
+      message.workspaceId,
+      message.id,
+      async (tx) => {
+        const [row] = await tx
+          .update(menaWhatsAppMessageMedia)
+          .set({
+            fileName: acquired.fileName,
+            mimeType: acquired.mimeType,
+            sizeBytes: acquired.sizeBytes,
+            storageKey: acquired.storageKey,
+            storagePath: acquired.storagePath,
+            storageProvider: acquired.provider,
+            thumbnailPath: acquired.thumbnailPath,
+            sha256: acquired.hash,
+            downloadStatus: "stored",
+            failureReason: null,
+            lastError: null,
+            nextAttemptAt: null,
+            updatedAt: new Date(),
+          })
+          .where(claimFence)
+          .returning({ id: menaWhatsAppMessageMedia.id });
+        return row ?? null;
+      },
+    );
+    if (!storedRow)
+      return resolveLostClaimOutcome(message.workspaceId, message.id, identity);
     // The bundle, not just this message: every sibling job parked behind this
     // download has to be re-decided, or it keeps waiting for a photo that landed.
     await requeueWhatsAppProductBundle(message.workspaceId, message.id);
@@ -644,24 +939,35 @@ async function storeMedia(
       messageAgeMs: messageAgeMs(message.messageTimestamp, new Date()),
       errorCode,
     });
+    const unsupported = UNSUPPORTED_MEDIA_REASONS.has(failureReason);
+    const terminalStatus = unsupported ? "not_required" : "failed";
     const retry =
+      !unsupported &&
       isRetryableMediaError(failureReason) &&
       attempt.downloadAttempts < attemptLimit;
     const retryAt = retry
       ? nextRetryAt(attempt.downloadAttempts, new Date())
       : null;
-    const [settledRow] = await db
-      .update(menaWhatsAppMessageMedia)
-      .set({
-        downloadStatus: retry ? "pending" : "failed",
-        failureReason,
-        lastError: failureReason,
-        nextAttemptAt: retryAt,
-        updatedAt: new Date(),
-      })
-      .where(claimFence)
-      .returning({ id: menaWhatsAppMessageMedia.id });
-    if (!settledRow) return "pending";
+    const settledRow = await runWithActiveParentMessageLock(
+      message.workspaceId,
+      message.id,
+      async (tx) => {
+        const [row] = await tx
+          .update(menaWhatsAppMessageMedia)
+          .set({
+            downloadStatus: retry ? "pending" : terminalStatus,
+            failureReason,
+            lastError: failureReason,
+            nextAttemptAt: retryAt,
+            updatedAt: new Date(),
+          })
+          .where(claimFence)
+          .returning({ id: menaWhatsAppMessageMedia.id });
+        return row ?? null;
+      },
+    );
+    if (!settledRow)
+      return resolveLostClaimOutcome(message.workspaceId, message.id, identity);
     if (!retry) {
       // Wake any extraction job parked behind this media download immediately
       // so the media gate can re-decide without waiting for the 60s sweep.
@@ -681,9 +987,11 @@ async function storeMedia(
         localWriteMs,
         totalMs: Math.round(performance.now() - startedAt),
       },
-      "WhatsApp media download attempt failed",
+      unsupported
+        ? "WhatsApp media skipped due to unsupported type or signature"
+        : "WhatsApp media download attempt failed",
     );
-    return retry ? "pending" : "failed";
+    return retry ? "pending" : terminalStatus;
   }
 }
 
@@ -814,6 +1122,7 @@ async function storeDirectMedia(
       workspaceId: media.workspaceId,
       ownerId: media.ownerId,
       storageScope: media.remoteJidHash,
+      scope: "direct",
       details,
       sourceMessage,
       messageKey: key,
@@ -981,22 +1290,45 @@ export async function retryWhatsAppMediaDownload(
   for (const media of existingMedia) {
     if (media.downloadStatus !== "stored") continue;
     if (!(await hasUsableFile(media.storagePath, media.storageProvider))) {
-      missingStoredFile = true;
-      await db
-        .update(menaWhatsAppMessageMedia)
-        .set({
-          downloadStatus: "failed",
-          failureReason: "STORED_MEDIA_FILE_MISSING",
-          lastError: "STORED_MEDIA_FILE_MISSING",
-          nextAttemptAt: null,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
-            eq(menaWhatsAppMessageMedia.id, media.id),
-          ),
-        );
+      const markedMissing = await runWithActiveParentMessageLock(
+        message.workspaceId,
+        message.id,
+        async (tx) => {
+          const [row] = await tx
+            .update(menaWhatsAppMessageMedia)
+            .set({
+              downloadStatus: "failed",
+              failureReason: "STORED_MEDIA_FILE_MISSING",
+              lastError: "STORED_MEDIA_FILE_MISSING",
+              nextAttemptAt: null,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+                eq(menaWhatsAppMessageMedia.id, media.id),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              ),
+            )
+            .returning({ id: menaWhatsAppMessageMedia.id });
+          return row ?? null;
+        },
+      );
+      if (markedMissing) {
+        missingStoredFile = true;
+      } else {
+        const [parent] = await db
+          .select({ messageStatus: menaWhatsAppMessages.messageStatus })
+          .from(menaWhatsAppMessages)
+          .where(
+            and(
+              eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+              eq(menaWhatsAppMessages.id, message.id),
+            ),
+          )
+          .limit(1);
+        if (!parent || parent.messageStatus === "deleted") return false;
+      }
     }
   }
   if (
@@ -1047,6 +1379,7 @@ export async function retryWhatsAppMediaDownload(
         and(
           eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
           eq(menaWhatsAppMessages.id, message.id),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
         ),
       );
     return false;
@@ -1069,6 +1402,7 @@ export async function retryWhatsAppMediaDownload(
         and(
           eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
           eq(menaWhatsAppMessages.id, message.id),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
         ),
       );
     return false;
@@ -1079,9 +1413,10 @@ export async function retryWhatsAppMediaDownload(
     connection,
   );
   if (selected.length === 0) {
-    await db
+    const [transitioned] = await db
       .update(menaWhatsAppMessages)
       .set({
+        mediaAvailable: false,
         mediaDownloadStatus: "not_required",
         mediaDownloadError: null,
         sourceMediaPayload: null,
@@ -1091,12 +1426,17 @@ export async function retryWhatsAppMediaDownload(
         and(
           eq(menaWhatsAppMessages.id, message.id),
           eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
         ),
-      );
+      )
+      .returning({ id: menaWhatsAppMessages.id });
+    if (!transitioned) return false;
+    await requeueWhatsAppProductBundle(message.workspaceId, message.id);
     return true;
   }
 
-  const outcomes: Array<"stored" | "pending" | "failed"> = [];
+  const outcomes: Array<"stored" | "pending" | "failed" | "not_required"> = [];
   for (const value of selected) {
     const entry = asRecord(value);
     if (!entry) {
@@ -1116,15 +1456,19 @@ export async function retryWhatsAppMediaDownload(
     ? "pending"
     : outcomes.includes("failed")
       ? "failed"
-      : "stored";
+      : outcomes.every((item) => item === "not_required")
+        ? "not_required"
+        : "stored";
   const error =
     status === "failed" ? "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW" : null;
-  await db
+  const [updated] = await db
     .update(menaWhatsAppMessages)
     .set({
+      ...(status === "not_required" ? { mediaAvailable: false } : {}),
       mediaDownloadStatus: status,
       mediaDownloadError: error,
-      sourceMediaPayload: status === "stored" ? null : selected,
+      sourceMediaPayload:
+        status === "stored" || status === "not_required" ? null : selected,
       updatedAt: new Date(),
     })
     .where(
@@ -1132,9 +1476,11 @@ export async function retryWhatsAppMediaDownload(
         eq(menaWhatsAppMessages.ownerId, message.ownerId),
         eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
         eq(menaWhatsAppMessages.id, message.id),
+        ne(menaWhatsAppMessages.messageStatus, "deleted"),
       ),
-    );
-  return status === "stored";
+    )
+    .returning({ id: menaWhatsAppMessages.id });
+  return Boolean(updated) && status === "stored";
 }
 
 let directMediaDownloadWorkerRunning = false;

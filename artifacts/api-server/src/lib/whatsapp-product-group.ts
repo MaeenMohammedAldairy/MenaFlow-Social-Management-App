@@ -43,6 +43,8 @@ export type ProductGroupResolution = {
   bundleId: string | null;
   /** Protocol counts include deliberately removed photos, never wait on them. */
   excludedAlbumCounts?: Record<string,number>;
+  /** Album/bundle members marked `deleted` and stripped from `memberIds` so extraction still records `sealed_member_deleted`. */
+  deletedMemberIds?: string[];
   transferredIds?: string[];
   primaryAdId?: string;
   coverMediaId?: string;
@@ -74,6 +76,7 @@ export async function resolveProductGroup(
       groupId: menaWhatsAppMessages.groupId,
       mediaGroupId: menaWhatsAppMessages.mediaGroupId,
       mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      messageStatus: menaWhatsAppMessages.messageStatus,
     })
     .from(menaWhatsAppMessages)
     .where(and(
@@ -92,12 +95,13 @@ export async function resolveProductGroup(
   if (!message.groupId) return result;
   const loadAlbumMembers = async (
     albumIds: string[],
-  ): Promise<{ id: string; mediaGroupId: string | null }[]> => {
+  ): Promise<{ id: string; mediaGroupId: string | null; messageStatus?: string | null }[]> => {
     if (albumIds.length === 0) return [];
     return reader
       .select({
         id: menaWhatsAppMessages.id,
         mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+        messageStatus: menaWhatsAppMessages.messageStatus,
       })
       .from(menaWhatsAppMessages)
       .where(and(
@@ -145,7 +149,7 @@ export async function resolveProductGroup(
     message.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
       ? message.mediaGroupId
       : null;
-  let initialAlbumMembers: { id: string; mediaGroupId: string | null }[] | null = null;
+  let initialAlbumMembers: { id: string; mediaGroupId: string | null; messageStatus?: string | null }[] | null = null;
 
   // An album member may have no explicit edge while another sibling is linked
   // to a caption. Look up all siblings together before treating it as standalone.
@@ -163,7 +167,21 @@ export async function resolveProductGroup(
     }
     if (bundles.size > 1) return { ...result, conflict: true };
     bundle = bundles.size === 1 ? [...bundles.values()][0]! : null;
-    if (!bundle) return { ...result, memberIds: members.map((item) => item.id).sort() };
+    if (!bundle) {
+      const deletedMemberIds = members
+        .filter((item) => item.messageStatus === "deleted")
+        .map((item) => item.id)
+        .sort();
+      const liveIds = members
+        .filter((item) => item.messageStatus !== "deleted")
+        .map((item) => item.id)
+        .sort();
+      return {
+        ...result,
+        ...(deletedMemberIds.length ? { deletedMemberIds } : {}),
+        memberIds: liveIds.length > 0 ? liveIds : [messageId],
+      };
+    }
     // A photo explicitly detached from this bundle by the merchant does not
     // join it (and does not conflict with it): it forms a split-off group with
     // any other album siblings detached from the same bundle.
@@ -188,7 +206,12 @@ export async function resolveProductGroup(
   // Expand only albums actually represented by the accepted component. Verify
   // every candidate against explicit decisions and other accepted components.
   const acceptedMembers = await reader
-    .select({ mediaGroupId: menaWhatsAppMessages.mediaGroupId, mediaGroupSource: menaWhatsAppMessages.mediaGroupSource })
+    .select({
+      id: menaWhatsAppMessages.id,
+      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      messageStatus: menaWhatsAppMessages.messageStatus,
+    })
     .from(menaWhatsAppMessages)
     .where(and(
       eq(menaWhatsAppMessages.workspaceId, workspaceId),
@@ -251,13 +274,30 @@ export async function resolveProductGroup(
     transferredIds.push(id);
     unifiedMemberIds.add(id);
   }
-  const memberIds = [...unifiedMemberIds]
+  const deletedIds = new Set<string>();
+  if (message.messageStatus === "deleted") deletedIds.add(messageId);
+  for (const member of acceptedMembers) {
+    if (member.messageStatus === "deleted") deletedIds.add(member.id);
+  }
+  for (const member of albumMembers) {
+    if (member.messageStatus === "deleted") deletedIds.add(member.id);
+  }
+  const activeCandidateIds = [...unifiedMemberIds]
     .filter((id) => overrides?.get(id) !== false)
     .sort();
-  if (memberIds.length === 0) return result;
+  if (activeCandidateIds.length === 0) return result;
+  const deletedMemberIds = activeCandidateIds.filter((id) => deletedIds.has(id));
+  const memberIds = activeCandidateIds.filter((id) => !deletedIds.has(id));
+  if (memberIds.length === 0) {
+    return {
+      ...result,
+      ...(deletedMemberIds.length ? { deletedMemberIds } : {}),
+    };
+  }
   return {
     ...result,
     ...(excluded.size ? {excludedAlbumCounts:Object.fromEntries(excluded)} : {}),
+    ...(deletedMemberIds.length ? { deletedMemberIds } : {}),
     ...(transferredIds.length ? {transferredIds:transferredIds.sort()} : {}),
     ...(choices.ads.has(bundle.id) && memberIds.includes(choices.ads.get(bundle.id)!) ? {primaryAdId:choices.ads.get(bundle.id)} : {}),
     ...(choices.covers.has(bundle.id) ? {coverMediaId:choices.covers.get(bundle.id)} : {}),

@@ -146,6 +146,15 @@ export function whatsappDirectMediaFailureLabel(
   mediaType: unknown,
   errorCode?: string | null,
 ): string {
+  if (
+    errorCode === "WHATSAPP_MEDIA_UNSUPPORTED_TYPE" ||
+    errorCode === "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE"
+  ) {
+    return `نوع هذا المرفق غير مدعوم للتنزيل. (${errorCode})`;
+  }
+  if (errorCode === "WHATSAPP_MEDIA_SIGNATURE_MISMATCH") {
+    return `تعذر التحقق من صيغة المرفق الفعلية. (${errorCode})`;
+  }
   const label = FAILED_MEDIA_LABELS[normalizeWhatsAppDirectMediaType(mediaType)];
   return errorCode ? `${label} (${errorCode})` : label;
 }

@@ -104,16 +104,22 @@ export const VISION_MATCH_TIME_AFTER_SCORE = 0.5;
 /** The photo precedes its ad within the window (album first, text later). */
 export const VISION_MATCH_TIME_BEFORE_SCORE = 0.25;
 export const VISION_MATCH_TIME_WINDOW_MS = 5 * 60_000;
-/** Never auto-link a photo posted >2h after or >30m before an ad; keep as review. */
+/**
+ * Outer printed-identity window (+2h after / -30m before an ad) and the range
+ * used for the orphan second-chance DB lookup in `whatsapp-vision-grouping.ts`.
+ * Note: actual auto-linking is additionally capped at
+ * `WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS` (10m) below, so matches beyond 10m
+ * surface as `time_gap` review cards.
+ */
 export const VISION_AUTO_LINK_MAX_AFTER_MS = 2 * 60 * 60_000;
 export const VISION_AUTO_LINK_MAX_BEFORE_MS = 30 * 60_000;
 /**
  * Without an exact printed brand/model identity, lexical+category overlap may
- * only auto-link inside one posting turn (-2m / +10m) from the same sender.
+ * only auto-link inside one posting turn (-10m / +10m) from the same sender.
  * The wider orphan-recovery window is for finding review candidates only.
  */
 export const VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS = 10 * 60_000;
-export const VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS = 2 * 60_000;
+export const VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS = 10 * 60_000;
 /** How far the best ad must be ahead of the second before a link is written. */
 export const VISION_MATCH_MIN_MARGIN = 2;
 /** Below this a photo is not offered to anyone, not even for review. */
@@ -373,8 +379,10 @@ export function matchWhatsAppImagesToTexts(
     });
     const brandOnly = hasPrintedIdentity && !modelMatch && !best.categoryMatch;
     const tooFar = Math.abs(bestGapMs) > WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS;
-    const strong = !tooFar && (modelMatch || (best.categoryMatch && (hasPrintedIdentity || best.lexical >= 2))) &&
-      margin >= VISION_MATCH_MIN_MARGIN &&
+    const weakMargin = margin < VISION_MATCH_MIN_MARGIN;
+    const lowEvidence = !modelMatch && (!best.categoryMatch || (!hasPrintedIdentity && best.lexical < 2));
+    const strong = !tooFar && !lowEvidence &&
+      !weakMargin &&
       withinAutoTimeWindow &&
       !nearerOffer &&
       !categoryConflict &&
@@ -392,11 +400,15 @@ export function matchWhatsAppImagesToTexts(
       lexical: best.lexical,
       time: best.time,
       matchedWords: best.matchedWords,
-      note: categoryConflict ? "category_conflict" : nearerOffer ? "nearer_offer" : modelConflict
-        ? "model_conflict"
-        : brandOnly ? "brand_only" : tooFar ? "time_gap" : brandMismatch
-          ? "brand_not_in_text"
-          : null,
+      note: categoryConflict ? "category_conflict"
+        : nearerOffer ? "nearer_offer"
+        : modelConflict ? "model_conflict"
+        : brandOnly ? "brand_only"
+        : (tooFar || !withinAutoTimeWindow) ? "time_gap"
+        : brandMismatch ? "brand_not_in_text"
+        : !strong && second && weakMargin ? "ambiguous_match"
+        : !strong && (lowEvidence || weakMargin) ? "weak_match"
+        : null,
     };
   });
 }

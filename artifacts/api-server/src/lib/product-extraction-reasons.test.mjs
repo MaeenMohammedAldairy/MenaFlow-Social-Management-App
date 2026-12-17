@@ -10,13 +10,19 @@ import test from "node:test";
 
 import {
   EXTRACTION_REASON_CODES,
+  createJsonbSanitizeStats,
   extractionEventForReason,
   extractionReasonFor,
   extractionDatabaseDiagnostic,
   extractionReasonMessage,
+  formatFiniteNumeric,
   isExtractionReasonCode,
+  normalizeMatchScore,
   reasonCodeFromLastError,
   safeExtractionFailureMessage,
+  sanitizeConfidenceRecord,
+  sanitizeJsonbValue,
+  sanitizePostgresText,
 } from "./product-extraction-reasons.ts";
 import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
 
@@ -202,5 +208,317 @@ test("database diagnostics expose only allowlisted metadata, never SQL or values
   assert.deepEqual(
     extractionDatabaseDiagnostic(new Error("Failed query: private")),
     { operation: null, table: null, inputType: null },
+  );
+  // 22P02 JSONB, Unicode escape, encoding, timestamp, and extraction events table diagnostics.
+  const unicodeErr = Object.assign(
+    new Error("Failed query: insert", {
+      cause: {
+        code: "22P02",
+        message: "unsupported Unicode escape sequence",
+      },
+    }),
+    {
+      query:
+        'insert into "mena_product_extraction_suggestions" ("extracted_data") values ($1)',
+    },
+  );
+  assert.deepEqual(extractionDatabaseDiagnostic(unicodeErr), {
+    operation: "insert",
+    table: "mena_product_extraction_suggestions",
+    inputType: "unicode_escape",
+  });
+  const jsonbErr = Object.assign(
+    new Error("Failed query: insert", {
+      cause: {
+        code: "22P02",
+        message: 'invalid input syntax for type jsonb: "bad"',
+      },
+    }),
+    {
+      query:
+        'insert into "mena_product_extraction_events" ("context") values ($1)',
+    },
+  );
+  assert.deepEqual(extractionDatabaseDiagnostic(jsonbErr), {
+    operation: "insert",
+    table: "mena_product_extraction_events",
+    inputType: "jsonb",
+  });
+  const tsErr = Object.assign(
+    new Error("Failed query: update", {
+      cause: {
+        code: "22007",
+        message: 'invalid input syntax for type timestamp with time zone: "x"',
+      },
+    }),
+    {
+      query:
+        'update "mena_whatsapp_product_extraction_jobs" set next_run_at = $1',
+    },
+  );
+  assert.deepEqual(extractionDatabaseDiagnostic(tsErr), {
+    operation: "update",
+    table: "mena_whatsapp_product_extraction_jobs",
+    inputType: "timestamp with time zone",
+  });
+  const directCodeErr = Object.assign(new Error("Failed query: private"), {
+    code: "22P02",
+  });
+  assert.equal(
+    safeExtractionFailureMessage(directCodeErr),
+    "DATABASE_ERROR:22P02",
+  );
+  assert.equal(
+    reasonCodeFromLastError("AI_PROVIDER_COOLING_DOWN"),
+    "FAILED_MODEL_RESPONSE",
+  );
+});
+
+test("sanitizePostgresText and sanitizeJsonbValue clean NUL bytes, lone surrogates, non-finite numbers, and cycles", () => {
+  // Valid Arabic + valid 4-byte emoji pair must remain untouched.
+  assert.equal(
+    sanitizePostgresText("مشط حراري 🔥 السعر 5000"),
+    "مشط حراري 🔥 السعر 5000",
+  );
+  // NUL bytes and unpaired surrogates (e.g. from UTF-16 slicing an emoji) are stripped.
+  assert.equal(sanitizePostgresText("قبل\u0000بعد"), "قبلبعد");
+  assert.equal(sanitizePostgresText(`ساعة \uD83D نص`), "ساعة  نص");
+  assert.equal(sanitizePostgresText(`ساعة \uDD25 نص`), "ساعة  نص");
+  assert.equal(sanitizePostgresText("🔥".slice(0, 1)), "");
+
+  const cyclic = {
+    name: "منتج\u0000\uD83D",
+    ok: 0.75,
+    bad: NaN,
+    inf: Infinity,
+    neg: -Infinity,
+    undef: undefined,
+  };
+  cyclic.self = cyclic;
+  const cleaned = sanitizeJsonbValue({
+    ["مفتاح\u0000"]: [
+      1,
+      undefined,
+      NaN,
+      "عربي 😎",
+      "\uD800",
+      new Date("2026-12-16T00:00:00.000Z"),
+      new Date("invalid"),
+    ],
+    nested: cyclic,
+  });
+  assert.deepEqual(cleaned, {
+    مفتاح: [1, null, null, "عربي 😎", "", "2026-12-16T00:00:00.000Z", null],
+    nested: {
+      name: "منتج",
+      ok: 0.75,
+      bad: null,
+      inf: null,
+      neg: null,
+      self: null,
+    },
+  });
+});
+
+test("formatFiniteNumeric guards numeric(5,4) columns against NaN, Infinity, and out-of-range values", () => {
+  assert.equal(formatFiniteNumeric(0.95, { min: 0, max: 1, scale: 4 }), "0.95");
+  assert.equal(formatFiniteNumeric(1, { min: 0, max: 1, scale: 4 }), "1");
+  assert.equal(formatFiniteNumeric(0, { min: 0, max: 1, scale: 4 }), "0");
+  assert.equal(formatFiniteNumeric(-0, { min: 0, max: 1, scale: 4 }), "0");
+  assert.equal(
+    formatFiniteNumeric(0.123456, { min: 0, max: 1, scale: 4 }),
+    "0.1235",
+  );
+  assert.equal(formatFiniteNumeric(NaN, { min: 0, max: 1, scale: 4 }), "0");
+  assert.equal(
+    formatFiniteNumeric(Infinity, { min: 0, max: 1, scale: 4 }),
+    "0",
+  );
+  assert.equal(
+    formatFiniteNumeric(-Infinity, { min: 0, max: 1, scale: 4 }),
+    "0",
+  );
+  assert.equal(
+    formatFiniteNumeric(undefined, { min: 0, max: 1, scale: 4 }),
+    "0",
+  );
+  assert.equal(formatFiniteNumeric(42, { min: 0, max: 1, scale: 4 }), "1");
+  assert.equal(formatFiniteNumeric(-5, { min: 0, max: 1, scale: 4 }), "0");
+});
+
+test("sanitizeJsonbValue drops prototype-pollution keys and avoids silent overwrite on key collisions", () => {
+  const payload = JSON.parse(
+    '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"safe":"ok"}',
+  );
+  payload["__pro\u0000to__"] = { sneaky: true };
+  const stats = createJsonbSanitizeStats();
+  const cleaned = sanitizeJsonbValue(payload, stats);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.hasOwn(cleaned, "__proto__"), false);
+  assert.equal(Object.hasOwn(cleaned, "constructor"), false);
+  assert.equal(Object.hasOwn(cleaned, "prototype"), false);
+  assert.equal(Object.getPrototypeOf(cleaned), Object.prototype);
+  assert.equal(cleaned.safe, "ok");
+  assert.equal(stats.droppedUnsafeKeys, 4);
+
+  // Dirty key arriving BEFORE clean key: exact clean key wins and dirty entry is preserved under __dup_1.
+  const dirtyFirst = { "name\u0000": "قديم", name: "ساعة ذكية ⌚" };
+  const c1Stats = createJsonbSanitizeStats();
+  const c1 = sanitizeJsonbValue(dirtyFirst, c1Stats);
+  assert.deepEqual(c1, { name: "ساعة ذكية ⌚", name__dup_1: "قديم" });
+  assert.equal(c1Stats.renamedCollisions, 1);
+
+  // Clean key arriving BEFORE dirty key: exact clean key stays and dirty entry becomes __dup_1.
+  const cleanFirst = { name: "ساعة ذكية ⌚", "name\u0000": "قديم" };
+  const c2 = sanitizeJsonbValue(cleanFirst);
+  assert.deepEqual(c2, { name: "ساعة ذكية ⌚", name__dup_1: "قديم" });
+});
+
+test("normalizeMatchScore and sanitizeConfidenceRecord reject invalid numbers without fabricating valid scores", () => {
+  assert.deepEqual(normalizeMatchScore(0.87654), {
+    formatted: "0.8765",
+    invalid: false,
+  });
+  assert.deepEqual(normalizeMatchScore(-0), { formatted: "0", invalid: false });
+  assert.deepEqual(normalizeMatchScore(NaN), {
+    formatted: null,
+    invalid: true,
+    reason: "non_finite",
+  });
+  assert.deepEqual(normalizeMatchScore(Infinity), {
+    formatted: null,
+    invalid: true,
+    reason: "non_finite",
+  });
+  assert.deepEqual(normalizeMatchScore(1.5), {
+    formatted: null,
+    invalid: true,
+    reason: "out_of_range",
+  });
+  assert.deepEqual(normalizeMatchScore(-0.01), {
+    formatted: null,
+    invalid: true,
+    reason: "out_of_range",
+  });
+
+  const stats = createJsonbSanitizeStats();
+  const conf = sanitizeConfidenceRecord(
+    {
+      name: 0.9,
+      price: NaN,
+      sku: Infinity,
+      badHigh: 2,
+      badNeg: -0.5,
+      zero: -0,
+      nullVal: null,
+      constructor: 0.5,
+    },
+    stats,
+  );
+  assert.deepEqual(conf, { name: 0.9, zero: 0 });
+  assert.equal(stats.nonFiniteNumbers, 5);
+  assert.equal(stats.droppedUnsafeKeys, 1);
+});
+
+test("rawExtractionResponse and event.context payloads keep Arabic/emoji while stripping NUL and lone surrogates", async () => {
+  const highSurrogate = "\uD83D";
+  const rawEnvelope = sanitizeJsonbValue({
+    model: "gemini-2.5-flash",
+    promptVersion: "v1",
+    candidates: 1,
+    response: sanitizePostgresText(
+      `سماعة أصلية 🎧\u0000 وصف ${highSurrogate} ممتاز`.slice(0, 20_000),
+    ),
+  });
+  assert.equal(rawEnvelope.response, "سماعة أصلية 🎧 وصف  ممتاز");
+
+  // Verify `recordExtractionEvent` sanitizes `context` centrally at runtime.
+  const { build } = await import("esbuild");
+  const { readFileSync } = await import("node:fs");
+  const intakePath = new URL("./product-intake-service.ts", import.meta.url)
+    .pathname;
+  const inserted = [];
+  globalThis.__intakeEventTest = {
+    db: {
+      insert: () => ({
+        values: async (row) => {
+          inserted.push(row);
+        },
+      }),
+    },
+    table: { __t: "menaProductExtractionEvents" },
+  };
+  try {
+    const out = await build({
+      entryPoints: [intakePath],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [
+        {
+          name: "stub-intake",
+          setup(b) {
+            b.onResolve({ filter: /^@workspace\/db$/ }, () => ({
+              path: "@workspace/db",
+              namespace: "s",
+            }));
+            b.onResolve({ filter: /^\.\/owner-access\.ts$/ }, () => ({
+              path: "owner-access",
+              namespace: "s",
+            }));
+            b.onLoad({ filter: /.*/, namespace: "s" }, ({ path: p }) => {
+              if (p === "@workspace/db") {
+                return {
+                  contents: `
+                    const t = new Proxy({}, { get: (_, k) => String(k) });
+                    export const db = globalThis.__intakeEventTest.db;
+                    export const menaProductExtractionEvents = globalThis.__intakeEventTest.table;
+                    export const products = t, productExtractionJobs = t, productExtractionSuggestions = t, productExtractionSources = t, whatsappProductExtractionJobs = t, workspaces = t, workspaceMembers = t, workspaceOnboarding = t, workspaceSubscriptions = t, menaWhatsAppMessages = t, menaProductMatchCandidates = t, menaProductChanges = t;
+                  `,
+                };
+              }
+              return {
+                contents: `export const canWriteProducts = () => true; export const isLocalAuthDisabled = () => false; export const requestOwnerId = () => "owner-1";`,
+              };
+            });
+          },
+        },
+      ],
+    });
+    const url = `data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`;
+    const { recordExtractionEvent } = await import(url);
+    const dirtyCtx = JSON.parse(
+      '{"__proto__":{"polluted":true},"note\\u0000":"قديم","note":"سماعة 🎧\\u0000"}',
+    );
+    dirtyCtx.badNum = NaN;
+    await recordExtractionEvent({
+      workspaceId: "ws-1",
+      event: "EXTRACTION_COMPLETED",
+      context: dirtyCtx,
+    });
+    assert.equal(inserted.length, 1);
+    assert.equal({}.polluted, undefined);
+    assert.equal(Object.hasOwn(inserted[0].context, "__proto__"), false);
+    assert.deepEqual(inserted[0].context, {
+      note: "سماعة 🎧",
+      note__dup_1: "قديم",
+      badNum: null,
+    });
+  } finally {
+    delete globalThis.__intakeEventTest;
+  }
+
+  const extractionSource = readFileSync(
+    new URL("./whatsapp-product-extraction.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    extractionSource,
+    /rawExtractionResponse:\s*sanitizedRawResponse/,
+  );
+  assert.match(
+    extractionSource,
+    /response:\s*sanitizePostgresText\(extraction\.rawResponse\.slice\(0,\s*20_000\)\)/,
   );
 });

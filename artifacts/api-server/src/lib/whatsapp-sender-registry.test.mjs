@@ -14,15 +14,35 @@ import { mock } from "node:test";
 // The registry imports the live pool at module scope. These helpers never touch
 // it — they are pure — but the import would still demand a DATABASE_URL, so the
 // connection module is replaced with the minimum the file's types need.
+let mockedSenderRows = [];
 mock.module("@workspace/db", {
-  namedExports: { db: {}, menaWhatsAppSenders: {} },
+  namedExports: {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: async () => mockedSenderRows,
+        }),
+      }),
+    },
+    menaWhatsAppSenders: {
+      senderKey: "sender_key",
+      phoneDigits: "phone_digits",
+      workspaceId: "workspace_id",
+      instanceName: "instance_name",
+      groupId: "group_id",
+      lidId: "lid_id",
+    },
+  },
 });
 mock.module("@workspace/db/schema", {
   namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: {} },
 });
 
-const { dedupeWhatsAppSenderRows, senderPolicyBlocksAutoLink } =
-  await import("./whatsapp-sender-registry.ts");
+const {
+  dedupeWhatsAppSenderRows,
+  resolveWhatsAppSenderByNumericLid,
+  senderPolicyBlocksAutoLink,
+} = await import("./whatsapp-sender-registry.ts");
 
 const t = (iso) => new Date(iso);
 
@@ -256,4 +276,55 @@ test("a LID row whose phone is known elsewhere is folded, not duplicated", () =>
   ]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].senderKey, "phone:967777000001");
+});
+
+test("resolveWhatsAppSenderByNumericLid resolves unambiguous 14-15 digit LIDs and refuses ambiguity", async () => {
+  const base = { workspaceId: "ws-1", instanceName: "inst", groupId: "g-1" };
+  mockedSenderRows = [
+    { senderKey: "phone:967777000001", phoneDigits: "967777000001" },
+    { senderKey: "lid:123456789012345", phoneDigits: "967777000001" },
+  ];
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLid({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    "phone:967777000001",
+  );
+  // Short numbers or display names are rejected without matching.
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLid({
+      ...base,
+      numericLid: "967777000001",
+    }),
+    null,
+  );
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLid({
+      ...base,
+      numericLid: "أبو محمد",
+    }),
+    null,
+  );
+  // Two distinct phones for the same LID fail closed.
+  mockedSenderRows = [
+    { senderKey: "phone:967777000001", phoneDigits: "967777000001" },
+    { senderKey: "phone:967777000002", phoneDigits: "967777000002" },
+  ];
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLid({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    null,
+  );
+  // LID-only entry falls back to canonical `lid:` key.
+  mockedSenderRows = [{ senderKey: "lid:12345678901234", phoneDigits: null }];
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLid({
+      ...base,
+      numericLid: "12345678901234",
+    }),
+    "lid:12345678901234",
+  );
 });

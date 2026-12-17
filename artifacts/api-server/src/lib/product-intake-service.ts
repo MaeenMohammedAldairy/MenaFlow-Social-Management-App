@@ -7,6 +7,7 @@ import {
 } from "@workspace/db";
 import { requestWorkspaceContext } from "./workspace-context.ts";
 import { canWriteProducts, isLocalAuthDisabled } from "./owner-access.ts";
+import { sanitizeJsonbValue } from "./product-extraction-reasons.ts";
 
 /**
  * Product writes change what the auto-reply and order intake will tell
@@ -78,7 +79,7 @@ export async function recordExtractionEvent(input: {
     jobId: input.jobId ?? null,
     suggestionId: input.suggestionId ?? null,
     event: input.event,
-    context: (input.context ?? {}) as never,
+    context: sanitizeJsonbValue(input.context ?? {}) as never,
   });
 }
 

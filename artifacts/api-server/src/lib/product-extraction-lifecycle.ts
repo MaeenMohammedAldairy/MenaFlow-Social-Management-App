@@ -258,3 +258,26 @@ export function productExtractionStatusCopies(): Record<string, string> {
   }
   return copies;
 }
+
+/**
+ * Derive the `dead_letter_at` column update for a job status transition.
+ *
+ * Only `failed` is a terminal dead-letter state; transient retries, quota
+ * pauses, waits, claims, and completions clear any prior dead-letter timestamp.
+ * Returning `undefined` leaves the column untouched when status does not change.
+ */
+export function deadLetterAtForJobTransition(
+  nextStatus: string | null | undefined,
+  options: {
+    existing?: Date | null;
+    explicit?: Date | null;
+    now?: Date;
+  } = {},
+): Date | null | undefined {
+  if (options.explicit !== undefined) return options.explicit;
+  if (!nextStatus) return undefined;
+  if (nextStatus === "failed") {
+    return options.existing ?? options.now ?? new Date();
+  }
+  return null;
+}

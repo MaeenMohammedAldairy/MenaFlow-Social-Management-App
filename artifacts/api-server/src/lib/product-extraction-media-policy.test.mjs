@@ -6,6 +6,9 @@ import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
   describeWhatsAppAlbumCompletion,
+  isSettledWhatsAppMediaDownloadStatus,
+  isWhatsAppVideoMessageType,
+  isWhatsAppVideoOnlyMedia,
   productExtractionAlbumCompletionMessage,
   shouldResetMediaForRequeue,
   whatsAppAlbumEvidenceFrom,
@@ -132,26 +135,125 @@ test("an empty bundle is ready rather than waiting", () => {
   });
 });
 
-test("an unknown status waits rather than failing the job", () => {
-  // Failing is irreversible from the merchant's side; waiting is not. Anything
-  // this module does not recognise as a give-up stays in the waiting bucket.
+test("not_required is a settled terminal status, while unknown statuses wait", () => {
+  // `not_required` means the worker intentionally skipped or filtered media and
+  // will never revisit it; keeping it in `waiting` strands jobs forever.
   assert.deepEqual(
     decideWhatsAppMediaGate([
       message("m1", { mediaDownloadStatus: "not_required" }),
     ]),
-    {
-      outcome: "waiting",
-      reason: "WHATSAPP_MEDIA_DOWNLOAD_PENDING",
-      failedMessageIds: [],
-    },
+    { outcome: "ready", failedMediaSkipped: [] },
   );
   assert.deepEqual(
-    decideWhatsAppMediaGate([message("m1", { mediaDownloadStatus: "FAILED" })]),
+    decideWhatsAppMediaGate([
+      message("m1", { hasText: true, mediaDownloadStatus: "not_required" }),
+    ]),
+    { outcome: "ready", failedMediaSkipped: [] },
+  );
+  // Failing is irreversible from the merchant's side; waiting is not. Anything
+  // this module does not recognise stays in the waiting bucket.
+  for (const status of ["FAILED", "unexpected_status"]) {
+    assert.deepEqual(
+      decideWhatsAppMediaGate([message("m1", { mediaDownloadStatus: status })]),
+      {
+        outcome: "waiting",
+        reason: "WHATSAPP_MEDIA_DOWNLOAD_PENDING",
+        failedMessageIds: [],
+      },
+      `status ${status}`,
+    );
+  }
+});
+
+test("video-only media does not block text or photos and does not trigger terminal failure alone", () => {
+  // Pending video with caption proceeds immediately.
+  assert.deepEqual(
+    decideWhatsAppMediaGate([
+      message("vid", {
+        hasText: true,
+        mediaDownloadStatus: "pending",
+        visionReadable: false,
+      }),
+    ]),
+    { outcome: "ready", failedMediaSkipped: [] },
+  );
+
+  // Pending video beside a stored photo proceeds immediately.
+  assert.deepEqual(
+    decideWhatsAppMediaGate([
+      message("img", { mediaDownloadStatus: "stored", visionReadable: true }),
+      message("vid", { mediaDownloadStatus: "pending", visionReadable: false }),
+    ]),
+    { outcome: "ready", failedMediaSkipped: [] },
+  );
+
+  // Failed video without caption stays non-terminal so the caller records NEEDS_TEXT.
+  assert.deepEqual(
+    decideWhatsAppMediaGate([
+      message("vid", {
+        hasText: false,
+        mediaDownloadStatus: "failed",
+        visionReadable: false,
+      }),
+    ]),
+    { outcome: "ready", failedMediaSkipped: ["vid"] },
+  );
+
+  // Failed photo + pending video without text is terminal for the photo only.
+  assert.deepEqual(
+    decideWhatsAppMediaGate([
+      message("img", { mediaDownloadStatus: "failed", visionReadable: true }),
+      message("vid", { mediaDownloadStatus: "pending", visionReadable: false }),
+    ]),
     {
-      outcome: "waiting",
-      reason: "WHATSAPP_MEDIA_DOWNLOAD_PENDING",
-      failedMessageIds: [],
+      outcome: "terminal",
+      reason: "WHATSAPP_MEDIA_DOWNLOAD_FAILED",
+      messageIds: ["img"],
     },
+  );
+
+  // Stored video without text is not counted as readable by vision, so a failed photo still fails.
+  assert.deepEqual(
+    decideWhatsAppMediaGate([
+      message("img", { mediaDownloadStatus: "failed", visionReadable: true }),
+      message("vid", { mediaDownloadStatus: "stored", visionReadable: false }),
+    ]),
+    {
+      outcome: "terminal",
+      reason: "WHATSAPP_MEDIA_DOWNLOAD_FAILED",
+      messageIds: ["img"],
+    },
+  );
+
+  // Helper checks.
+  assert.equal(isSettledWhatsAppMediaDownloadStatus("not_required"), true);
+  assert.equal(isSettledWhatsAppMediaDownloadStatus("stored"), true);
+  assert.equal(isSettledWhatsAppMediaDownloadStatus("failed"), true);
+  assert.equal(isSettledWhatsAppMediaDownloadStatus("pending"), false);
+  assert.equal(isSettledWhatsAppMediaDownloadStatus(null), false);
+
+  assert.equal(isWhatsAppVideoMessageType("videoMessage"), true);
+  assert.equal(isWhatsAppVideoMessageType("ptvMessage"), true);
+  assert.equal(isWhatsAppVideoMessageType("video"), true);
+  assert.equal(isWhatsAppVideoMessageType("imageMessage"), false);
+
+  assert.equal(isWhatsAppVideoOnlyMedia({ messageType: "ptvMessage" }), true);
+  assert.equal(
+    isWhatsAppVideoOnlyMedia({
+      messageType: "albumMessage",
+      mediaRows: [
+        { mediaType: "video", mimeType: "video/mp4" },
+        { mediaType: "image", mimeType: "image/jpeg" },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    isWhatsAppVideoOnlyMedia({
+      messageType: "unknown",
+      sourceMediaPayload: [{ mediaType: "video", mimeType: "video/mp4" }],
+    }),
+    true,
   );
 });
 

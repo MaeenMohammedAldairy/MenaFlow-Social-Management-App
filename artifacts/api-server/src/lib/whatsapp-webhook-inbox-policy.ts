@@ -79,17 +79,90 @@ export function parseDeadLetterReplayInput(
   return null;
 }
 
-/** Do not persist transport credentials. Keep differing message/album payloads distinct. */
+const WEBHOOK_CREDENTIAL_KEYS = new Set([
+  "apikey",
+  "authorization",
+  "token",
+  "secret",
+]);
+
+/** Transport-level envelope metadata that changes across webhook retries. */
+const WEBHOOK_VOLATILE_ENVELOPE_KEYS = new Set([
+  "date_time",
+  "server_url",
+  "destination",
+  "dateTime",
+  "serverUrl",
+]);
+
+function isWebhookCredentialKey(key: string): boolean {
+  return WEBHOOK_CREDENTIAL_KEYS.has(key.toLowerCase().replace(/[-_]/g, ""));
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function canonicalizeWebhookValue(
+  value: unknown,
+  omitVolatileEnvelope: boolean,
+  depth: number,
+  seen: WeakSet<object>,
+): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return value.toISOString();
+  if (seen.has(value)) {
+    throw new TypeError("Converting circular structure to JSON");
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => {
+        if (item === undefined || typeof item === "function" || typeof item === "symbol") {
+          return null;
+        }
+        return canonicalizeWebhookValue(item, omitVolatileEnvelope, depth + 1, seen);
+      });
+    }
+    const record = value as Record<string, unknown>;
+    const normalized: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort(compareCodeUnits)) {
+      if (isWebhookCredentialKey(key)) continue;
+      if (omitVolatileEnvelope && depth === 0 && WEBHOOK_VOLATILE_ENVELOPE_KEYS.has(key)) {
+        continue;
+      }
+      const entry = record[key];
+      if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") {
+        continue;
+      }
+      const canonical = canonicalizeWebhookValue(entry, omitVolatileEnvelope, depth + 1, seen);
+      Object.defineProperty(normalized, key, {
+        value: canonical,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return normalized;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+/**
+ * Strip transport credentials recursively and emit canonical JSON.
+ * Volatile envelope fields stay in `serialized` for diagnostics/replay, but are
+ * excluded from `deliveryKey` so retried deliveries deduplicate reliably while
+ * distinct message payloads or batch sizes remain distinct.
+ */
 export function encodeWhatsAppWebhookDelivery(body: unknown) {
-  const payload = body && typeof body === "object" && !Array.isArray(body)
-    ? Object.fromEntries(Object.entries(body).filter(([key]) =>
-        !["apikey", "authorization", "token", "secret"].includes(key.toLowerCase().replace(/[-_]/g, "")),
-      ))
-    : body;
-  const serialized = JSON.stringify(payload ?? null);
+  const sanitized = canonicalizeWebhookValue(body, false, 0, new WeakSet());
+  const identity = canonicalizeWebhookValue(body, true, 0, new WeakSet());
+  const serialized = JSON.stringify(sanitized ?? null);
+  const identitySerialized = JSON.stringify(identity ?? null);
   return {
     serialized,
-    deliveryKey: createHash("sha256").update(serialized).digest("hex"),
+    deliveryKey: createHash("sha256").update(identitySerialized).digest("hex"),
   };
 }
 

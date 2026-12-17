@@ -63,6 +63,7 @@ export function extractWhatsAppTextFromMessage(
       current.caption,
       asRecord(current.imageMessage)?.caption,
       asRecord(current.videoMessage)?.caption,
+      asRecord(current.ptvMessage)?.caption,
       asRecord(current.documentMessage)?.caption,
       asRecord(current.audioMessage)?.caption,
       asRecord(current.stickerMessage)?.text,
@@ -86,7 +87,7 @@ export function extractWhatsAppTextFromMessage(
     }
   }
 
-  const texts = [...new Set(directText.length > 0 ? directText : captions)];
+  const texts = [...new Set([...directText, ...captions])];
   return texts.length > 0 ? texts.join("\n") : null;
 }
 
@@ -112,6 +113,7 @@ export function extractWhatsAppReplyToRemoteId(
       asRecord(layer.extendedTextMessage)?.contextInfo,
       asRecord(layer.imageMessage)?.contextInfo,
       asRecord(layer.videoMessage)?.contextInfo,
+      asRecord(layer.ptvMessage)?.contextInfo,
       asRecord(layer.documentMessage)?.contextInfo,
       asRecord(layer.audioMessage)?.contextInfo,
       asRecord(layer.stickerMessage)?.contextInfo,
@@ -242,6 +244,27 @@ export function extractWhatsAppWebhookBatch(value: unknown): Record<string, unkn
   if (!envelope) return null;
   const data = envelope.data;
   const dataRecord = asRecord(data);
+  if (Array.isArray(dataRecord?.keys)) {
+    const inheritedRemoteJid =
+      normalizeText(dataRecord.remoteJid) ??
+      normalizeText(dataRecord.chatJid) ??
+      normalizeText(dataRecord.groupJid);
+    return dataRecord.keys
+      .map(asRecord)
+      .filter((item): item is Record<string, unknown> => item !== null)
+      .map((item) => {
+        if (asRecord(item.key)) return item;
+        const remoteJid = normalizeText(item.remoteJid) ?? inheritedRemoteJid;
+        return {
+          key: remoteJid ? { ...item, remoteJid } : item,
+          ...(item.id !== undefined ? { id: item.id } : {}),
+          ...(remoteJid ? { remoteJid } : {}),
+          ...(item.remoteJidAlt !== undefined ? { remoteJidAlt: item.remoteJidAlt } : {}),
+          ...(item.fromMe !== undefined ? { fromMe: item.fromMe } : {}),
+          ...(item.participant !== undefined ? { participant: item.participant } : {}),
+        };
+      });
+  }
   const batch = Array.isArray(data)
     ? data
     : Array.isArray(dataRecord?.messages)
@@ -420,36 +443,32 @@ function extractSingleMediaDetails(message: Record<string, unknown>): Omit<Whats
   if (!message) return null;
 
   const layers = collectMessageLayers(message);
-  const mediaNodes: unknown[] = [];
+  const mediaNodes: Array<{ kind: string; node: unknown }> = [];
   for (const layer of layers) {
     mediaNodes.push(
-      layer.imageMessage,
-      layer.videoMessage,
-      layer.audioMessage,
-      layer.documentMessage,
-      layer.stickerMessage,
-      layer.pttMessage,
-      layer.voiceMessage,
-      layer.albumMessage,
-      layer.mediaMessage,
+      { kind: "imageMessage", node: layer.imageMessage },
+      { kind: "videoMessage", node: layer.videoMessage },
+      { kind: "ptvMessage", node: layer.ptvMessage },
+      { kind: "audioMessage", node: layer.audioMessage },
+      { kind: "documentMessage", node: layer.documentMessage },
+      { kind: "stickerMessage", node: layer.stickerMessage },
+      { kind: "pttMessage", node: layer.pttMessage },
+      { kind: "voiceMessage", node: layer.voiceMessage },
+      { kind: "albumMessage", node: layer.albumMessage },
+      { kind: "mediaMessage", node: layer.mediaMessage },
     );
   }
 
-  for (const node of mediaNodes) {
+  for (const { kind, node } of mediaNodes) {
     const direct = asRecord(node);
-    const candidate = direct && (direct.imageMessage || direct.videoMessage || direct.audioMessage || direct.documentMessage || direct.stickerMessage || direct.pttMessage || direct.voiceMessage || direct.albumMessage)
-      ? asRecord(
-          direct.imageMessage ??
-          direct.videoMessage ??
-          direct.audioMessage ??
-          direct.documentMessage ??
-          direct.stickerMessage ??
-          direct.pttMessage ??
-          direct.voiceMessage ??
-          direct.albumMessage,
+    const nestedKind = direct
+      ? (["imageMessage", "videoMessage", "ptvMessage", "audioMessage", "documentMessage", "stickerMessage", "pttMessage", "voiceMessage", "albumMessage"] as const).find(
+          (key) => Boolean(direct[key]),
         )
-      : direct;
+      : undefined;
+    const candidate = direct && nestedKind ? asRecord(direct[nestedKind]) : direct;
     if (!candidate) continue;
+    const effectiveKind = nestedKind ?? kind;
 
     const mimeType =
       typeof candidate.mimetype === "string"
@@ -489,8 +508,23 @@ function extractSingleMediaDetails(message: Record<string, unknown>): Omit<Whats
           : null;
     if (!mimeType && !mediaUrl && !base64Data) continue;
 
+    const mediaType =
+      effectiveKind === "imageMessage"
+        ? "image"
+        : effectiveKind === "videoMessage" || effectiveKind === "ptvMessage"
+          ? "video"
+          : effectiveKind === "stickerMessage"
+            ? "sticker"
+            : effectiveKind === "documentMessage"
+              ? "document"
+              : effectiveKind === "audioMessage" ||
+                  effectiveKind === "pttMessage" ||
+                  effectiveKind === "voiceMessage"
+                ? "audio"
+                : normalizeMediaType(mimeType ?? "");
+
     return {
-      mediaType: normalizeMediaType(mimeType ?? ""),
+      mediaType,
       mimeType,
       fileName,
       sizeBytes,

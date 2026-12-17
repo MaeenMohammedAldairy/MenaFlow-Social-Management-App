@@ -386,3 +386,78 @@ test("a printed code cannot override a tent/oven mismatch or a distant ad", () =
   assert.equal(match("فرن", 10 * MINUTE).decision, "auto");
   assert.equal(match("فرن", 10 * MINUTE + 1).decision, "review");
 });
+
+test("a photo posted six minutes before a strong matching ad auto-links, and guarded reviews emit an explicit note", () => {
+  const before = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "خلاط كهربائي سوكاني مطحنة بهارات بسعر 14000 ريال")],
+      [
+        image("photo", {
+          timestampMs: T0 - 6 * MINUTE,
+          fingerprint: fingerprint({
+            category: "خلاط",
+            brand: "Sokany",
+            visibleText: "خلاط مطحنة بهارات سوكاني",
+          }),
+        }),
+      ],
+    ),
+  );
+  assert.equal(before.decision, "auto");
+
+  const tooEarly = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "خلاط كهربائي مطحنة بهارات بسعر 14000 ريال")],
+      [
+        image("photo", {
+          timestampMs: T0 - 12 * MINUTE,
+          fingerprint: fingerprint({
+            category: "خلاط",
+            visibleText: "خلاط مطحنة بهارات",
+          }),
+        }),
+      ],
+    ),
+  );
+  assert.equal(tooEarly.decision, "review");
+  assert.equal(tooEarly.note, "time_gap");
+
+  const tied = only(
+    matchWhatsAppImagesToTexts(
+      [
+        text("ad1", "خلاط DSP موديل KM-100 بسعر 12000 ريال"),
+        text("ad2", "خلاط DSP موديل KM-100 بسعر 13000 ريال"),
+      ],
+      [
+        image("photo", {
+          timestampMs: T0 + MINUTE,
+          fingerprint: fingerprint({
+            category: "خلاط",
+            brand: "DSP",
+            model: "KM-100",
+            visibleText: "DSP KM-100",
+          }),
+        }),
+      ],
+    ),
+  );
+  assert.equal(tied.decision, "review");
+  assert.equal(tied.note, "ambiguous_match");
+
+  const weak = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "سخان مياه فوري بسعر 8000 ريال")],
+      [
+        image("photo", {
+          timestampMs: T0 + MINUTE,
+          fingerprint: fingerprint({
+            category: "سخان",
+            visibleText: "سخان",
+          }),
+        }),
+      ],
+    ),
+  );
+  assert.equal(weak.decision, "review");
+  assert.equal(weak.note, "weak_match");
+});

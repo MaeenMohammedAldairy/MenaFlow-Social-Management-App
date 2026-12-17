@@ -47,6 +47,7 @@ test(
       instanceName: text("instance_name"),
       groupId: text("group_id"),
       source: text("source"),
+      messageType: text("message_type").notNull(),
       messageStatus: text("message_status"),
       messageTimestamp: timestamp("message_timestamp", { withTimezone: true }),
       createdAt: timestamp("created_at", { withTimezone: true }),
@@ -58,6 +59,10 @@ test(
       mediaGroupId: text("media_group_id"),
       mediaGroupSource: text("media_group_source"),
       mediaGroupExpectedCount: integer("media_group_expected_count"),
+      mediaGroupIndex: integer("media_group_index"),
+      mediaDownloadStatus: text("media_download_status")
+        .notNull()
+        .default("not_required"),
       replyToRemoteId: text("reply_to_remote_id"),
       groupJid: text("group_jid"),
     });
@@ -76,13 +81,13 @@ test(
     try {
       await pool.query(`CREATE TABLE groups(id text,workspace_id text,instance_name text,parent_group_id text);
       CREATE TABLE selections(id text,workspace_id text,instance_name text,group_id text,selected boolean,link_automation text);
-      CREATE TABLE messages(id text,workspace_id text,instance_name text,group_id text,source text,message_status text,message_timestamp timestamptz,created_at timestamptz,remote_message_id text,sender_id text,text_body text,caption text,media_available boolean,media_group_id text,media_group_source text,media_group_expected_count integer,reply_to_remote_id text,group_jid text);
+      CREATE TABLE messages(id text,workspace_id text,instance_name text,group_id text,source text,message_type text not null,message_status text,message_timestamp timestamptz,created_at timestamptz,remote_message_id text,sender_id text,text_body text,caption text,media_available boolean,media_group_id text,media_group_source text,media_group_expected_count integer,media_group_index integer,media_download_status text not null default 'not_required',reply_to_remote_id text,group_jid text);
       CREATE TABLE media(message_id text,workspace_id text,instance_name text,group_id text,download_status text,failure_reason text);
       INSERT INTO groups VALUES ('parent','ws','inst',NULL), ('other','other','inst','parent'), ('wrong-inst','ws','other','parent');
       INSERT INTO groups SELECT 'child-'||lpad(n::text,3,'0'),'ws','inst','parent' FROM generate_series(1,45) n;
       INSERT INTO selections VALUES ('parent-s','ws','inst','parent',true,'auto'),('child-s','ws','inst','child-001',true,'auto');
-      INSERT INTO messages(id,workspace_id,instance_name,group_id,message_status,message_timestamp,created_at)
-        SELECT g.id||'-'||n,g.workspace_id,g.instance_name,g.id,'received',now(),now() FROM groups g CROSS JOIN generate_series(1,2) n;`);
+      INSERT INTO messages(id,workspace_id,instance_name,group_id,message_type,message_status,message_timestamp,created_at)
+        SELECT g.id||'-'||n,g.workspace_id,g.instance_name,g.id,'text','received',now(),now() FROM groups g CROSS JOIN generate_series(1,2) n;`);
       const realDbSchema = await import("@workspace/db/schema");
       mocks.push(
         mock.module("@workspace/db", {

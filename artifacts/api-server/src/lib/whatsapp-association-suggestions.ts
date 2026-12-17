@@ -24,6 +24,8 @@ export type WhatsAppSuggestionMessage = {
   mediaGroupId: string | null;
   mediaGroupSource: string | null;
   mediaGroupExpectedCount?: number | null;
+  messageType?: string | null;
+  mediaDownloadStatus?: string | null;
   messageTimestamp: string | null;
   createdAt: string;
   replyToRemoteId: string | null;
@@ -168,6 +170,8 @@ function safeWindowMs(requested: number, fallback: number): number {
 }
 
 export const WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS = 10_000;
+export const MAX_PROXIMITY_FALLBACK_CANDIDATES_PER_MESSAGE = 6;
+export const MAX_AMBIGUOUS_NAME_SUGGESTIONS_PER_MESSAGE = 4;
 
 export function findWhatsAppAssociationSuggestions(
   messages: readonly WhatsAppSuggestionMessage[],
@@ -196,6 +200,7 @@ export function findWhatsAppAssociationSuggestions(
     if (!Number.isFinite(textTime)) continue;
 
     const candidates = new Map<string, WhatsAppSuggestionMessage>();
+    const sourceIsGreeting = isExplicitGreeting(sourceText);
     const textTokens = distinctiveProductTokens(sourceText);
     for (const candidate of uniqueMessages) {
       if (
@@ -214,6 +219,9 @@ export function findWhatsAppAssociationSuggestions(
       }
 
       const isReplyMatch = candidate.replyToRemoteId === textMessage.remoteMessageId;
+      if (!isReplyMatch && sourceIsGreeting) {
+        continue;
+      }
       // Do not suggest pairing two completely different self-contained product
       // offers (a full text-only product ad + a media ad that already carries
       // its own distinct product caption/price with zero shared tokens).
@@ -254,13 +262,26 @@ export function findWhatsAppAssociationSuggestions(
 
     if (candidates.size === 0) continue;
     const sourceIdentifiers = extractProductIdentifiers(sourceText);
+    const sortedCandidates = [...candidates.entries()].sort(
+      ([leftKey, left], [rightKey, right]) =>
+        compareSuggestionCandidates(left, right, textMessage) ||
+        leftKey.localeCompare(rightKey),
+    );
+    // Keep every explicit reply, but bound the 10-second Cartesian proximity
+    // fallback so bursty imports (many messages sharing one timestamp) do not
+    // flood the review inbox.
+    let nonReplyCount = 0;
+    const boundedCandidates = sortedCandidates.filter(([, candidate]) => {
+      if (candidate.replyToRemoteId === textMessage.remoteMessageId) return true;
+      if (nonReplyCount >= MAX_PROXIMITY_FALLBACK_CANDIDATES_PER_MESSAGE) {
+        return false;
+      }
+      nonReplyCount += 1;
+      return true;
+    });
     suggestionsByMessage.set(
       textMessage.id,
-      [...candidates.entries()]
-        .sort(([leftKey, left], [rightKey, right]) =>
-          compareSuggestionCandidates(left, right, textMessage) ||
-          leftKey.localeCompare(rightKey),
-        )
+      boundedCandidates
         .map(([candidateGroupKey, candidate]) => {
           const isReply = candidate.replyToRemoteId === textMessage.remoteMessageId;
           const candidateText = messageText(candidate);
@@ -323,20 +344,25 @@ const GREETING_PHRASES = new Set([
 
 const GREETING_PREFIX_RE = /^(?:السلام عليكم|وعليكم السلام|صباح الخير|صباح النور|صباحكم|مساء الخير|مساء النور|مساكم|اهلا وسهلا|مرحبا بكم|حياكم الله|يعطيك العافيه|يعطيكم العافيه|جمعه مباركه|كل عام وانتم بخير|جزاكم الله|الله يرزقكم)(?:\s|$)/;
 
-function isGreetingLike(text: string | null): boolean {
+function isExplicitGreeting(text: string | null): boolean {
   const value = text?.trim() ?? "";
   if (!value || /\p{N}/u.test(value)) return false;
   const words = normalizedBundleWords(value);
   if (words.length === 0) return false;
   const phrase = words.join(" ");
   if (GREETING_PHRASES.has(phrase)) return true;
-  if (
+  return (
     value.length <= 60 &&
     GREETING_PREFIX_RE.test(phrase) &&
     !/سعر|ريال|دولار|درهم|عرض|منتج|توصيل|ضمان/.test(phrase)
-  ) {
-    return true;
-  }
+  );
+}
+
+function isGreetingLike(text: string | null): boolean {
+  const value = text?.trim() ?? "";
+  if (!value || /\p{N}/u.test(value)) return false;
+  if (normalizedBundleWords(value).length === 0) return false;
+  if (isExplicitGreeting(value)) return true;
   // Keep short generic chat (e.g. «متوفر؟» or «السعر؟») out of product
   // anchors, without treating a short model/product name as a greeting.
   return value.length < 16 && distinctiveProductTokens(value).size === 0;
@@ -786,12 +812,137 @@ function isContinuationText(text: string | null): boolean {
   return /^(?:ال)?(?:سعر|متوفر|متاح|يتوفر|تتوفر|موجود|موجودة|لون|باللون|الألوان|الالوان|كمية|المقاس|مقاس|الجودة|جودة|الصناعة|صناعة|ضمان|التوصيل|توصيل|متبقي|باقي)/.test(trimmed);
 }
 
+const OFFER_DETAIL_MAX_LENGTH = 60;
+const OFFER_DETAIL_COLORS =
+  "(?:ال)?(?:أبيض|ابيض|أسود|اسود|أحمر|احمر|أزرق|ازرق|أخضر|اخضر|أصفر|اصفر|رمادي|رصاصي|بيج|فضي|ذهبي|وردي|زهري|بني|كحلي|عنابي|برتقالي|بنفسجي|زيتي|سماوي|تركواز|نحاسي|برونزي|تيتانيوم|لؤلؤي|كريمي|black|white|silver|gold|blue|red|green|gray|grey|pink|purple|beige|brown|yellow|orange)";
+const OFFER_DETAIL_CURRENCY =
+  "(?:ريال(?:\\s+(?:يمني|سعودي|عماني|قطري))?|دولار(?:\\s+(?:أمريكي|امريكي))?|درهم(?:\\s+(?:إماراتي|اماراتي))?|دينار|جنيه|ليرة|ليره|يمني|سعودي|ر\\.?\\s*[يس]\\.?|YER|SAR|USD|AED|\\$)";
+// Positive monetary amounts only (up to 7 integer digits): reject zero
+// amounts (0.00), irregular groupings (1,2,3), mixed thousand separators, and
+// 8+ digit phone-like sequences even when split by dots or commas.
+const OFFER_DETAIL_AMOUNT =
+  "(?:[1-9](?:,\\d{3},\\d{3}|،\\d{3}،\\d{3}|٬\\d{3}٬\\d{3})(?:[.٫]\\d{1,2})?|[1-9]\\d{0,2}[,،٬]\\d{3}(?:[.٫]\\d{1,2})?|[1-9]\\d{0,2}\\.\\d{3}|[1-9]\\d{0,6}(?:[.٫]\\d{1,2})?|0[.٫](?:0[1-9]|[1-9]\\d?))";
+const PHONE_LIKE_DIGIT_RUN_RE = /\d(?:[\s.,،٬٫\-–—/()]*\d){6,}/gu;
+const DECIMAL_MONEY_RUN_RE =
+  /^(?:[1-9](?:,\d{3},\d{3}|،\d{3}،\d{3}|٬\d{3}٬\d{3})|[1-9]\d{0,2}[,،٬]\d{3}|[1-9]\d{0,6})[.٫]\d{1,2}$/u;
+const OFFER_DETAIL_PRICE_PREFIX =
+  "(?:ب(?:ال)?سعر|(?:ال)?سعره?|(?:ال)?سعر\\s+(?:الحبة|الحبه|القطعة|القطعه|الجملة|الجمله|القطاعي|التجزئة|التجزئه|الواحد|الواحدة|الواحده|العرض|البيع|الجديد)|التكلفة|التكلفه|price)";
+const OFFER_DETAIL_PRICE_SUFFIX =
+  "(?:فقط|قديم|جديد|عملة\\s+قديمة|عمله\\s+قديمه|عملة\\s+جديدة|عمله\\s+جديده|للقطعة|للقطعه|للحبة|للحبه|للواحد|للواحدة|للواحده|شامل\\s+التوصيل|جملة|جمله|قطاعي|only)";
+const OFFER_DETAIL_AVAIL_HEAD =
+  "(?:متوفر(?:ة|ه)?|متاح(?:ة|ه)?|موجود(?:ة|ه)?|يتوفر|تتوفر)";
+const OFFER_DETAIL_AVAIL_MOD =
+  "(?:بالجملة\\s+والقطاعي|بالجمله\\s+والقطاعي|بالجملة\\s+والتجزئة|بالجمله\\s+والتجزئه|جملة\\s+وقطاعي|جمله\\s+وقطاعي|جملة\\s+وتجزئة|جمله\\s+وتجزئه|بالجملة|بالجمله|جملة|جمله|بالقطاعي|قطاعي|بالتجزئة|بالتجزئه|تجزئة|تجزئه|بالمفرق|مفرق|الآن|الان|حالياً|حاليا|فوراً|فورا|فوري|تسليم\\s+فوري|توصيل\\s+فوري|بكمية\\s+محدودة|بكميه\\s+محدوده|بكميات\\s+محدودة|بكميات\\s+محدوده|كمية\\s+محدودة|كميه\\s+محدوده|لدينا|عندنا|في\\s+المخزن|بالمخزن|من\\s+جديد|مجدداً|مجددا)";
+const OFFER_DETAIL_WARRANTY_KIND =
+  "(?:وكالة|وكاله|رسمي|شامل|فحص|تشغيل|استبدال|مصنعي|حقيقي|مضمون)";
+const OFFER_DETAIL_WARRANTY_TERM =
+  "(?:سنة|سنه|سنتين|سنتان|عام|عامين|عامان|شهر|شهرين|شهران|أسبوع|اسبوع|أسبوعين|اسبوعين|[1-9]\\d?\\s*(?:أشهر|اشهر|شهور|شهر|سنوات|سنة|سنه|أيام|ايام|يوم|أسابيع|اسابيع|أسبوع|اسبوع))";
+
+const OFFER_DETAIL_PATTERNS: readonly RegExp[] = [
+  // Availability (closed forms only)
+  new RegExp(
+    `^(?:${OFFER_DETAIL_AVAIL_HEAD}(?:\\s+${OFFER_DETAIL_AVAIL_MOD}){0,2}|(?:ال)?كمي[ةه]\\s+محدود[ةه]|available(?:\\s+now)?|in\\s+stock)$`,
+    "iu",
+  ),
+  // Warranty
+  new RegExp(
+    `^(?:(?:مع\\s+|ال)?ضمان(?:\\s+${OFFER_DETAIL_WARRANTY_TERM}|\\s+${OFFER_DETAIL_WARRANTY_KIND})(?:\\s+${OFFER_DETAIL_WARRANTY_KIND}|\\s+${OFFER_DETAIL_WARRANTY_TERM})?|(?:1\\s+year|[1-9]\\d?\\s+(?:years?|months?|days?))\\s+warranty|warranty\\s+[1-9]\\d?\\s+(?:years?|months?|days?))$`,
+    "iu",
+  ),
+  // Price with explicit label
+  new RegExp(
+    `^${OFFER_DETAIL_PRICE_PREFIX}\\s*:?\\s*\\$?\\s*${OFFER_DETAIL_AMOUNT}(?:\\s*(?:[أا]لف|[آا]لاف|k))?(?:\\s*${OFFER_DETAIL_CURRENCY})?(?:\\s+${OFFER_DETAIL_PRICE_SUFFIX})?$`,
+    "iu",
+  ),
+  // Bare price requiring an explicit currency (never a plain number)
+  new RegExp(
+    `^(?:\\$\\s*${OFFER_DETAIL_AMOUNT}|${OFFER_DETAIL_AMOUNT}(?:\\s*(?:[أا]لف|[آا]لاف))?\\s*${OFFER_DETAIL_CURRENCY})(?:\\s+${OFFER_DETAIL_PRICE_SUFFIX})?$`,
+    "iu",
+  ),
+  // Common colors (1..4) with explicit color label
+  new RegExp(
+    `^(?:(?:${OFFER_DETAIL_AVAIL_HEAD}\\s+)?(?:ب)?(?:ال)?لون|(?:ال)?[أا]لوان(?:\\s+(?:ال)?متوفر[ةه])?|${OFFER_DETAIL_AVAIL_HEAD}\\s+ب(?:ال)?[أا]لوان|colors?)\\s*:?\\s*(?:${OFFER_DETAIL_COLORS}(?:(?:\\s*[,،/\\-]\\s*|\\s+و\\s*|\\s+and\\s+|\\s+)${OFFER_DETAIL_COLORS}){0,3})$`,
+    "iu",
+  ),
+  // Generic all-colors / multi-color statement
+  new RegExp(
+    `^(?:(?:${OFFER_DETAIL_AVAIL_HEAD}\\s+)?(?:ب)?(?:جميع|كل)\\s+(?:ال)?[أا]لوان|${OFFER_DETAIL_AVAIL_HEAD}\\s+بعد[ةه]\\s+[أا]لوان|all\\s+colors(?:\\s+available)?)$`,
+    "iu",
+  ),
+];
+
+// Normalized tokens permitted by the closed forms above that are intentionally
+// absent from BUNDLE_GENERIC_TOKENS (so unrelated bundling rules stay untouched).
+// Include prefixed Arabic forms because canonicalBundleWord strips leading و/ب/ال.
+const OFFER_DETAIL_ALLOWED_TOKENS = new Set(
+  [
+    "ألوان", "وكالة", "سنة", "سنتين", "سنتان", "عام", "عامين", "عامان", "شهر", "شهرين", "شهران",
+    "أسبوع", "أسبوعين", "أشهر", "شهور", "سنوات", "أيام", "يوم", "أسابيع",
+    "رمادي", "رصاصي", "وردي", "زهري", "بني", "كحلي", "عنابي", "أصفر", "برتقالي",
+    "بنفسجي", "زيتي", "سماوي", "تركواز", "نحاسي", "برونزي", "تيتانيوم", "لؤلؤي", "كريمي",
+    "قطاعي", "مفرق", "فوري", "فورا", "حاليا", "كميات", "مخزن", "تسليم", "مجددا",
+    "قديم", "حبة", "واحد", "واحدة", "بيع", "تكلفة", "سعره", "سعر", "عماني", "قطري",
+    "أمريكي", "ألف", "آلاف", "جميع", "عدة", "فحص", "تشغيل", "استبدال", "مصنعي", "حقيقي",
+    "black", "white", "silver", "gold", "blue", "red", "green", "gray", "grey",
+    "pink", "purple", "beige", "brown", "yellow", "orange", "colors", "warranty",
+    "year", "years", "month", "months", "day", "days", "only", "now", "stock", "all",
+  ].flatMap((word) => [
+    ...bundleTokens(word),
+    ...bundleTokens(`ال${word}`),
+    ...bundleTokens(`و${word}`),
+    ...bundleTokens(`ب${word}`),
+    ...bundleTokens(`لل${word}`),
+  ]),
+);
+
+function normalizeOfferDetailText(raw: string): string {
+  const withoutFormat = normalizeArabicDigits(
+    stripArabicDiacritics(raw).replace(/\u0640/g, ""),
+  )
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFE0E\uFE0F\u20E3\u200D]/g, "")
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, " ")
+    .replace(/[*_~`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Keep '?' / '؟' untouched so buyer questions like «متوفر؟» are rejected.
+  return withoutFormat
+    .replace(
+      /^[\s.,،؛;:!\-–—/|•·()[\]{}"'«»]+|[\s.,،؛;:!\-–—/|•·()[\]{}"'«»]+$/gu,
+      "",
+    )
+    .trim();
+}
+
+function hasPhoneLikeDigitRun(text: string): boolean {
+  for (const match of text.matchAll(PHONE_LIKE_DIGIT_RUN_RE)) {
+    const run = match[0];
+    const core = DECIMAL_MONEY_RUN_RE.test(run)
+      ? run.replace(/[.٫]\d{1,2}$/u, "")
+      : run;
+    const digits = core.replace(/\D/g, "");
+    if (digits.length >= 8 || (digits.startsWith("0") && digits.length >= 7)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Never treat an arbitrary sentence starting with «متوفر» as a safe bridge.
 // These closed forms cannot introduce another named product or model.
 export function isOfferDetail(message: WhatsAppSuggestionMessage): boolean {
   if (hasMessageMedia(message) || hasPendingMedia(message) || message.replyToRemoteId) return false;
-  const text = normalizeArabicDigits(messageText(message) ?? "").replace(/[*_]/g, "").trim();
-  return /^(?:متوفر(?:ة)?(?: بالجملة| بالجمله| الآن)?|ضمان (?:سنة|سنه|عام|شهر|\d+ أشهر)|(?:ال)?سعر:?\s*[\d,.،٬٫]+\s*(?:[أا]لف\s*)?(?:ريال(?: يمني| سعودي)?|دولار|درهم|يمني|سعودي|ر\.\s*[يس]\.?|YER|SAR|USD|AED)?|(?:ال)?لون:?\s*(?:أبيض|ابيض|أسود|اسود|أحمر|احمر|رمادي|بيج|فضي))$/iu.test(text);
+  const raw = (messageText(message) ?? "").trim();
+  if (!raw || /[\r\n]/.test(raw)) return false;
+  if (/[?؟+@]|https?:\/\/|wa\.me/i.test(raw)) return false;
+  const text = normalizeOfferDetailText(raw);
+  if (!text || text.length > OFFER_DETAIL_MAX_LENGTH) return false;
+  if (hasPhoneLikeDigitRun(text)) return false;
+  if (!OFFER_DETAIL_PATTERNS.some((pattern) => pattern.test(text))) return false;
+  for (const token of distinctiveProductTokens(text)) {
+    if (!OFFER_DETAIL_ALLOWED_TOKENS.has(token)) return false;
+  }
+  return true;
 }
 
 /** A bare rial or unlabeled correction cannot disambiguate two amounts.
@@ -933,10 +1084,10 @@ function messageCreatedAtTime(message: WhatsAppSuggestionMessage): number {
   return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
 }
 
-// A burst stays review-only. Leave room in the 50-member bundle for
-// both the description and the first photo (which is not an extra edge).
-export const MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN = 48;
-export const MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN = 48;
+// A burst stays review-only. Cap loose photo sequence cards so a single
+// bursty upload does not flood the review inbox.
+export const MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN = 8;
+export const MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN = 8;
 
 export function whatsAppSuggestionGroupKey(message: WhatsAppSuggestionMessage): string {
   return isConfirmedCandidateAlbum(message) && message.mediaGroupId
@@ -944,9 +1095,34 @@ export function whatsAppSuggestionGroupKey(message: WhatsAppSuggestionMessage): 
     : `message:${message.id}`;
 }
 
+/**
+ * A video sibling whose connection has video sync disabled arrives with
+ * `mediaCount === 0`, `mediaAvailable === false`, and `not_required` status.
+ * Counting it towards protocol arrival stops mixed image+video albums from
+ * staying marked `incomplete_album` forever.
+ */
+export function isSkippedWhatsAppAlbumVideo(
+  row: Pick<
+    WhatsAppSuggestionMessage,
+    "mediaCount" | "mediaAvailable" | "messageType" | "mediaDownloadStatus"
+  >,
+): boolean {
+  return (
+    row.mediaCount === 0 &&
+    !row.mediaAvailable &&
+    typeof row.messageType === "string" &&
+    (row.messageType.toLowerCase().includes("video") ||
+      row.messageType.toLowerCase() === "ptv" ||
+      row.messageType.toLowerCase() === "ptvmessage") &&
+    row.mediaDownloadStatus !== "pending" &&
+    row.mediaDownloadStatus !== "failed"
+  );
+}
+
 // The protocol announces attachments, not just images. Count a known video
-// towards arrival without requiring a fingerprint for it. An absent sibling
-// cannot be assumed to be a video, or votes from arrived images could win early.
+// (including one intentionally skipped when video sync is disabled) towards
+// arrival without requiring a fingerprint for it. An absent sibling cannot be
+// assumed to be a video, or votes from arrived images could win early.
 export function incompleteWhatsAppAlbumMembers(messages: readonly WhatsAppSuggestionMessage[]) {
   const albums = new Map<string, { expected: number; counts: Map<string, number> }>();
   for (const row of messages) {
@@ -954,7 +1130,7 @@ export function incompleteWhatsAppAlbumMembers(messages: readonly WhatsAppSugges
     const key = JSON.stringify([row.workspaceId, row.instanceName, row.groupId, row.groupJid, row.mediaGroupId]);
     const album = albums.get(key) ?? { expected: 0, counts: new Map<string, number>() };
     album.expected = Math.max(album.expected, row.mediaGroupExpectedCount ?? 0);
-    album.counts.set(row.id, row.mediaCount);
+    album.counts.set(row.id, isSkippedWhatsAppAlbumVideo(row) ? 1 : row.mediaCount);
     albums.set(key, album);
   }
   const missing = new Set<string>();
@@ -986,8 +1162,10 @@ function candidateMediaCount(
 export function whatsAppBundleReasonStrength(reason: string): number {
   switch (reason) {
     case WHATSAPP_BUNDLE_REASON.reply:
-      return 6;
+      return 7;
     case WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum:
+      return 6;
+    case WHATSAPP_BUNDLE_REASON.visionMatch:
       return 5;
     case WHATSAPP_BUNDLE_REASON.productName:
       return 4;
@@ -1081,21 +1259,43 @@ export function findWhatsAppProductBundleSuggestions(
    * - Other already-captioned offers elsewhere in the ±5m window (a busy
    *   supplier posting item A then item B) do NOT block item B's own link.
    */
-  const isUnambiguousProductAlbumLink = (
+  const NON_PRODUCT_ADJACENT_NOTE_PATTERN =
+    /^(?:(?:يوجد|متوفر|متوفرة|مع)\s+)?(?:(?:ال)?(?:توصيل|شحن)|الدفع عند الاستلام|للطلب|للاستفسار|للتواصل|فيديو توضيحي|شرح الاستخدام|ملاحظة|تنبيه|عرض خاص|خصم|الكمية محدودة)\b/u;
+
+  const isNonProductAdjacentFiller = (
+    message: WhatsAppSuggestionMessage,
+    text: string,
+  ): boolean => {
+    if (!text) return true;
+    if (clearOffer(text)) return false;
+    return (
+      isOfferDetail(message) ||
+      isExplicitGreeting(text) ||
+      isGenericPromoOrHypeText(text) ||
+      isContinuationText(text) ||
+      NON_PRODUCT_ADJACENT_NOTE_PATTERN.test(text)
+    );
+  };
+
+  const evaluateUnambiguousProductAlbumLink = (
     anchor: WhatsAppSuggestionMessage,
     albumFirstMember: WhatsAppSuggestionMessage,
     activeRun: ProductBundleRun,
-  ): boolean => {
-    if (!sameWhatsAppSender(anchor.senderId, albumFirstMember.senderId)) return false;
-    if (!sameSuggestionScope(anchor, albumFirstMember)) return false;
-    if (hasMessageMedia(anchor) || hasPendingMedia(anchor)) return false;
+  ): { strong: boolean; competingText: WhatsAppSuggestionMessage | null } => {
+    const blocked: { strong: false; competingText: WhatsAppSuggestionMessage | null } = {
+      strong: false,
+      competingText: null,
+    };
+    if (!sameWhatsAppSender(anchor.senderId, albumFirstMember.senderId)) return blocked;
+    if (!sameSuggestionScope(anchor, albumFirstMember)) return blocked;
+    if (hasMessageMedia(anchor) || hasPendingMedia(anchor)) return blocked;
     const anchorText = messageText(anchor);
-    if (!clearOffer(anchorText)) return false;
+    if (!clearOffer(anchorText)) return blocked;
 
     if (!isConfirmedCandidateAlbum(albumFirstMember) || !albumFirstMember.mediaGroupId) {
-      return false;
+      return blocked;
     }
-    if (!hasMessageMedia(albumFirstMember)) return false;
+    if (!hasMessageMedia(albumFirstMember)) return blocked;
 
     const albumId = albumFirstMember.mediaGroupId;
     const albumMembers = (albumIndex.get(albumId) ?? []).filter((item) =>
@@ -1104,7 +1304,7 @@ export function findWhatsAppProductBundleSuggestions(
       item.mediaGroupId === albumId,
     );
     if (albumMembers.some((item) => !sameWhatsAppSender(item.senderId, anchor.senderId))) {
-      return false;
+      return blocked;
     }
     const albumMemberIds = new Set(albumMembers.map((item) => item.id));
     const details = new Set([...activeRun.memberIds].filter((id) => {
@@ -1113,18 +1313,18 @@ export function findWhatsAppProductBundleSuggestions(
     }));
     // A second price may be a correction or a competing offer; do not
     // silently join it just because both lines look like prices.
-    if (conflictingOfferPrices([anchorText, ...[...details].map(id => messageText(byId.get(id)!))])) return false;
+    if (conflictingOfferPrices([anchorText, ...[...details].map(id => messageText(byId.get(id)!))])) return blocked;
     const textFirstRun = activeRun.memberIds.size === 1 + details.size &&
       activeRun.memberIds.has(anchor.id) &&
       activeRun.unlabelledMediaCount === 0;
     const albumFirstRun = activeRun.memberIds.size > 0 &&
       [...activeRun.memberIds].every((id) => albumMemberIds.has(id));
-    if (!textFirstRun && !albumFirstRun) return false;
+    if (!textFirstRun && !albumFirstRun) return blocked;
 
     // Every member of the album must lack substantive text/caption; a captioned
     // product album already describes itself and must not be silently merged.
     if (albumMembers.some((item) => hasSubstantiveAlbumCaption(item.textBody, item.caption))) {
-      return false;
+      return blocked;
     }
 
     const anchorTime = messageTime(anchor);
@@ -1135,13 +1335,13 @@ export function findWhatsAppProductBundleSuggestions(
       gapMs < -2 * 60_000 ||
       gapMs > WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS
     ) {
-      return false;
+      return blocked;
     }
     const pairDistance = Math.abs(gapMs);
 
     const anchorIdx = ordered.indexOf(anchor);
     const albumIdx = ordered.indexOf(albumFirstMember);
-    if (anchorIdx < 0 || albumIdx < 0 || anchorIdx === albumIdx) return false;
+    if (anchorIdx < 0 || albumIdx < 0 || anchorIdx === albumIdx) return blocked;
 
     // Guard 5 (same-sender interleave only): no other non-empty message FROM
     // THE SAME SENDER sits between the product text and the album.
@@ -1154,7 +1354,7 @@ export function findWhatsAppProductBundleSuggestions(
       if (!sameWhatsAppSender(between.senderId, anchor.senderId)) continue;
       if (details.has(between.id)) continue;
       const betweenText = messageText(between);
-      if (hasMessageMedia(between) || hasPendingMedia(between) || Boolean(betweenText?.trim())) return false;
+      if (hasMessageMedia(between) || hasPendingMedia(between) || Boolean(betweenText?.trim())) return blocked;
     }
 
     // Guard 6 (nearest-neighbour exclusivity within ±5m for the same sender).
@@ -1182,19 +1382,72 @@ export function findWhatsAppProductBundleSuggestions(
         // A captioned self-contained album describes itself and does not
         // compete for this text; an unlabelled album at least as close does.
         if (hasSubstantiveAlbumCaption(candidate.textBody, candidate.caption)) continue;
-        if (atLeastAsCloseToAnchor(candidateIdx, candidateTime)) return false;
+        if (atLeastAsCloseToAnchor(candidateIdx, candidateTime)) return blocked;
         continue;
       }
       if (hasMessageMedia(candidate) || hasPendingMedia(candidate)) {
         if (isSelfContainedProductMedia(candidate)) continue;
-        if (atLeastAsCloseToAnchor(candidateIdx, candidateTime)) return false;
+        if (atLeastAsCloseToAnchor(candidateIdx, candidateTime)) return blocked;
         continue;
       }
       if (!closerToAlbum(candidateIdx, candidateTime)) continue;
-      if (clearOffer(candidateText) || distinctiveProductTokens(candidateText).size > 0) return false;
+      if (clearOffer(candidateText) || distinctiveProductTokens(candidateText).size > 0) return blocked;
     }
 
-    return true;
+    // Guard 7 (adjacent unpaired competing product text, e.g. T1 -> T2 -> A or
+    // A -> T1 -> T2 within 60s): keep the 60s threshold unchanged, scan past
+    // non-product filler (delivery notes, greetings, promo hype, offer details,
+    // and skipped/explanatory non-album videos), and detect either a full clear
+    // offer or a short/weak product text carrying novel distinctive tokens.
+    const competingTextWindowMs = 60_000;
+    const anchorDistinctiveTokens = distinctiveProductTokens(anchorText);
+    const step = textFirstRun ? -1 : 1;
+    for (
+      let adjacentIdx = anchorIdx + step;
+      adjacentIdx >= 0 && adjacentIdx < ordered.length;
+      adjacentIdx += step
+    ) {
+      const adjacent = ordered[adjacentIdx];
+      if (adjacent.id === anchor.id || albumMemberIds.has(adjacent.id) || details.has(adjacent.id)) {
+        continue;
+      }
+      if (!sameSuggestionScope(adjacent, anchor)) continue;
+      if (!sameWhatsAppSender(adjacent.senderId, anchor.senderId)) continue;
+      const adjacentTime = messageTime(adjacent);
+      if (!Number.isFinite(adjacentTime) || Math.abs(anchorTime - adjacentTime) > competingTextWindowMs) {
+        break;
+      }
+      const adjacentText = messageText(adjacent)?.trim() ?? "";
+      const isExplanatoryOrSkippedVideo =
+        isSkippedWhatsAppAlbumVideo(adjacent) ||
+        (Boolean(adjacent.messageType?.toLowerCase().includes("video")) &&
+          !isConfirmedCandidateAlbum(adjacent) &&
+          !clearOffer(adjacentText));
+      if (isExplanatoryOrSkippedVideo) {
+        continue;
+      }
+      if (hasMessageMedia(adjacent) || hasPendingMedia(adjacent) || isConfirmedCandidateAlbum(adjacent)) {
+        break;
+      }
+      if (clearOffer(adjacentText)) {
+        return { strong: false, competingText: adjacent };
+      }
+      if (isNonProductAdjacentFiller(adjacent, adjacentText)) {
+        continue;
+      }
+      const adjacentTokens = distinctiveProductTokens(adjacentText);
+      const hasNovelProductToken = [...adjacentTokens].some(
+        (token) => !anchorDistinctiveTokens.has(token),
+      );
+      if (hasNovelProductToken) {
+        return { strong: false, competingText: adjacent };
+      }
+      // Short/weak non-product text without novel distinctive tokens should not
+      // blind Guard 7 to a real competing product right behind it.
+      continue;
+    }
+
+    return { strong: true, competingText: null };
   };
 
   const runsBySender = new Map<string, ProductBundleRun[]>();
@@ -1501,11 +1754,12 @@ export function findWhatsAppProductBundleSuggestions(
           // Out-of-order arrival (photo/album first, product text second): anchor
           // the suggestion on the product text and lock the run's tokens so later
           // distinct products cannot be swallowed into this photo's run.
-          const strongAlbumLink = isUnambiguousProductAlbumLink(
+          const albumLink = evaluateUnambiguousProductAlbumLink(
             message,
             anchor,
             matchedRun,
           );
+          const strongAlbumLink = albumLink.strong;
           for (const token of tokens) matchedRun.anchorTokens.add(token);
           for (const token of identityTokens) matchedRun.anchorIdentityTokens.add(token);
           matchedRun.anchorIdentifiers = identifiers;
@@ -1517,6 +1771,13 @@ export function findWhatsAppProductBundleSuggestions(
               ? WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum
               : WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
           );
+          if (!strongAlbumLink && albumLink.competingText) {
+            addSuggestion(
+              albumLink.competingText,
+              anchor,
+              WHATSAPP_BUNDLE_REASON.ambiguousMedia,
+            );
+          }
           // If the name arrived last, present the entire loose burst under
           // that name instead of a chain of photo → photo review requests.
           // Keep explicit replies, albums and non-media continuations intact.
@@ -1549,7 +1810,41 @@ export function findWhatsAppProductBundleSuggestions(
         continue;
       }
       if (matchingRuns.length > 1) {
-        for (const run of matchingRuns) {
+        // Require a real identity/multi-token match and cap emissions per
+        // message so a single generic word shared across a batch cannot create
+        // hundreds of ambiguous-name review cards.
+        const rankedAmbiguousRuns = matchingRuns
+          .map((run) => {
+            const sharedIdCount =
+              sharedIdentifierValues(identifiers.skus, run.anchorIdentifiers.skus).length +
+              sharedIdentifierValues(identifiers.models, run.anchorIdentifiers.models).length;
+            const sharedIdentityCount = sharedIdentifierValues(
+              identityTokens,
+              run.anchorIdentityTokens,
+            ).length;
+            const qualifies =
+              run.anchorTokens.size > 0 &&
+              (sharedIdCount > 0 ||
+                sharedIdentityCount >= 2 ||
+                describesSameProduct(identityTokens, identifiers, run));
+            return {
+              run,
+              sharedIdCount,
+              sharedIdentityCount,
+              gapMs: Math.abs(run.lastTime - time),
+              qualifies,
+            };
+          })
+          .filter((entry) => entry.qualifies)
+          .sort(
+            (left, right) =>
+              right.sharedIdCount - left.sharedIdCount ||
+              right.sharedIdentityCount - left.sharedIdentityCount ||
+              left.gapMs - right.gapMs ||
+              left.run.anchorId.localeCompare(right.run.anchorId),
+          )
+          .slice(0, MAX_AMBIGUOUS_NAME_SUGGESTIONS_PER_MESSAGE);
+        for (const { run } of rankedAmbiguousRuns) {
           const anchor = byId.get(run.anchorId);
           if (anchor) addSuggestion(anchor, message, WHATSAPP_BUNDLE_REASON.ambiguousName);
         }
@@ -1630,12 +1925,11 @@ export function findWhatsAppProductBundleSuggestions(
     if (canJoinActive && active) {
       const anchor = byId.get(active.anchorId);
       const continuationFollowsMedia = Boolean(anchor && hasMessageMedia(anchor));
-      const strongAlbumLink = Boolean(
-        !continuation &&
-        hasMedia &&
-        anchor &&
-        isUnambiguousProductAlbumLink(anchor, message, active),
-      );
+      const albumLink =
+        !continuation && hasMedia && anchor
+          ? evaluateUnambiguousProductAlbumLink(anchor, message, active)
+          : { strong: false, competingText: null };
+      const strongAlbumLink = albumLink.strong;
       const reason = continuation
         ? continuationFollowsMedia || hasMedia
           ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
@@ -1671,6 +1965,13 @@ export function findWhatsAppProductBundleSuggestions(
         }
       } else {
         attach(active, message, reason);
+        if (!strongAlbumLink && albumLink.competingText) {
+          addSuggestion(
+            albumLink.competingText,
+            message,
+            WHATSAPP_BUNDLE_REASON.ambiguousMedia,
+          );
+        }
         continue;
       }
     }
@@ -1747,13 +2048,25 @@ export function findWhatsAppProductBundleSuggestions(
     suggestions.set(messageId, [...strong, ...additions]);
   }
   for (const [id, items] of suggestions) {
-    const useful = items.filter(({evidence, candidateMediaGroupId}) => candidateMediaGroupId || evidence?.rule !== "proximity" ||
-      evidence.note || Math.abs(evidence.gapMs ?? 0) <= MAX_PROXIMITY_REVIEW_MS);
+    const useful = items.filter(({ evidence }) => {
+      if (evidence?.rule !== "proximity") return true;
+      if (evidence.note && PROXIMITY_CONFLICT_NOTES.has(evidence.note)) return true;
+      return Math.abs(evidence.gapMs ?? 0) <= MAX_PROXIMITY_REVIEW_MS;
+    });
     if (useful.length) suggestions.set(id, useful);
     else suggestions.delete(id);
   }
   return suggestions;
 }
+
+export const PROXIMITY_CONFLICT_NOTES = new Set<string>([
+  "price_conflict",
+  "model_conflict",
+  "category_conflict",
+  "vision_conflict",
+  "mixed_album",
+  "separate_offers",
+]);
 
 export const MAX_PROXIMITY_REVIEW_MS = 2 * 60_000;
 

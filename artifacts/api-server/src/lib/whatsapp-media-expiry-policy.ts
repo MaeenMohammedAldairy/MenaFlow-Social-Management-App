@@ -37,6 +37,23 @@ export const MEDIA_UPSTREAM_EXPIRY_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 export const MEDIA_UPSTREAM_EXPIRED_REASON = "WHATSAPP_MEDIA_EXPIRED_UPSTREAM";
 
 /**
+ * Policy rejection codes that describe the file itself rather than an upstream
+ * fetch failure; they must never be overwritten as `WHATSAPP_MEDIA_EXPIRED_UPSTREAM`.
+ */
+export const PRESERVED_MEDIA_POLICY_REASONS = new Set([
+  "WHATSAPP_MEDIA_UNSUPPORTED_TYPE",
+  "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE",
+  "WHATSAPP_MEDIA_SIGNATURE_MISMATCH",
+  "WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED",
+]);
+
+/** Failure codes that represent terminal expiry or policy rejection and must not be reset on re-import. */
+export const PRESERVED_MEDIA_DOWNLOAD_ERRORS = [
+  MEDIA_UPSTREAM_EXPIRED_REASON,
+  ...PRESERVED_MEDIA_POLICY_REASONS,
+] as const;
+
+/**
  * How long ago the message was sent, or `null` when that is unknown.
  *
  * Unknown age must behave exactly like a fresh message: guessing "old" from a
@@ -83,6 +100,9 @@ export function mediaDownloadFailureReason(input: {
   messageAgeMs: number | null;
   errorCode: string;
 }): string {
+  if (PRESERVED_MEDIA_POLICY_REASONS.has(input.errorCode)) {
+    return input.errorCode;
+  }
   if (
     input.messageAgeMs !== null &&
     input.messageAgeMs > MEDIA_UPSTREAM_EXPIRY_AGE_MS
@@ -107,6 +127,12 @@ export function isExpiredWhatsAppMediaFailure(input: {
   now?: Date;
 }): boolean {
   if (input.downloadStatus && input.downloadStatus !== "failed") return false;
+  if (
+    input.failureReason &&
+    PRESERVED_MEDIA_POLICY_REASONS.has(input.failureReason)
+  ) {
+    return false;
+  }
   if (input.failureReason === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
   const age = messageAgeMs(input.messageTimestamp, input.now ?? new Date());
   return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
