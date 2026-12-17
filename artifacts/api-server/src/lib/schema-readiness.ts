@@ -51,6 +51,27 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
   ],
   mena_meta_inbox_items: ["auto_reply_scheduling_pending"],
   mena_meta_order_intakes: ["client_request_id"],
+  // M1 group trust tri-state (B1a): the gate that blocks product extraction for
+  // groups the merchant never verified lives on these columns, so an unmigrated
+  // deploy must flip /api/readyz to "behind" before it can starve the queues.
+  mena_whatsapp_group_jids: [
+    "status",
+    "status_changed_at",
+    "status_changed_by",
+    "status_reason",
+  ],
+  mena_whatsapp_group_status_events: [
+    "id",
+    "workspace_id",
+    "instance_name",
+    "group_jid",
+    "group_id",
+    "from_status",
+    "to_status",
+    "changed_by",
+    "reason",
+    "created_at",
+  ],
   mena_order_items: ["order_id"],
   mena_orders: [
     "source_whatsapp_instance_name",
@@ -255,12 +276,8 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
     "workspace_id",
     "created_at",
   ],
-  mena_meta_auto_reply_jobs: [
-    "auto_reply_decision",
-  ],
-  mena_meta_auto_reply_settings: [
-    "auto_reply_tested_hash",
-  ],
+  mena_meta_auto_reply_jobs: ["auto_reply_decision"],
+  mena_meta_auto_reply_settings: ["auto_reply_tested_hash"],
   mena_whatsapp_association_queue: [
     "message_id",
     "status",
@@ -440,7 +457,10 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
   // database without it refuses every metered call, not only vision grouping.
   mena_workspace_subscriptions: ["vision_quota_paused_until"],
   mena_workspace_subscription_usage: [
-    "ai_vision_grouping", "ai_product_extraction", "ai_auto_reply", "ai_content",
+    "ai_vision_grouping",
+    "ai_product_extraction",
+    "ai_auto_reply",
+    "ai_content",
   ],
   // The operator's audit ledger. The console writes here in the same transaction
   // as a manual plan activation, so a database without it turns every activation
@@ -525,7 +545,8 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     table: "mena_product_publication_jobs",
     name: "mena_product_publication_jobs_post_id_fkey",
     marker: null,
-    label: "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
+    label:
+      "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
   },
   {
     kind: "fk",
@@ -557,7 +578,8 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     checkColumn: "media_download_status",
     checkMode: "enum",
     allowedValues: ["pending", "stored", "failed", "not_required"],
-    label: "constraint:mena_whatsapp_messages_media_download_status_check(not_required)",
+    label:
+      "constraint:mena_whatsapp_messages_media_download_status_check(not_required)",
   },
   {
     kind: "check",
@@ -567,7 +589,8 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     checkColumn: "download_status",
     checkMode: "enum",
     allowedValues: ["pending", "stored", "failed", "not_required"],
-    label: "constraint:mena_whatsapp_message_media_download_status_check(not_required)",
+    label:
+      "constraint:mena_whatsapp_message_media_download_status_check(not_required)",
   },
   {
     kind: "check",
@@ -585,7 +608,8 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     marker: "download_attempts",
     checkColumn: "download_attempts",
     checkMode: "non_negative",
-    label: "constraint:mena_whatsapp_message_media_attempts_check(download_attempts)",
+    label:
+      "constraint:mena_whatsapp_message_media_attempts_check(download_attempts)",
   },
   {
     kind: "check",
@@ -594,7 +618,14 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     marker: "deleted",
     checkColumn: "status",
     checkMode: "enum",
-    allowedValues: ["received", "sending", "sent", "failed", "unknown", "deleted"],
+    allowedValues: [
+      "received",
+      "sending",
+      "sent",
+      "failed",
+      "unknown",
+      "deleted",
+    ],
     label: "constraint:mena_whatsapp_direct_messages_status_check(deleted)",
   },
   {
@@ -628,7 +659,12 @@ export const REQUIRED_SCHEMA_INDEXES = [
     table: "mena_whatsapp_messages",
     name: "mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
     unique: true,
-    columns: ["workspace_id", "instance_name", "group_jid", "remote_message_id"],
+    columns: [
+      "workspace_id",
+      "instance_name",
+      "group_jid",
+      "remote_message_id",
+    ],
     label: "index:mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
   },
   {

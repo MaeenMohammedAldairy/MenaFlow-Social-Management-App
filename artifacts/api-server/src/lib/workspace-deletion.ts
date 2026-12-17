@@ -27,6 +27,7 @@ import {
   menaWhatsAppDirectMessages,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
+  menaWhatsAppGroupStatusEvents,
   menaWhatsAppGroups,
   menaWhatsAppImageFingerprints,
   menaWhatsAppLinkCandidates,
@@ -246,6 +247,9 @@ async function deleteWorkspaceRows(
       menaWhatsAppImageFingerprints,
       menaWhatsAppLinkCandidates,
       menaWhatsAppMessageMedia,
+      // M1 trust-state audit rows are workspace-scoped and erased with their
+      // workspace like every other workspace-owned table.
+      menaWhatsAppGroupStatusEvents,
       productExtractionSources,
       productExtractionSuggestions,
       whatsappProductExtractionJobs,

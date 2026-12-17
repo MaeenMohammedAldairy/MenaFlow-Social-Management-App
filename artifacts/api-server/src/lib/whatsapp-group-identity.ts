@@ -5,14 +5,15 @@ import {
   menaWhatsAppGroupJids,
   menaWhatsAppGroups,
   type WhatsAppGroupKind,
+  type WhatsAppGroupStatus,
 } from "@workspace/db";
 import type { WhatsAppGroup } from "./whatsapp-groups";
 import {
   buildWhatsAppGroupIdentityCandidates,
   type GroupIdentityCandidate,
-} from "./whatsapp-group-identity-core";
+} from "./whatsapp-group-identity-core.ts";
 
-export { resolveWhatsAppGroupSyncTargets } from "./whatsapp-group-identity-core";
+export { resolveWhatsAppGroupSyncTargets } from "./whatsapp-group-identity-core.ts";
 
 export interface WhatsAppGroupIdentity {
   id: string;
@@ -88,7 +89,9 @@ export async function reconcileWhatsAppGroupDirectory(
         );
       });
     if (directoryIsCurrent) {
-      return candidates.map((candidate) => existingByJid.get(candidate.groupJid)!);
+      return candidates.map((candidate) =>
+        existingByJid.get(candidate.groupJid)!,
+      );
     }
 
     if (existingByJid.size === 0) {
@@ -105,7 +108,7 @@ export async function reconcileWhatsAppGroupDirectory(
           kind: candidate.kind,
           name: candidate.name,
           parentGroupId: candidate.parentJid
-            ? idByJid.get(candidate.parentJid) ?? null
+            ? (idByJid.get(candidate.parentJid) ?? null)
             : null,
           createdAt,
           updatedAt: createdAt,
@@ -128,7 +131,7 @@ export async function reconcileWhatsAppGroupDirectory(
         kind: candidate.kind,
         name: candidate.name,
         parentGroupId: candidate.parentJid
-          ? idByJid.get(candidate.parentJid) ?? null
+          ? (idByJid.get(candidate.parentJid) ?? null)
           : null,
         groupJid: candidate.groupJid,
       }));
@@ -254,5 +257,103 @@ export async function reconcileWhatsAppGroupDirectory(
           : null,
       };
     });
+  });
+}
+
+/**
+ * B1a (MF-AUD-01): register a group JID that the webhook path sees for the
+ * first time, instead of silently dropping the event. The identity is created
+ * as `discovered` — messages and media inventory are retained, but product
+ * extraction and AI calls stay locked until the merchant verifies the group
+ * (see `WhatsAppGroupStatus`). The database trigger records the registration
+ * in `mena_whatsapp_group_status_events` automatically.
+ *
+ * Serialized through the SAME advisory lock key as
+ * `reconcileWhatsAppGroupDirectory` so the webhook path and the directory-sync
+ * path cannot race each other on the unique
+ * (workspace_id, instance_name, group_jid) index.
+ */
+export async function ensureWhatsAppGroupJidIdentity(input: {
+  workspaceId: string;
+  ownerId: string;
+  instanceName: string;
+  groupJid: string;
+}): Promise<{
+  groupId: string;
+  groupJid: string;
+  status: WhatsAppGroupStatus;
+} | null> {
+  const groupJid = input.groupJid.trim();
+  // Defensive: only WhatsApp group JIDs may auto-register. Direct chat JIDs
+  // must keep their previous early-return behaviour — creating group rows for
+  // customer DMs would corrupt the group directory.
+  if (!groupJid.endsWith("@g.us")) return null;
+  return db.transaction(async (transaction) => {
+    await transaction.execute(sql`
+      SELECT pg_advisory_xact_lock(
+        hashtextextended(${`whatsapp-group-directory:${input.workspaceId}:${input.instanceName}`}, 0)
+      )
+    `);
+    const [existing] = await transaction
+      .select({
+        groupId: menaWhatsAppGroupJids.groupId,
+        groupJid: menaWhatsAppGroupJids.groupJid,
+        status: menaWhatsAppGroupJids.status,
+      })
+      .from(menaWhatsAppGroupJids)
+      .where(
+        and(
+          eq(menaWhatsAppGroupJids.workspaceId, input.workspaceId),
+          eq(menaWhatsAppGroupJids.instanceName, input.instanceName),
+          eq(menaWhatsAppGroupJids.groupJid, groupJid),
+        ),
+      )
+      .limit(1);
+    if (existing) return existing;
+
+    const groupId = randomUUID();
+    const now = new Date();
+    await transaction.insert(menaWhatsAppGroups).values({
+      id: groupId,
+      workspaceId: input.workspaceId,
+      ownerId: input.ownerId,
+      instanceName: input.instanceName,
+      // Placeholder name from the JID local part; the next directory sync
+      // (`reconcileWhatsAppGroupDirectory`) replaces it with the real group
+      // name. NOT NULL means it can never wait for that sync.
+      name: groupJid.split("@")[0] ?? groupJid,
+      parentGroupId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    // Feature-detected like `link_automation` in the selection-save path: on a
+    // schema that predates the M1 migration there is no trust column yet and
+    // registration preserves pre-M1 behaviour.
+    const statusColumn = await transaction.execute(sql`
+      SELECT 1 AS present FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = 'mena_whatsapp_group_jids'
+        AND column_name = 'status'
+    `);
+    const hasStatusColumn =
+      ((statusColumn as unknown as { rows?: unknown[] }).rows?.length ?? 0) > 0;
+    await transaction.insert(menaWhatsAppGroupJids).values({
+      workspaceId: input.workspaceId,
+      instanceName: input.instanceName,
+      groupJid,
+      groupId,
+      kind: "unknown",
+      ...(hasStatusColumn
+        ? {
+            status: "discovered" as const,
+            statusChangedAt: now,
+            statusChangedBy: "system:webhook",
+            statusReason: "first_seen",
+          }
+        : {}),
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { groupId, groupJid, status: "discovered" as const };
   });
 }

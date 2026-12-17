@@ -326,6 +326,10 @@ test(
         groupJid,
         groupId,
         kind: "group",
+        // M1: this fixture registers the group AND selects it below, which is
+        // the merchant's verification act — mirror the state that selection
+        // save commits (`verified`), so the extraction gate is open on purpose.
+        status: "verified",
       });
       await db.insert(schema.menaWhatsAppGroupSelections).values({
         id: `sel-${randomUUID()}`,
