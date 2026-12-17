@@ -355,7 +355,7 @@ export const menaWhatsAppDirectMessages = pgTable(
     ),
     check(
       "mena_whatsapp_direct_messages_status_check",
-      sql`${table.status} IN ('received', 'sending', 'sent', 'failed', 'unknown')`,
+      sql`${table.status} IN ('received', 'sending', 'sent', 'failed', 'unknown', 'deleted')`,
     ),
     check(
       "mena_whatsapp_direct_messages_text_length_check",
@@ -469,7 +469,7 @@ export const menaWhatsAppDirectMessageMedia = pgTable(
     ),
     check(
       "mena_whatsapp_direct_media_status_check",
-      sql`${table.downloadStatus} IN ('pending', 'stored', 'failed')`,
+      sql`${table.downloadStatus} IN ('pending', 'stored', 'failed', 'not_required')`,
     ),
   ],
 );
@@ -575,8 +575,8 @@ export const menaWhatsAppSyncStates = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("mena_whatsapp_sync_states_owner_instance_group_key").on(
-      table.ownerId,
+    uniqueIndex("mena_whatsapp_sync_states_workspace_instance_group_jid_key").on(
+      table.workspaceId,
       table.instanceName,
       table.groupJid,
     ),
@@ -649,16 +649,21 @@ export const menaWhatsAppMessages = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("mena_whatsapp_messages_owner_instance_group_remote_id_key").on(
-      table.ownerId,
+    uniqueIndex("mena_whatsapp_messages_id_workspace_instance_key").on(
+      table.id,
+      table.workspaceId,
+      table.instanceName,
+    ),
+    uniqueIndex("mena_whatsapp_messages_ws_instance_group_jid_remote_id_key").on(
+      table.workspaceId,
       table.instanceName,
       table.groupJid,
       table.remoteMessageId,
     ),
     uniqueIndex(
-      "mena_whatsapp_messages_owner_instance_group_id_remote_id_key",
+      "mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
     ).on(
-      table.ownerId,
+      table.workspaceId,
       table.instanceName,
       table.groupId,
       table.remoteMessageId,
@@ -680,6 +685,14 @@ export const menaWhatsAppMessages = pgTable(
     check(
       "mena_whatsapp_messages_media_group_source_check",
       sql`${table.mediaGroupSource} IS NULL OR ${table.mediaGroupSource} IN ('protocol_association', 'provider_album_container')`,
+    ),
+    check(
+      "mena_whatsapp_messages_status_check",
+      sql`${table.messageStatus} IN ('received', 'deleted')`,
+    ),
+    check(
+      "mena_whatsapp_messages_media_download_status_check",
+      sql`${table.mediaDownloadStatus} IN ('pending', 'stored', 'failed', 'not_required')`,
     ),
   ],
 );
@@ -728,16 +741,16 @@ export const menaWhatsAppMessageMedia = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("mena_whatsapp_message_media_unique_key").on(
-      table.ownerId,
+    uniqueIndex("mena_whatsapp_message_media_ws_inst_jid_msg_idx_type_key").on(
+      table.workspaceId,
       table.instanceName,
       table.groupJid,
       table.messageId,
       table.mediaIndex,
       table.mediaType,
     ),
-    uniqueIndex("mena_whatsapp_message_media_group_id_unique_key").on(
-      table.ownerId,
+    uniqueIndex("mena_whatsapp_message_media_ws_inst_gid_msg_idx_type_key").on(
+      table.workspaceId,
       table.instanceName,
       table.groupId,
       table.messageId,
@@ -749,6 +762,11 @@ export const menaWhatsAppMessageMedia = pgTable(
       table.instanceName,
       table.groupJid,
     ),
+    index("mena_whatsapp_message_media_msg_ws_inst_idx").on(
+      table.messageId,
+      table.workspaceId,
+      table.instanceName,
+    ),
     foreignKey({
       columns: [table.groupId, table.workspaceId, table.instanceName],
       foreignColumns: [
@@ -758,6 +776,27 @@ export const menaWhatsAppMessageMedia = pgTable(
       ],
       name: "mena_whatsapp_message_media_group_fk",
     }).onDelete("restrict").onUpdate("cascade"),
+    foreignKey({
+      columns: [table.messageId, table.workspaceId, table.instanceName],
+      foreignColumns: [
+        menaWhatsAppMessages.id,
+        menaWhatsAppMessages.workspaceId,
+        menaWhatsAppMessages.instanceName,
+      ],
+      name: "mena_whatsapp_message_media_message_fk",
+    }).onDelete("restrict").onUpdate("cascade"),
+    check(
+      "mena_whatsapp_message_media_download_status_check",
+      sql`${table.downloadStatus} IN ('pending', 'stored', 'failed', 'not_required')`,
+    ),
+    check(
+      "mena_whatsapp_message_media_index_check",
+      sql`${table.mediaIndex} >= 0`,
+    ),
+    check(
+      "mena_whatsapp_message_media_attempts_check",
+      sql`${table.downloadAttempts} >= 0`,
+    ),
     index("mena_whatsapp_message_media_retry_idx").on(
       table.workspaceId,
       table.downloadStatus,

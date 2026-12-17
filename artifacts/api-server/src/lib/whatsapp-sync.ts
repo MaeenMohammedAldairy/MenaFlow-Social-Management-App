@@ -587,7 +587,7 @@ async function persistImportedMessage(
       .values(effectiveRow)
       .onConflictDoUpdate({
         target: [
-          menaWhatsAppMessages.ownerId,
+          menaWhatsAppMessages.workspaceId,
           menaWhatsAppMessages.instanceName,
           menaWhatsAppMessages.groupId,
           menaWhatsAppMessages.remoteMessageId,

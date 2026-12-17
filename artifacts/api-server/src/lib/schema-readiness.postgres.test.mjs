@@ -183,6 +183,12 @@ test(
         "20261215002654_queue_index_and_dedupe_cleanup.sql",
         "20261215230708_whatsapp_association_queue.sql",
         "20261215230723_whatsapp_association_claim.sql",
+        // Stage 3 Batch 2 (H4): workspace-scoped unique indexes under shared
+        // Evolution instances, composite message/media FK & CHECK constraints,
+        // and widened DM deletion status CHECK constraints.
+        "20261216000100_whatsapp_shared_instance_unique_indexes.sql",
+        "20261216000200_whatsapp_message_media_constraints.sql",
+        "20261216000300_whatsapp_direct_delete_status_checks.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -248,6 +254,21 @@ test(
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
       "constraint:mena_operator_audit_events_action_check(plan.self_change)",
       "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
+      "constraint:mena_whatsapp_message_media_message_fk",
+      "constraint:mena_whatsapp_messages_status_check(deleted)",
+      "constraint:mena_whatsapp_messages_media_download_status_check(not_required)",
+      "constraint:mena_whatsapp_message_media_download_status_check(not_required)",
+      "constraint:mena_whatsapp_message_media_index_check(media_index)",
+      "constraint:mena_whatsapp_message_media_attempts_check(download_attempts)",
+      "constraint:mena_whatsapp_direct_messages_status_check(deleted)",
+      "constraint:mena_whatsapp_direct_media_status_check(not_required)",
+      "index:mena_whatsapp_sync_states_workspace_instance_group_jid_key",
+      "index:mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
+      "index:mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
+      "index:mena_whatsapp_message_media_ws_inst_jid_msg_idx_type_key",
+      "index:mena_whatsapp_message_media_ws_inst_gid_msg_idx_type_key",
+      "index:mena_whatsapp_messages_id_workspace_instance_key",
+      "index:mena_whatsapp_message_media_msg_ws_inst_idx",
     ]) {
       assert.ok(
         missingBefore.includes(expected),
@@ -355,5 +376,352 @@ test(
     const readyBody = await ready.json();
     assert.equal(readyBody.status, "ok");
     assert.ok(Array.isArray(readyBody.workers));
+
+    // --- Phase 3: degrading any required H4 index or constraint flips /api/readyz ---
+    // back to 503; restoring it flips /api/readyz back to 200.
+    // Note: indisready=false is verified via the SQL predicate assertion in
+    // schema-readiness.test.mjs because standard PostgreSQL forbids updating
+    // pg_catalog.pg_index.indisready without allow_system_table_mods=on.
+    const targetIdx =
+      "mena_whatsapp_messages_ws_instance_group_id_remote_id_key";
+    const expectNotReady = async (expectedLabel, step) => {
+      const missingNow = await findMissingSchemaRequirements();
+      assert.ok(
+        missingNow.includes(expectedLabel),
+        `${step}: expected ${expectedLabel} in ${JSON.stringify(missingNow)}`,
+      );
+      processSchemaGate.invalidate();
+      const res = await fetch(`${baseUrl}/api/readyz`);
+      assert.equal(res.status, 503, `${step}: expected /api/readyz 503`);
+    };
+    const restoreTargetIdx = async () => {
+      await admin.query(`DROP INDEX IF EXISTS "${schemaName}"."${targetIdx}"`);
+      await admin.query(
+        `CREATE UNIQUE INDEX "${targetIdx}" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, group_id, remote_message_id)`,
+      );
+    };
+
+    // 3a. Missing unique index
+    await admin.query(`DROP INDEX "${schemaName}"."${targetIdx}"`);
+    await expectNotReady(`index:${targetIdx}`, "missing H4-a unique index");
+
+    // 3b. Non-unique index with the same name and columns
+    await admin.query(
+      `CREATE INDEX "${targetIdx}" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, group_id, remote_message_id)`,
+    );
+    await expectNotReady(`index:${targetIdx}`, "non-unique H4-a index");
+
+    // 3c. Unique index with wrong column order
+    await admin.query(`DROP INDEX "${schemaName}"."${targetIdx}"`);
+    await admin.query(
+      `CREATE UNIQUE INDEX "${targetIdx}" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, remote_message_id, group_id)`,
+    );
+    await expectNotReady(`index:${targetIdx}`, "wrong column order H4-a index");
+
+    // 3d. Partial unique index (indpred IS NOT NULL)
+    await admin.query(`DROP INDEX "${schemaName}"."${targetIdx}"`);
+    await admin.query(
+      `CREATE UNIQUE INDEX "${targetIdx}" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, group_id, remote_message_id) WHERE group_id IS NOT NULL`,
+    );
+    await expectNotReady(`index:${targetIdx}`, "partial H4-a unique index");
+
+    // 3e. Real INVALID unique index (indisvalid = false) produced by
+    // CREATE UNIQUE INDEX CONCURRENTLY failing on duplicate rows outside a tx.
+    const dupWs = randomUUID();
+    const dupGrp = `grp-readyz-${randomUUID()}`;
+    const dupInst = "inst-readyz-invalid";
+    await admin.query(`DROP INDEX "${schemaName}"."${targetIdx}"`);
+    await admin.query(
+      `DROP INDEX "${schemaName}"."mena_whatsapp_messages_owner_instance_group_id_remote_id_key"`,
+    );
+    await admin.query(
+      `DROP INDEX "${schemaName}"."mena_whatsapp_messages_ws_instance_group_jid_remote_id_key"`,
+    );
+    await admin.query(
+      `DROP INDEX "${schemaName}"."mena_whatsapp_messages_owner_instance_group_remote_id_key"`,
+    );
+    await admin.query(
+      `INSERT INTO "${schemaName}"."mena_workspaces" (id, name, created_by) VALUES ($1, 'RZ', 'owner-rz')`,
+      [dupWs],
+    );
+    await admin.query(
+      `INSERT INTO "${schemaName}"."mena_whatsapp_connections" (owner_id, workspace_id, instance_name, status, auto_sync_enabled) VALUES ('owner-rz', $1, $2, 'connected', true)`,
+      [dupWs, dupInst],
+    );
+    await admin.query(
+      `INSERT INTO "${schemaName}"."mena_whatsapp_groups" (id, owner_id, workspace_id, instance_name, kind, name) VALUES ($1, 'owner-rz', $2, $3, 'group', 'RZ')`,
+      [dupGrp, dupWs, dupInst],
+    );
+    for (const suffix of ["a", "b"]) {
+      await admin.query(
+        `INSERT INTO "${schemaName}"."mena_whatsapp_messages"
+         (id, owner_id, workspace_id, instance_name, group_jid, group_id, remote_message_id, message_type)
+         VALUES ($1, 'owner-rz', $2, $3, '1203@g.us', $4, 'DUP-REMOTE', 'text')`,
+        [`msg-rz-${suffix}-${randomUUID()}`, dupWs, dupInst, dupGrp],
+      );
+    }
+    const concurrentClient = new pg.Client(pgConnectionOptions());
+    await concurrentClient.connect();
+    try {
+      await assert.rejects(
+        () =>
+          concurrentClient.query(
+            `CREATE UNIQUE INDEX CONCURRENTLY "${targetIdx}" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, group_id, remote_message_id)`,
+          ),
+        (err) => err?.code === "23505",
+      );
+    } finally {
+      await concurrentClient.end();
+    }
+    const invalidRow = (
+      await admin.query(
+        `SELECT ix.indisvalid, ix.indisready FROM pg_index ix
+         JOIN pg_class i ON i.oid = ix.indexrelid
+         JOIN pg_class t ON t.oid = ix.indrelid
+         JOIN pg_namespace n ON n.oid = t.relnamespace
+         WHERE n.nspname = $1 AND i.relname = $2`,
+        [schemaName, targetIdx],
+      )
+    ).rows[0];
+    assert.equal(
+      invalidRow?.indisvalid,
+      false,
+      "index must be genuinely invalid in pg_index",
+    );
+    await expectNotReady(
+      `index:${targetIdx}`,
+      "invalid (indisvalid=false) H4-a unique index",
+    );
+
+    // Clean duplicates and restore the four message unique indexes.
+    await admin.query(
+      `DELETE FROM "${schemaName}"."mena_whatsapp_messages" WHERE workspace_id = $1`,
+      [dupWs],
+    );
+    await restoreTargetIdx();
+    await admin.query(
+      `CREATE UNIQUE INDEX "mena_whatsapp_messages_owner_instance_group_id_remote_id_key" ON "${schemaName}"."mena_whatsapp_messages" (owner_id, instance_name, group_id, remote_message_id)`,
+    );
+    await admin.query(
+      `CREATE UNIQUE INDEX "mena_whatsapp_messages_ws_instance_group_jid_remote_id_key" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, instance_name, group_jid, remote_message_id)`,
+    );
+    await admin.query(
+      `CREATE UNIQUE INDEX "mena_whatsapp_messages_owner_instance_group_remote_id_key" ON "${schemaName}"."mena_whatsapp_messages" (owner_id, instance_name, group_jid, remote_message_id)`,
+    );
+
+    // 3f. Missing or UNIQUE supporting child FK index (must be non-unique)
+    await admin.query(
+      `DROP INDEX "${schemaName}"."mena_whatsapp_message_media_msg_ws_inst_idx"`,
+    );
+    await expectNotReady(
+      "index:mena_whatsapp_message_media_msg_ws_inst_idx",
+      "missing H4-b child FK index",
+    );
+    await admin.query(
+      `CREATE UNIQUE INDEX "mena_whatsapp_message_media_msg_ws_inst_idx" ON "${schemaName}"."mena_whatsapp_message_media" (message_id, workspace_id, instance_name)`,
+    );
+    await expectNotReady(
+      "index:mena_whatsapp_message_media_msg_ws_inst_idx",
+      "unique H4-b child FK index must be rejected",
+    );
+    const mig000200 = appliedAfterCutoff.find(
+      (f) => f.name === "20261216000200_whatsapp_message_media_constraints.sql",
+    );
+    assert.ok(mig000200, "000200 migration file present");
+    await assert.rejects(
+      () =>
+        admin.query(
+          mig000200.sql
+            .replaceAll('"public".', `"${schemaName}".`)
+            .replaceAll("public.", `"${schemaName}".`),
+        ),
+      /mena_whatsapp_message_media_msg_ws_inst_idx/,
+      "re-running 000200 must reject a UNIQUE child FK index",
+    );
+    await admin.query(
+      `DROP INDEX "${schemaName}"."mena_whatsapp_message_media_msg_ws_inst_idx"`,
+    );
+    await admin.query(
+      `CREATE INDEX "mena_whatsapp_message_media_msg_ws_inst_idx" ON "${schemaName}"."mena_whatsapp_message_media" (message_id, workspace_id, instance_name)`,
+    );
+
+    // 3g. Missing, wrong-target, wrong-columns, wrong-actions, or NOT VALID composite FK
+    const dropMessageFk = () =>
+      admin.query(
+        `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media" DROP CONSTRAINT "mena_whatsapp_message_media_message_fk"`,
+      );
+    await dropMessageFk();
+    await expectNotReady(
+      "constraint:mena_whatsapp_message_media_message_fk",
+      "missing H4-b composite FK",
+    );
+    // Wrong referenced table (mena_whatsapp_groups instead of mena_whatsapp_messages)
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media"
+       ADD CONSTRAINT "mena_whatsapp_message_media_message_fk"
+       FOREIGN KEY (group_id, workspace_id, instance_name)
+       REFERENCES "${schemaName}"."mena_whatsapp_groups" (id, workspace_id, instance_name)
+       ON DELETE RESTRICT ON UPDATE CASCADE`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_message_media_message_fk",
+      "FK with wrong referenced table",
+    );
+    await dropMessageFk();
+    // Wrong column order on the right table
+    await admin.query(
+      `CREATE UNIQUE INDEX "tmp_msg_ws_id_inst_key" ON "${schemaName}"."mena_whatsapp_messages" (workspace_id, id, instance_name)`,
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media"
+       ADD CONSTRAINT "mena_whatsapp_message_media_message_fk"
+       FOREIGN KEY (workspace_id, message_id, instance_name)
+       REFERENCES "${schemaName}"."mena_whatsapp_messages" (workspace_id, id, instance_name)
+       ON DELETE RESTRICT ON UPDATE CASCADE`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_message_media_message_fk",
+      "FK with wrong column order",
+    );
+    await dropMessageFk();
+    await admin.query(`DROP INDEX "${schemaName}"."tmp_msg_ws_id_inst_key"`);
+    // Wrong ON DELETE / ON UPDATE actions
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media"
+       ADD CONSTRAINT "mena_whatsapp_message_media_message_fk"
+       FOREIGN KEY (message_id, workspace_id, instance_name)
+       REFERENCES "${schemaName}"."mena_whatsapp_messages" (id, workspace_id, instance_name)
+       ON DELETE CASCADE ON UPDATE NO ACTION`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_message_media_message_fk",
+      "FK with wrong ON DELETE/ON UPDATE actions",
+    );
+    await dropMessageFk();
+    // NOT VALID FK
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media"
+       ADD CONSTRAINT "mena_whatsapp_message_media_message_fk"
+       FOREIGN KEY (message_id, workspace_id, instance_name)
+       REFERENCES "${schemaName}"."mena_whatsapp_messages" (id, workspace_id, instance_name)
+       ON DELETE RESTRICT ON UPDATE CASCADE NOT VALID`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_message_media_message_fk",
+      "NOT VALID H4-b composite FK",
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media" VALIDATE CONSTRAINT "mena_whatsapp_message_media_message_fk"`,
+    );
+
+    // 3h. Weakened, inverted, narrowed, extra-value, or NOT VALID CHECK constraints
+    for (const [badExpr, label] of [
+      ["media_index >= -10", "weaker non-negative CHECK (media_index >= -10)"],
+      ["media_index >= 10", "narrowed non-negative CHECK (media_index >= 10)"],
+      ["media_index IS NOT NULL", "IS NOT NULL instead of >= 0 CHECK"],
+    ]) {
+      await admin.query(
+        `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media" DROP CONSTRAINT "mena_whatsapp_message_media_index_check"`,
+      );
+      await admin.query(
+        `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media"
+         ADD CONSTRAINT "mena_whatsapp_message_media_index_check" CHECK (${badExpr})`,
+      );
+      await expectNotReady(
+        "constraint:mena_whatsapp_message_media_index_check(media_index)",
+        label,
+      );
+    }
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media" DROP CONSTRAINT "mena_whatsapp_message_media_index_check"`,
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media"
+       ADD CONSTRAINT "mena_whatsapp_message_media_index_check" CHECK (media_index >= 0) NOT VALID`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_message_media_index_check(media_index)",
+      "NOT VALID non-negative CHECK",
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_message_media" VALIDATE CONSTRAINT "mena_whatsapp_message_media_index_check"`,
+    );
+
+    for (const [badExpr, label] of [
+      [
+        "message_status IN ('received', 'deleted', 'bogus')",
+        "weaker enum CHECK with extra allowed value",
+      ],
+      ["message_status <> 'deleted'", "inverted enum CHECK"],
+      [
+        "message_status IN ('received', 'deleted') OR true",
+        "tautology-weakened enum CHECK",
+      ],
+    ]) {
+      await admin.query(
+        `ALTER TABLE "${schemaName}"."mena_whatsapp_messages" DROP CONSTRAINT "mena_whatsapp_messages_status_check"`,
+      );
+      await admin.query(
+        `ALTER TABLE "${schemaName}"."mena_whatsapp_messages"
+         ADD CONSTRAINT "mena_whatsapp_messages_status_check" CHECK (${badExpr})`,
+      );
+      await expectNotReady(
+        "constraint:mena_whatsapp_messages_status_check(deleted)",
+        label,
+      );
+    }
+    // Reordered equivalent enum CHECK must still be accepted (order-insensitive).
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_messages" DROP CONSTRAINT "mena_whatsapp_messages_status_check"`,
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_messages"
+       ADD CONSTRAINT "mena_whatsapp_messages_status_check" CHECK (message_status IN ('deleted', 'received'))`,
+    );
+    assert.deepEqual(await findMissingSchemaRequirements(), []);
+    // NOT VALID enum CHECK must be rejected.
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_messages" DROP CONSTRAINT "mena_whatsapp_messages_status_check"`,
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_messages"
+       ADD CONSTRAINT "mena_whatsapp_messages_status_check" CHECK (message_status IN ('received', 'deleted')) NOT VALID`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_messages_status_check(deleted)",
+      "NOT VALID enum CHECK",
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_messages" VALIDATE CONSTRAINT "mena_whatsapp_messages_status_check"`,
+    );
+
+    // Outdated H4-c CHECK constraint (status without 'deleted')
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_direct_messages" DROP CONSTRAINT "mena_whatsapp_direct_messages_status_check"`,
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_direct_messages"
+       ADD CONSTRAINT "mena_whatsapp_direct_messages_status_check"
+       CHECK (status IN ('received', 'sending', 'sent', 'failed', 'unknown'))`,
+    );
+    await expectNotReady(
+      "constraint:mena_whatsapp_direct_messages_status_check(deleted)",
+      "outdated H4-c direct message status CHECK without deleted",
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_direct_messages" DROP CONSTRAINT "mena_whatsapp_direct_messages_status_check"`,
+    );
+    await admin.query(
+      `ALTER TABLE "${schemaName}"."mena_whatsapp_direct_messages"
+       ADD CONSTRAINT "mena_whatsapp_direct_messages_status_check"
+       CHECK (status IN ('received', 'sending', 'sent', 'failed', 'unknown', 'deleted'))`,
+    );
+
+    assert.deepEqual(await findMissingSchemaRequirements(), []);
+    processSchemaGate.invalidate();
+    const readyRestored = await fetch(`${baseUrl}/api/readyz`);
+    assert.equal(readyRestored.status, 200);
+    const readyRestoredBody = await readyRestored.json();
+    assert.equal(readyRestoredBody.status, "ok");
   },
 );

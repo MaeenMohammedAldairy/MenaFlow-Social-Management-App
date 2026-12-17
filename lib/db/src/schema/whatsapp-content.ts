@@ -10,6 +10,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core";
 import { menaWhatsAppGroups, menaWhatsAppMessages, menaWhatsAppMessageMedia } from "./social.ts";
 import { workspaces } from "./workspaces.ts";
@@ -276,6 +277,76 @@ export const menaWhatsAppBundleMemberOverrides = pgTable(
     index("mena_whatsapp_bundle_member_overrides_message_idx").on(
       table.workspaceId,
       table.messageId,
+    ),
+  ],
+);
+
+/**
+ * Server-only work queue for WhatsApp content association (originally added in
+ * `20261215230708_whatsapp_association_queue.sql` and indexed further in
+ * `20261215230723_whatsapp_association_claim.sql`).
+ */
+export const menaWhatsAppAssociationQueue = pgTable(
+  "mena_whatsapp_association_queue",
+  {
+    messageId: text("message_id")
+      .primaryKey()
+      .references(() => menaWhatsAppMessages.id, {
+        onUpdate: "cascade",
+        onDelete: "cascade",
+      }),
+    status: text("status")
+      .$type<"pending" | "processing" | "waiting" | "failed" | "completed">()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    availableAt: timestamp("available_at", { withTimezone: true }).defaultNow(),
+    claimToken: uuid("claim_token"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("mena_wa_assoc_due")
+      .on(table.availableAt, table.messageId)
+      .where(
+        sql`${table.status} IN ('pending','waiting','failed') AND ${table.availableAt} IS NOT NULL`,
+      ),
+    index("mena_wa_assoc_expired")
+      .on(table.leaseUntil)
+      .where(sql`${table.status} = 'processing'`),
+    index("mena_wa_assoc_token")
+      .on(table.claimToken)
+      .where(sql`${table.status} = 'processing'`),
+    check(
+      "mena_whatsapp_association_queue_status_check",
+      sql`${table.status} IN ('pending','processing','waiting','failed','completed')`,
+    ),
+    check(
+      "mena_whatsapp_association_queue_attempts_check",
+      sql`${table.attempts} >= 0`,
+    ),
+    check(
+      "mena_whatsapp_association_queue_claim_token_check",
+      sql`(${table.status} = 'processing') = (${table.claimToken} IS NOT NULL)`,
+    ),
+    check(
+      "mena_whatsapp_association_queue_lease_until_check",
+      sql`(${table.status} = 'processing') = (${table.leaseUntil} IS NOT NULL)`,
+    ),
+    check(
+      "mena_whatsapp_association_queue_completed_at_check",
+      sql`(${table.status} = 'completed') = (${table.completedAt} IS NOT NULL)`,
+    ),
+    check(
+      "mena_whatsapp_association_queue_available_at_check",
+      sql`${table.status} NOT IN ('pending','waiting') OR ${table.availableAt} IS NOT NULL`,
     ),
   ],
 );

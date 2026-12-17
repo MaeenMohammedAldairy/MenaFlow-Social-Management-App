@@ -261,6 +261,18 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
   mena_meta_auto_reply_settings: [
     "auto_reply_tested_hash",
   ],
+  mena_whatsapp_association_queue: [
+    "message_id",
+    "status",
+    "attempts",
+    "available_at",
+    "claim_token",
+    "lease_until",
+    "last_error",
+    "created_at",
+    "updated_at",
+    "completed_at",
+  ],
   mena_whatsapp_auto_reply_events: [
     "attempts",
     "next_run_at",
@@ -474,6 +486,22 @@ export const REQUIRED_SCHEMA_FUNCTIONS: ReadonlyArray<{
   },
 ];
 
+type RequiredSchemaConstraint = {
+  readonly kind: "check" | "fk" | "deferred_fk";
+  readonly table: string;
+  readonly name: string;
+  readonly marker: string | null;
+  readonly label: string;
+  readonly refTable?: string;
+  readonly columns?: readonly string[];
+  readonly refColumns?: readonly string[];
+  readonly onDelete?: "a" | "r" | "c" | "n" | "d";
+  readonly onUpdate?: "a" | "r" | "c" | "n" | "d";
+  readonly checkColumn?: string;
+  readonly checkMode?: "enum" | "non_negative";
+  readonly allowedValues?: readonly string[];
+};
+
 /** Constraint changes can affect workers without adding any columns. */
 export const REQUIRED_SCHEMA_CONSTRAINTS = [
   {
@@ -498,6 +526,159 @@ export const REQUIRED_SCHEMA_CONSTRAINTS = [
     name: "mena_product_publication_jobs_post_id_fkey",
     marker: null,
     label: "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
+  },
+  {
+    kind: "fk",
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_message_fk",
+    marker: null,
+    refTable: "mena_whatsapp_messages",
+    columns: ["message_id", "workspace_id", "instance_name"],
+    refColumns: ["id", "workspace_id", "instance_name"],
+    onDelete: "r",
+    onUpdate: "c",
+    label: "constraint:mena_whatsapp_message_media_message_fk",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_messages",
+    name: "mena_whatsapp_messages_status_check",
+    marker: "deleted",
+    checkColumn: "message_status",
+    checkMode: "enum",
+    allowedValues: ["received", "deleted"],
+    label: "constraint:mena_whatsapp_messages_status_check(deleted)",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_messages",
+    name: "mena_whatsapp_messages_media_download_status_check",
+    marker: "not_required",
+    checkColumn: "media_download_status",
+    checkMode: "enum",
+    allowedValues: ["pending", "stored", "failed", "not_required"],
+    label: "constraint:mena_whatsapp_messages_media_download_status_check(not_required)",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_download_status_check",
+    marker: "not_required",
+    checkColumn: "download_status",
+    checkMode: "enum",
+    allowedValues: ["pending", "stored", "failed", "not_required"],
+    label: "constraint:mena_whatsapp_message_media_download_status_check(not_required)",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_index_check",
+    marker: "media_index",
+    checkColumn: "media_index",
+    checkMode: "non_negative",
+    label: "constraint:mena_whatsapp_message_media_index_check(media_index)",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_attempts_check",
+    marker: "download_attempts",
+    checkColumn: "download_attempts",
+    checkMode: "non_negative",
+    label: "constraint:mena_whatsapp_message_media_attempts_check(download_attempts)",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_direct_messages",
+    name: "mena_whatsapp_direct_messages_status_check",
+    marker: "deleted",
+    checkColumn: "status",
+    checkMode: "enum",
+    allowedValues: ["received", "sending", "sent", "failed", "unknown", "deleted"],
+    label: "constraint:mena_whatsapp_direct_messages_status_check(deleted)",
+  },
+  {
+    kind: "check",
+    table: "mena_whatsapp_direct_message_media",
+    name: "mena_whatsapp_direct_media_status_check",
+    marker: "not_required",
+    checkColumn: "download_status",
+    checkMode: "enum",
+    allowedValues: ["pending", "stored", "failed", "not_required"],
+    label: "constraint:mena_whatsapp_direct_media_status_check(not_required)",
+  },
+] as const satisfies readonly RequiredSchemaConstraint[];
+
+/**
+ * Indexes required by active queries and constraints (for example `ON CONFLICT`
+ * targets that throw SQLSTATE 42P10 when missing or invalid, and tenant-scoped
+ * uniqueness/FK backing indexes). Checked against `pg_index` for exact key
+ * columns, column order, non-partial predicate, uniqueness, `indisvalid`, and
+ * `indisready` — never by name alone.
+ */
+export const REQUIRED_SCHEMA_INDEXES = [
+  {
+    table: "mena_whatsapp_sync_states",
+    name: "mena_whatsapp_sync_states_workspace_instance_group_jid_key",
+    unique: true,
+    columns: ["workspace_id", "instance_name", "group_jid"],
+    label: "index:mena_whatsapp_sync_states_workspace_instance_group_jid_key",
+  },
+  {
+    table: "mena_whatsapp_messages",
+    name: "mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
+    unique: true,
+    columns: ["workspace_id", "instance_name", "group_jid", "remote_message_id"],
+    label: "index:mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
+  },
+  {
+    table: "mena_whatsapp_messages",
+    name: "mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
+    unique: true,
+    columns: ["workspace_id", "instance_name", "group_id", "remote_message_id"],
+    label: "index:mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
+  },
+  {
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_ws_inst_jid_msg_idx_type_key",
+    unique: true,
+    columns: [
+      "workspace_id",
+      "instance_name",
+      "group_jid",
+      "message_id",
+      "media_index",
+      "media_type",
+    ],
+    label: "index:mena_whatsapp_message_media_ws_inst_jid_msg_idx_type_key",
+  },
+  {
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_ws_inst_gid_msg_idx_type_key",
+    unique: true,
+    columns: [
+      "workspace_id",
+      "instance_name",
+      "group_id",
+      "message_id",
+      "media_index",
+      "media_type",
+    ],
+    label: "index:mena_whatsapp_message_media_ws_inst_gid_msg_idx_type_key",
+  },
+  {
+    table: "mena_whatsapp_messages",
+    name: "mena_whatsapp_messages_id_workspace_instance_key",
+    unique: true,
+    columns: ["id", "workspace_id", "instance_name"],
+    label: "index:mena_whatsapp_messages_id_workspace_instance_key",
+  },
+  {
+    table: "mena_whatsapp_message_media",
+    name: "mena_whatsapp_message_media_msg_ws_inst_idx",
+    unique: false,
+    columns: ["message_id", "workspace_id", "instance_name"],
+    label: "index:mena_whatsapp_message_media_msg_ws_inst_idx",
   },
 ] as const;
 
@@ -531,10 +712,38 @@ export function missingSchemaRequirementsSql(
     ),
     sql`, `,
   );
+  const toSqlTextArray = (values: readonly string[] | undefined): SQL =>
+    values
+      ? sql`ARRAY[${sql.join(
+          values.map((value) => sql`${value}`),
+          sql`, `,
+        )}]::text[]`
+      : sql`NULL::text[]`;
   const constraintValues = sql.join(
-    REQUIRED_SCHEMA_CONSTRAINTS.map(
+    (REQUIRED_SCHEMA_CONSTRAINTS as readonly RequiredSchemaConstraint[]).map(
       (item) =>
-        sql`(${item.table}, ${item.name}, ${item.kind}, ${item.marker}, ${item.label})`,
+        sql`(
+          ${item.table}::text,
+          ${item.name}::text,
+          ${item.kind}::text,
+          ${item.marker}::text,
+          ${item.refTable ?? null}::text,
+          ${toSqlTextArray(item.columns)},
+          ${toSqlTextArray(item.refColumns)},
+          ${item.onDelete ?? null}::text,
+          ${item.onUpdate ?? null}::text,
+          ${item.checkColumn ?? null}::text,
+          ${item.checkMode ?? null}::text,
+          ${toSqlTextArray(item.allowedValues)},
+          ${item.label}::text
+        )`,
+    ),
+    sql`, `,
+  );
+  const indexValues = sql.join(
+    REQUIRED_SCHEMA_INDEXES.map(
+      (item) =>
+        sql`(${item.table}, ${item.name}, ${item.unique}::boolean, ${toSqlTextArray(item.columns)}, ${item.label})`,
     ),
     sql`, `,
   );
@@ -568,7 +777,21 @@ export function missingSchemaRequirementsSql(
       ) AS missing_functions,
       (
         SELECT COALESCE(array_agg(required.label), ARRAY[]::text[])
-        FROM (VALUES ${constraintValues}) AS required(table_name, constraint_name, kind, marker, label)
+        FROM (VALUES ${constraintValues}) AS required(
+          table_name,
+          constraint_name,
+          kind,
+          marker,
+          ref_table,
+          columns,
+          ref_columns,
+          on_delete,
+          on_update,
+          check_column,
+          check_mode,
+          allowed_values,
+          label
+        )
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_constraint AS c
           JOIN pg_class AS t ON t.oid = c.conrelid
@@ -579,12 +802,112 @@ export function missingSchemaRequirementsSql(
             AND c.convalidated
             AND (
               (required.kind = 'check' AND c.contype = 'c'
-                AND pg_get_constraintdef(c.oid) LIKE '%' || required.marker || '%')
+                AND (
+                  (required.check_mode IS NULL
+                    AND pg_get_constraintdef(c.oid) LIKE '%' || required.marker || '%')
+                  OR (required.check_mode IS NOT NULL
+                    AND c.conkey = ARRAY[
+                      (SELECT a.attnum FROM pg_attribute AS a
+                       WHERE a.attrelid = t.oid
+                         AND a.attname = required.check_column
+                         AND NOT a.attisdropped)
+                    ]
+                    AND EXISTS (
+                      SELECT 1
+                      FROM (
+                        SELECT regexp_replace(
+                          regexp_replace(
+                            regexp_replace(
+                              pg_get_constraintdef(c.oid, true),
+                              '^[[:space:]]*CHECK[[:space:]]*',
+                              '',
+                              'i'
+                            ),
+                            '::(?:text|character varying)',
+                            '',
+                            'gi'
+                          ),
+                          '[[:space:]()]+',
+                          '',
+                          'g'
+                        ) AS expr
+                      ) AS norm
+                      WHERE (
+                        required.check_mode = 'non_negative'
+                        AND norm.expr IN (
+                          required.check_column || '>=0',
+                          '0<=' || required.check_column
+                        )
+                      ) OR (
+                        required.check_mode = 'enum'
+                        AND (
+                          norm.expr ~ ('^' || required.check_column || '=ANYARRAY\\[''[a-z_]+''(?:,''[a-z_]+'')*\\]$')
+                          OR norm.expr ~ ('^' || required.check_column || '=''' || '[a-z_]+''(?:OR' || required.check_column || '=''' || '[a-z_]+'')*$')
+                        )
+                        AND (
+                          SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+                          FROM regexp_matches(norm.expr, '''([a-z_]+)''', 'g') AS m
+                        ) = (
+                          SELECT array_agg(DISTINCT v ORDER BY v)
+                          FROM unnest(required.allowed_values) AS v
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+              OR (required.kind = 'fk' AND c.contype = 'f'
+                AND EXISTS (
+                  SELECT 1 FROM pg_class AS rt
+                  JOIN pg_namespace AS rn ON rn.oid = rt.relnamespace
+                  WHERE rt.oid = c.confrelid
+                    AND rn.nspname = n.nspname
+                    AND rt.relname = required.ref_table
+                )
+                AND c.confdeltype = required.on_delete::"char"
+                AND c.confupdtype = required.on_update::"char"
+                AND (
+                  SELECT array_agg(a.attname::text ORDER BY u.ord)
+                  FROM unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+                  JOIN pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+                  WHERE NOT a.attisdropped
+                ) = required.columns
+                AND (
+                  SELECT array_agg(a.attname::text ORDER BY u.ord)
+                  FROM unnest(c.confkey) WITH ORDINALITY AS u(attnum, ord)
+                  JOIN pg_attribute AS a ON a.attrelid = c.confrelid AND a.attnum = u.attnum
+                  WHERE NOT a.attisdropped
+                ) = required.ref_columns
+              )
               OR (required.kind = 'deferred_fk' AND c.contype = 'f'
                 AND c.condeferrable AND c.condeferred)
             )
         )
-      ) AS missing_constraints
+      ) AS missing_constraints,
+      (
+        SELECT COALESCE(array_agg(required.label), ARRAY[]::text[])
+        FROM (VALUES ${indexValues}) AS required(table_name, index_name, is_unique, columns, label)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_index AS ix
+          JOIN pg_class AS i ON i.oid = ix.indexrelid
+          JOIN pg_class AS t ON t.oid = ix.indrelid
+          JOIN pg_namespace AS n ON n.oid = t.relnamespace
+          WHERE n.nspname = ANY (current_schemas(false))
+            AND t.relname = required.table_name
+            AND i.relname = required.index_name
+            AND ix.indisvalid
+            AND ix.indisready
+            AND ix.indpred IS NULL
+            AND ix.indisunique = required.is_unique
+            AND ix.indnkeyatts = array_length(required.columns, 1)
+            AND (
+              SELECT array_agg(a.attname::text ORDER BY u.ord)
+              FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS u(attnum, ord)
+              JOIN pg_attribute AS a ON a.attrelid = t.oid AND a.attnum = u.attnum
+              WHERE u.ord <= ix.indnkeyatts AND NOT a.attisdropped
+            ) = required.columns
+        )
+      ) AS missing_indexes
   `;
 }
 
@@ -602,16 +925,18 @@ export async function findMissingSchemaRequirements(): Promise<string[]> {
         missing_columns?: unknown;
         missing_functions?: unknown;
         missing_constraints?: unknown;
+        missing_indexes?: unknown;
       }
     | undefined;
   return [
     ...asStringArray(row?.missing_columns),
     ...asStringArray(row?.missing_functions),
     ...asStringArray(row?.missing_constraints),
+    ...asStringArray(row?.missing_indexes),
   ];
 }
 
-const MISSING_SCHEMA_PG_CODES = new Set(["42P01", "42703"]);
+const MISSING_SCHEMA_PG_CODES = new Set(["42P01", "42703", "42P10"]);
 
 /**
  * Drizzle wraps node-postgres errors as `Error("Failed query: …", { cause })`.
@@ -673,6 +998,7 @@ export function createSchemaGate(deps: SchemaGateDeps) {
     deps.logInfo ?? ((fields, message) => logger.info(fields, message));
 
   let status: SchemaGateSnapshot["status"] = "unknown";
+  let lastKnownBehind = false;
   let missing: readonly string[] = [];
   let lastCheckedAtMs: number | null = null;
   let lastLoggedAtMs: number | null = null;
@@ -682,13 +1008,14 @@ export function createSchemaGate(deps: SchemaGateDeps) {
   const refresh = async (): Promise<boolean> => {
     if (inFlight) return inFlight;
     inFlight = (async () => {
-      const wasBehind = status === "behind";
+      const wasBehind = status === "behind" || lastKnownBehind;
       try {
         const found = await deps.probe();
         lastCheckedAtMs = now();
         missing = found;
         if (found.length > 0) {
           status = "behind";
+          lastKnownBehind = true;
           const key = found.join(",");
           if (
             lastLoggedAtMs === null ||
@@ -711,6 +1038,7 @@ export function createSchemaGate(deps: SchemaGateDeps) {
           return false;
         }
         status = "ready";
+        lastKnownBehind = false;
         lastLoggedKey = "";
         if (wasBehind) {
           logInfo(
@@ -720,10 +1048,16 @@ export function createSchemaGate(deps: SchemaGateDeps) {
         }
         return true;
       } catch {
-        // A transient connection failure is not proof of a missing migration:
-        // do not flip a ready gate to behind, and do not claim schema is behind
-        // when we could not read the catalog — let the caller run and surface
-        // its own connection error through the normal path.
+        // A transient connection failure is not proof that a previously behind
+        // schema suddenly caught up: preserve `behind` (even if noteError() or
+        // invalidate() temporarily reset `status` to `unknown` for a re-probe).
+        // When the schema was never confirmed behind (`unknown` or `ready`),
+        // keep letting callers run so the real connection error surfaces on the
+        // normal path instead of falsely claiming migrations are pending.
+        if (lastKnownBehind) {
+          status = "behind";
+          return false;
+        }
         return status !== "behind";
       }
     })().finally(() => {
@@ -749,6 +1083,17 @@ export function createSchemaGate(deps: SchemaGateDeps) {
     /** Call from error handlers so a dropped/altered column re-probes promptly. */
     noteError(error: unknown): boolean {
       if (!isMissingSchemaError(error)) return false;
+      // Keep a fresh `ready` result cached for `recheckMs` so a repeated
+      // application-level 42P10 in a batch cannot force a full catalog query
+      // on every failing row. Once aged past `recheckMs`, invalidate so the
+      // next `shouldRun()` re-probes and catches genuine drift.
+      if (
+        status === "ready" &&
+        lastCheckedAtMs !== null &&
+        now() - lastCheckedAtMs < recheckMs
+      ) {
+        return true;
+      }
       status = "unknown";
       return true;
     },
