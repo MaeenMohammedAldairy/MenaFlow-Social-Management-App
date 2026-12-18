@@ -379,7 +379,9 @@ function seed() {
     groupId: "group-a",
     selected: true,
   });
-  const base = Date.parse("2026-11-25T10:00:00.000Z");
+  // Messages "just arrived": the settle-window rules (B5) age offers against
+  // the real clock, so a fixture timeline must be fresh to mean live traffic.
+  const base = Date.now() - 30_000;
   const texts = {
     name: "ساعة NAVIFORCE",
     price: "السعر 25,000 ريال",
@@ -2060,13 +2062,24 @@ test("rejected links across components do not leave the group waiting for auto-a
 function seedAlbumWithPartialMedia(updatedAt) {
   seed();
   const messages = rowsFor("menaWhatsAppMessages");
+  // The album must predate its own quiet window: the gate reads the members'
+  // age as well as media activity, so seed it explicitly instead of leaning on
+  // the fixture clock.
+  const albumArrivedAt = new Date(
+    (updatedAt instanceof Date ? updatedAt : Date.now()) - 10 * 60_000,
+  );
   for (const row of messages) {
     if (row.id === "name" || row.id === "image") {
       row.mediaGroupId = "album-seal";
       row.mediaGroupSource = "protocol_association";
       row.mediaGroupExpectedCount = 4;
+      row.messageTimestamp = albumArrivedAt;
+      row.createdAt = albumArrivedAt;
     }
   }
+  const jobRow = rowsFor("whatsappProductExtractionJobs")[0];
+  jobRow.createdAt = albumArrivedAt;
+  jobRow.updatedAt = albumArrivedAt;
   const image = messages.find((row) => row.id === "image");
   image.mediaAvailable = true;
   image.mediaDownloadStatus = updatedAt === null ? "stored" : "pending";
@@ -2120,13 +2133,19 @@ test("an album with no media activity for ten minutes extracts the partial album
 test("an album whose media never arrived still extracts (seals) instead of waiting forever", async () => {
   seed();
   const messages = rowsFor("menaWhatsAppMessages");
+  const albumArrivedAt = new Date(Date.now() - 20 * 60_000);
   for (const row of messages) {
     if (row.id === "name" || row.id === "image") {
       row.mediaGroupId = "album-seal";
       row.mediaGroupSource = "protocol_association";
       row.mediaGroupExpectedCount = 4;
+      row.messageTimestamp = albumArrivedAt;
+      row.createdAt = albumArrivedAt;
     }
   }
+  const jobRow = rowsFor("whatsappProductExtractionJobs")[0];
+  jobRow.createdAt = albumArrivedAt;
+  jobRow.updatedAt = albumArrivedAt;
   await processProductExtractionJob(job());
   assert.equal(job().status, "complete");
   assert.ok(

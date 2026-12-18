@@ -51,6 +51,7 @@ import {
   buildInitialWhatsAppProductExtractionJobValues,
   resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
+  resolveWhatsAppWindowSettledGate,
 } from "./whatsapp-product-bundle-settle.ts";
 import {
   expandFoldedAlbumCandidates,
@@ -1418,14 +1419,26 @@ export async function processProductExtractionJob(
         .limit(1)
     : [];
   for (const sourceMessage of manualLinking ? [] : sourceMessages) {
+    // B5 — `window_settled` (approved decision #3): the wait for a companion
+    // half has a settlement horizon (90 minutes by default, configurable).
+    // Its end is a review card — never an automatic link: the half is read on
+    // its own (filing a review suggestion) and any later pairing is the
+    // merchant's call forever. The park below may never cross the horizon.
+    const settleGate = resolveWhatsAppWindowSettledGate({
+      oldestArrivedAt: sourceMessage.createdAt,
+    });
+    if (settleGate.settled) continue;
     if (!(await hasUnresolvedAssociation(sourceMessage, confirmedMembers)))
       continue;
+    const backoffAt = waitingAssociationNextRunAt(job.createdAt);
     await updateJob(job, {
       status: "waiting_association",
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_CONTENT_ASSOCIATION_REQUIRES_REVIEW",
-      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
+      nextRunAt: new Date(
+        Math.min(backoffAt.getTime(), settleGate.settleAt.getTime()),
+      ),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });

@@ -61,6 +61,97 @@ export function resolveProductBundleSettleMs(
 }
 
 /**
+ * B5 — approved decision #3 (2026-12-17): `window_settled` = 90 minutes,
+ * configurable. The settle window bounds how long an unsettled offer (a
+ * caption without its photos, photos without their caption) keeps WAITING for
+ * an automatic link. Its end is a review card — never an automatic link:
+ * a settled pair belongs to the merchant's decision forever, and the half is
+ * read on its own so it files a review card instead of waiting in silence.
+ */
+export const DEFAULT_WHATSAPP_WINDOW_SETTLED_MS = 90 * 60_000;
+
+/** Upper cap so a misconfigured env cannot park offers for a week. */
+export const MAX_WHATSAPP_WINDOW_SETTLED_MS = 24 * 60 * 60_000;
+
+export function resolveWhatsAppWindowSettledMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.WHATSAPP_WINDOW_SETTLED_MINUTES?.trim();
+  if (!raw) return DEFAULT_WHATSAPP_WINDOW_SETTLED_MS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return DEFAULT_WHATSAPP_WINDOW_SETTLED_MS;
+  }
+  return Math.min(MAX_WHATSAPP_WINDOW_SETTLED_MS, parsed * 60_000);
+}
+
+export type WindowSettledGate =
+  | { settled: false; settleAt: Date }
+  | { settled: true };
+
+/**
+ * Whether an offer has been unsettled past its settlement horizon.
+ *
+ * The clock runs from the OLDEST side of the pair (the offer as the merchant
+ * sent it). A timestamp we cannot read is treated as an active offer — we only
+ * settle what we can age, so the default path stays "keep waiting" and the
+ * review-card outcome is reserved for offers we can prove are stale.
+ */
+export function resolveWhatsAppWindowSettledGate(input: {
+  oldestArrivedAt: Date | string | null | undefined;
+  now?: Date;
+  windowSettledMs?: number;
+}): WindowSettledGate {
+  const now = input.now ?? new Date();
+  const requested = input.windowSettledMs ?? resolveWhatsAppWindowSettledMs();
+  const windowMs = Number.isFinite(requested)
+    ? Math.max(0, Math.min(MAX_WHATSAPP_WINDOW_SETTLED_MS, requested))
+    : DEFAULT_WHATSAPP_WINDOW_SETTLED_MS;
+  const arrivedAt =
+    input.oldestArrivedAt instanceof Date
+      ? input.oldestArrivedAt
+      : input.oldestArrivedAt
+        ? new Date(input.oldestArrivedAt)
+        : null;
+  if (!arrivedAt || Number.isNaN(arrivedAt.getTime())) {
+    return { settled: false, settleAt: new Date(now.getTime() + windowMs) };
+  }
+  const settleAt = new Date(arrivedAt.getTime() + windowMs);
+  return now.getTime() >= settleAt.getTime()
+    ? { settled: true }
+    : { settled: false, settleAt };
+}
+
+/**
+ * B5 at the auto-link side: a pair may be automatically linked only while its
+ * settle window is open — the clock runs from the pair's OLDEST side. A pair
+ * whose age cannot be read counts as settled HERE: "never auto-link what could
+ * be settled" — an unprovable offer goes to the merchant's review like a stale
+ * one, which is the safe direction for a link that writes a decision row.
+ */
+export function isWhatsAppPairWindowSettled(input: {
+  sourceArrivedAt: Date | string | null | undefined;
+  candidateArrivedAt: Date | string | null | undefined;
+  now?: Date;
+  windowSettledMs?: number;
+}): boolean {
+  const parse = (value: Date | string | null | undefined): Date | null => {
+    const date =
+      value instanceof Date ? value : value ? new Date(value) : null;
+    return date && !Number.isNaN(date.getTime()) ? date : null;
+  };
+  const sourceAt = parse(input.sourceArrivedAt);
+  const candidateAt = parse(input.candidateArrivedAt);
+  if (!sourceAt || !candidateAt) return true;
+  const oldest = sourceAt.getTime() <= candidateAt.getTime() ? sourceAt : candidateAt;
+  return resolveWhatsAppWindowSettledGate({
+    oldestArrivedAt: oldest,
+    now: input.now,
+    windowSettledMs: input.windowSettledMs,
+  }).settled;
+}
+
+/**
  * True when a row is a bare WhatsApp album container (`albumMessage`) carrying
  * neither text nor downloadable media. Container rows provide album metadata
  * only; they must never break a product run or be queued as standalone
