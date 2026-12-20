@@ -1,11 +1,10 @@
 import React from "react";
 import {
-  Image,
   Platform,
   Pressable,
   StyleSheet,
+  useColorScheme,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { ArrowRight } from "lucide-react-native";
 import { Link } from "expo-router";
@@ -17,7 +16,6 @@ import { OfflineBanner } from "@/components/OfflineBanner";
 import colors from "@/constants/colors";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { useAppearanceMode } from "@/lib/appearance";
-import { useColorScheme } from "react-native";
 
 type AuthMode = "sign-in" | "sign-up";
 
@@ -25,14 +23,14 @@ export function AuthFrame({
   mode,
   title,
   subtitle,
-  hero = false,
+  showBrandMark = true,
   children,
 }: {
   mode: AuthMode;
   title: string;
   subtitle: string;
-  /** Shows the mascot beside the heading (sign-in only). */
-  hero?: boolean;
+  /** Shows the standalone MenaFlow symbol beside its wordmark. */
+  showBrandMark?: boolean;
   children: React.ReactNode;
 }) {
   const theme = useAuthTheme();
@@ -42,7 +40,6 @@ export function AuthFrame({
     appearanceMode === "system" ? systemScheme : appearanceMode;
   const isDark = activeScheme === "dark";
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const [backPressed, setBackPressed] = React.useState(false);
 
   // Browsers style form controls (autofill, caret, password reveal) from the
@@ -56,23 +53,10 @@ export function AuthFrame({
       document.documentElement.style.colorScheme = previous;
     };
   }, [isDark]);
-  const withHero = mode === "sign-in" && hero;
-  const compact = width < 430;
-  const mascotWidth = width < 360 ? 74 : compact ? 92 : 120;
-
   const brandRow = (
-    <View style={withHero ? styles.brandRowHero : styles.brandRowCentered}>
-      <BrandMark height={withHero ? (compact ? 22 : 26) : 34} />
-      <Text
-        style={[
-          withHero
-            ? compact
-              ? styles.brandNameHeroCompact
-              : styles.brandNameHero
-            : styles.brandName,
-          { color: theme.foreground },
-        ]}
-      >
+    <View style={styles.brandRowCentered}>
+      {showBrandMark ? <BrandMark height={34} /> : null}
+      <Text style={[styles.brandName, { color: theme.foreground }]}>
         MenaFlow
       </Text>
     </View>
@@ -140,62 +124,20 @@ export function AuthFrame({
             </View>
           ) : null}
 
-          {withHero ? (
-            <View style={styles.heroRow}>
-              <View
-                style={[
-                  styles.mascotFrame,
-                  { width: mascotWidth, height: mascotWidth * 1.07 },
-                ]}
-              >
-                <Image
-                  source={require("../assets/images/auth-mascot.webp")}
-                  style={styles.mascot}
-                  resizeMode="contain"
-                  accessibilityLabel="شخصية MenaFlow ترحب بك"
-                />
-              </View>
-              <View style={styles.heroCopy}>
-                {brandRow}
-                <Text
-                  accessibilityRole="header"
-                  style={[
-                    styles.heroTitle,
-                    compact && styles.heroTitleCompact,
-                    { color: theme.foreground },
-                  ]}
-                >
-                  {title}
-                </Text>
-                {subtitle ? (
-                  <Text
-                    style={[
-                      styles.heroSubtitle,
-                      compact && styles.heroSubtitleCompact,
-                      { color: theme.subtitle },
-                    ]}
-                  >
-                    {subtitle}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-          ) : (
-            <View style={styles.heading}>
-              {brandRow}
-              <Text
-                accessibilityRole="header"
-                style={[styles.title, { color: theme.foreground }]}
-              >
-                {title}
+          <View style={styles.heading}>
+            {brandRow}
+            <Text
+              accessibilityRole="header"
+              style={[styles.title, { color: theme.foreground }]}
+            >
+              {title}
+            </Text>
+            {subtitle ? (
+              <Text style={[styles.subtitle, { color: theme.subtitle }]}>
+                {subtitle}
               </Text>
-              {subtitle ? (
-                <Text style={[styles.subtitle, { color: theme.subtitle }]}>
-                  {subtitle}
-                </Text>
-              ) : null}
-            </View>
-          )}
+            ) : null}
+          </View>
 
           <OfflineBanner />
           {children}
@@ -356,27 +298,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  heroRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  // The artwork has a transparent background now (it used to ship on a white
-  // square that turned into a bright block on the dark card), so the frame only
-  // fixes the box and keeps the mascot from growing in the row.
-  mascotFrame: {
-    flexShrink: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  mascot: { width: "100%", height: "100%" },
-  heroCopy: { flex: 1, gap: 4, flexShrink: 1 },
-  brandRowHero: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 8,
-  },
   brandRowCentered: {
     flexDirection: "row",
     alignItems: "center",
@@ -385,12 +306,6 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   brandName: { fontSize: 26, fontWeight: "900", letterSpacing: -0.6 },
-  brandNameHero: { fontSize: 20, fontWeight: "900", letterSpacing: -0.5 },
-  brandNameHeroCompact: {
-    fontSize: 17,
-    fontWeight: "900",
-    letterSpacing: -0.4,
-  },
   heading: { alignItems: "center", gap: 6 },
   title: {
     fontSize: 25,
@@ -404,17 +319,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
     maxWidth: 330,
   },
-  heroTitle: {
-    fontSize: 25,
-    lineHeight: 36,
-    fontWeight: "900",
-    textAlign: "right",
-  },
-  heroTitleCompact: { fontSize: 21, lineHeight: 30 },
-  heroSubtitle: {
-    fontSize: 14,
-    lineHeight: 22,
-    textAlign: "right",
-  },
-  heroSubtitleCompact: { fontSize: 12, lineHeight: 20 },
 });

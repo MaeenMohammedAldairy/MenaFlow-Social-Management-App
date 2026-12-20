@@ -23,6 +23,7 @@ import { AuthFrame, authStyles } from "@/components/AuthFrame";
 import { GoogleLogo } from "@/components/GoogleLogo";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
+import { arabicCountPhrase } from "@/lib/formatting";
 import { getAuthErrorMessage } from "@/lib/auth-error-message";
 import {
   isOAuthSignUpMissingRequirements,
@@ -173,6 +174,46 @@ export default function SignUpScreen() {
         password === confirmPassword)) &&
     (!oauthNeedsLegal || acceptedTerms) &&
     !busy;
+  const passwordRequirementHint = `الحد الأدنى لطول كلمة المرور: ${arabicCountPhrase(
+    requirements.passwordMinLength,
+    {
+      one: "حرف واحد",
+      two: "حرفان",
+      few: "أحرف",
+      many: "حرفًا",
+    },
+  )}.`;
+  const hasStartedEntry = Boolean(
+    username.trim() ||
+    emailAddress.trim() ||
+    phoneNumber.trim() ||
+    password ||
+    confirmPassword ||
+    acceptedTerms,
+  );
+  const createButtonHint = (() => {
+    if (busy || canCreate || !hasStartedEntry || nameError) return null;
+    if (!username.trim()) return `أدخل ${nameCopy.label} للمتابعة.`;
+    if (!emailAddress.trim()) return "أدخل البريد الإلكتروني للمتابعة.";
+    if (requirements.phoneNumberRequired && !phoneNumber.trim()) {
+      return "أدخل رقم الهاتف للمتابعة.";
+    }
+    // The password hint under the field already explains this requirement.
+    if (password.length < requirements.passwordMinLength) return null;
+    if (!confirmPassword.trim()) {
+      return "أعد إدخال كلمة المرور للتأكد من تطابقها.";
+    }
+    // The inline mismatch message is more useful than repeating it by the CTA.
+    if (passwordMismatch) return null;
+    if (!acceptedTerms) {
+      return "وافق على الشروط وسياسة الخصوصية لتفعيل زر إنشاء الحساب.";
+    }
+    return null;
+  })();
+  const oauthCompletionHint =
+    oauthIncomplete && !busy && !canCompleteOAuth
+      ? "أكمل الحقول المطلوبة أعلاه لتفعيل زر إكمال الحساب."
+      : null;
 
   // `theme.controlBorder`, not `theme.border`: see the note in
   // use-sign-in-flow.ts — 3.39:1 vs 1.34:1 for a non-text control outline.
@@ -183,6 +224,7 @@ export default function SignUpScreen() {
       backgroundColor: theme.inputSurface,
     },
     focusedField === field && authStyles.inputFocused,
+    focusedField === field && { shadowColor: theme.primary },
   ];
   const inputFocusProps = (field: string) => ({
     onFocus: () => setFocusedField(field),
@@ -667,6 +709,7 @@ export default function SignUpScreen() {
   return (
     <AuthFrame
       mode="sign-up"
+      showBrandMark={false}
       title={
         verificationSent
           ? "تأكيد البريد الإلكتروني"
@@ -679,7 +722,7 @@ export default function SignUpScreen() {
           ? "أرسلنا رمز التحقق إلى البريد التالي."
           : oauthIncomplete
             ? "تم التحقق من حسابك بنجاح. أكمل البيانات المتبقية للمتابعة."
-            : "ابدأ رحلتك نحو إدارة وسائل التواصل الاجتماعي بذكاء واحترافية"
+            : "أنشئ حسابك لإدارة محتوى قنواتك وطلباتك من مكان واحد."
       }
     >
       <View style={[authStyles.card, styles.panel]}>
@@ -796,7 +839,7 @@ export default function SignUpScreen() {
                   style={[
                     authStyles.secondaryButton,
                     {
-                      borderColor: theme.border,
+                      borderColor: theme.controlBorder,
                       backgroundColor: resendDisabled
                         ? theme.disabled
                         : theme.card,
@@ -1036,6 +1079,11 @@ export default function SignUpScreen() {
                     size={18}
                   />
                 </View>
+                <Text
+                  style={[authStyles.hint, { color: theme.mutedForeground }]}
+                >
+                  {passwordRequirementHint}
+                </Text>
                 <Text style={[authStyles.label, { color: theme.foreground }]}>
                   إعادة إدخال كلمة المرور
                 </Text>
@@ -1043,7 +1091,9 @@ export default function SignUpScreen() {
                   style={[
                     ...inputRowStyle(
                       "oauth-confirm-password",
-                      passwordMismatch ? theme.destructive : theme.border,
+                      passwordMismatch
+                        ? theme.destructive
+                        : theme.controlBorder,
                     ),
                   ]}
                 >
@@ -1087,9 +1137,25 @@ export default function SignUpScreen() {
             <View nativeID="clerk-captcha" />
 
             {errorMessage ? <AuthAlert message={errorMessage} /> : null}
+            {oauthCompletionHint ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  authStyles.hint,
+                  { color: theme.mutedForeground, textAlign: "center" },
+                ]}
+              >
+                {oauthCompletionHint}
+              </Text>
+            ) : null}
 
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{
+                disabled: !canCompleteOAuth,
+                busy: loading,
+              }}
+              accessibilityHint={oauthCompletionHint ?? undefined}
               testID="sign-up-complete-oauth"
               onPress={() => void completeOAuthSignUp()}
               disabled={!canCompleteOAuth}
@@ -1149,7 +1215,7 @@ export default function SignUpScreen() {
               style={[
                 ...inputRowStyle(
                   "username",
-                  nameError ? theme.destructive : theme.border,
+                  nameError ? theme.destructive : theme.controlBorder,
                 ),
               ]}
             >
@@ -1260,6 +1326,9 @@ export default function SignUpScreen() {
                 size={18}
               />
             </View>
+            <Text style={[authStyles.hint, { color: theme.mutedForeground }]}>
+              {passwordRequirementHint}
+            </Text>
 
             <Text style={[authStyles.label, { color: theme.foreground }]}>
               إعادة إدخال كلمة المرور
@@ -1268,7 +1337,7 @@ export default function SignUpScreen() {
               style={[
                 ...inputRowStyle(
                   "confirm-password",
-                  passwordMismatch ? theme.destructive : theme.border,
+                  passwordMismatch ? theme.destructive : theme.controlBorder,
                 ),
               ]}
             >
@@ -1310,9 +1379,25 @@ export default function SignUpScreen() {
             <View nativeID="clerk-captcha" />
 
             {errorMessage ? <AuthAlert message={errorMessage} /> : null}
+            {createButtonHint ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  authStyles.hint,
+                  { color: theme.mutedForeground, textAlign: "center" },
+                ]}
+              >
+                {createButtonHint}
+              </Text>
+            ) : null}
 
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: !canCreate, busy: loading }}
+              accessibilityHint={
+                createButtonHint ??
+                "ينشئ حسابك ويرسل رمز تأكيد إلى بريدك الإلكتروني."
+              }
               testID="sign-up-submit"
               onPress={startSignUp}
               disabled={!canCreate}
@@ -1369,7 +1454,7 @@ export default function SignUpScreen() {
                   authStyles.secondaryButton,
                   styles.socialButton,
                   {
-                    borderColor: theme.border,
+                    borderColor: theme.controlBorder,
                     backgroundColor:
                       busy && socialLoading !== "facebook"
                         ? theme.disabled
@@ -1405,7 +1490,7 @@ export default function SignUpScreen() {
                   authStyles.secondaryButton,
                   styles.socialButton,
                   {
-                    borderColor: theme.border,
+                    borderColor: theme.controlBorder,
                     backgroundColor:
                       busy && socialLoading !== "google"
                         ? theme.disabled

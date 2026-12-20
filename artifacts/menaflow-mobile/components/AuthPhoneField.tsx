@@ -73,6 +73,7 @@ export function AuthPhoneField({
             backgroundColor: theme.inputSurface,
           },
           focused && authStyles.inputFocused,
+          focused && { shadowColor: theme.primary },
         ]}
       >
         <Pressable

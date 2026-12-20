@@ -197,7 +197,11 @@ function AuthenticatedSettingsScreen() {
           signOut,
           unregisterDeviceForPush,
         );
-        router.replace("/(auth)/sign-in");
+        // Let the authenticated Stack.Protected guard route to sign-in once
+        // Clerk's isSignedIn state has settled. Navigating manually here can
+        // race that state update: the signed-out auth guard still sees the old
+        // signed-in value, redirects to `/`, and the root route then renders the
+        // landing page as soon as Clerk reports signed out.
       }}
     />
   );
