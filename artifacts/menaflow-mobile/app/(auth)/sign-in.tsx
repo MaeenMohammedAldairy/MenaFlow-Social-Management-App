@@ -113,12 +113,7 @@ export default function SignInScreen() {
   };
 
   return (
-    <AuthFrame
-      mode="sign-in"
-      title={title}
-      subtitle={subtitle}
-      hero={!requiresSecondFactor && !resetStep}
-    >
+    <AuthFrame mode="sign-in" title={title} subtitle={subtitle}>
       <View style={[authStyles.card, styles.panel]}>
         {/*
           One mount for the whole card, outside the three branches below.
