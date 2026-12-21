@@ -505,10 +505,184 @@ test("normalizes Arabic-Indic price digits and refuses unsupported evidence", ()
     candidates: [candidate],
   } = normalizeProductExtractionResponse(JSON.stringify(payload), [source]);
   assert.equal(candidate.data.price, "125");
-  assert.equal(candidate.data.description, null);
+  // The invented whole-ad quote is still refused as evidence (and keeps the
+  // candidate incomplete), but the description's own verbatim sentence is
+  // now grounded against the source directly instead of being discarded
+  // together with the failed quote.
+  assert.equal(candidate.data.description, "حقيبة سفر كبيرة");
   assert.equal(candidate.evidence.description, null);
   assert.equal(candidate.confidence.description, 0);
   assert.equal(candidate.complete, false);
+});
+
+const descriptiveAd = [
+  "جهاز عرض ضوء المجرة يجمع بين عرض نجمي ومصباح ليلي.",
+  "السعر 4750 ريال.",
+  "يحتوي على مكبر صوت بلوتوث مدمج.",
+  "للطلب واتساب 7701234567",
+].join("\n");
+const descriptiveSource = { ...source, id: "ad-1", text: descriptiveAd };
+
+function adPayload(dataOverrides = {}, evidenceOverrides = {}) {
+  return {
+    nonProductMessageIds: [],
+    products: [
+      {
+        sourceMessageIds: ["ad-1"],
+        data: {
+          name: "جهاز عرض ضوء المجرة",
+          sku: null,
+          aliases: [],
+          description: null,
+          price: "4750",
+          currency: "ريال",
+          availability: null,
+          ...dataOverrides,
+        },
+        evidence: {
+          name: "جهاز عرض ضوء المجرة",
+          aliases: null,
+          description: null,
+          price: "السعر 4750 ريال.",
+          currency: "ريال",
+          availability: null,
+          ...evidenceOverrides,
+        },
+        confidence: {
+          name: 0.95,
+          aliases: 0,
+          description: 0.8,
+          price: 0.95,
+          currency: 0.8,
+          availability: 0,
+        },
+      },
+    ],
+  };
+}
+
+test("a grounded description survives a summarised whole-ad quote", () => {
+  const payload = adPayload(
+    {
+      description:
+        "جهاز عرض ضوء المجرة يجمع بين عرض نجمي ومصباح ليلي. يحتوي على مكبر صوت بلوتوث مدمج.",
+    },
+    // The model summarised instead of quoting the offer verbatim, so this
+    // evidence quote is refused — the description's own sentences are still
+    // checked against the source and stand on their own.
+    { description: "جهاز عرض نجمي مع مكبر بلوتوث، 4750 ريال" },
+  );
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(payload), [
+    descriptiveSource,
+  ]);
+  assert.equal(
+    candidate.data.description,
+    "جهاز عرض ضوء المجرة يجمع بين عرض نجمي ومصباح ليلي. يحتوي على مكبر صوت بلوتوث مدمج.",
+  );
+  assert.equal(candidate.evidence.description, null);
+  assert.equal(candidate.complete, false);
+});
+
+test("a paraphrased description falls back to the merchant's own sentences", () => {
+  const payload = adPayload(
+    { description: "جهاز مذهل يعرض النجوم ويحتوي على مكبر صوت رائع" },
+    { description: descriptiveAd },
+  );
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(payload), [
+    descriptiveSource,
+  ]);
+  // Every model sentence was rewritten, so the deterministic fallback
+  // supplies the source sentences minus the price and contact lines.
+  assert.match(candidate.data.description, /عرض نجمي ومصباح ليلي/);
+  assert.match(candidate.data.description, /مكبر صوت بلوتوث مدمج/);
+  assert.doesNotMatch(candidate.data.description, /4750|7701234567/);
+  assert.equal(candidate.data.originalDescription, descriptiveAd);
+});
+
+test("the deterministic fallback also covers a missing model description", () => {
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(adPayload()), [
+    descriptiveSource,
+  ]);
+  assert.match(candidate.data.description, /مكبر صوت بلوتوث مدمج/);
+  assert.doesNotMatch(candidate.data.description, /4750|7701234567/);
+  assert.equal(candidate.data.originalDescription, descriptiveAd);
+});
+
+test("the fallback never borrows sentences across products sharing a message", () => {
+  const sharedText = [
+    "حقيبة سفر كبيرة بجيوب متعددة.",
+    "السعر ١٢٥ ريال.",
+    "معطف صوف فاخر.",
+    "السعر ٣٠٠ ريال.",
+  ].join("\n");
+  const sharedSource = { ...source, id: "shared-1", text: sharedText };
+  const payload = extraction({
+    data: { description: null, availability: "in_stock" },
+    evidence: { description: null },
+  });
+  payload.products[0].sourceMessageIds = ["shared-1"];
+  const second = {
+    ...payload.products[0],
+    data: {
+      name: "معطف صوف",
+      sku: null,
+      aliases: [],
+      description: null,
+      price: null,
+      currency: null,
+      availability: null,
+    },
+    evidence: {
+      name: "معطف صوف",
+      aliases: null,
+      description: null,
+      price: null,
+      currency: null,
+      availability: null,
+    },
+    evidence_spans: {},
+  };
+  const start = sharedText.indexOf("معطف صوف");
+  second.evidence_spans = {
+    name: {
+      source_id: "shared-1",
+      start,
+      end: start + "معطف صوف".length,
+    },
+  };
+  payload.products.push(second);
+  const { candidates } = normalizeProductExtractionResponse(
+    JSON.stringify(payload),
+    [sharedSource],
+  );
+  assert.equal(candidates.length, 2);
+  // Without the sole-claimant gate both would inherit each other's sentences.
+  assert.equal(candidates[0].data.description, null);
+  assert.equal(candidates[1].data.description, null);
+});
+
+test("the fallback does not resurrect a ghost candidate with no other signal", () => {
+  const payload = adPayload(
+    { name: "منتج وهمي لا وجود له", price: "999", description: null },
+    {
+      name: "نص مختلق تماماً",
+      price: "٩٩٩ ريال",
+      description: null,
+    },
+  );
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(payload), [
+    descriptiveSource,
+  ]);
+  assert.equal(candidate.classification, "not_product");
+  assert.equal(candidate.data.description, null);
 });
 
 test("marks missing or low-confidence fields for review", () => {

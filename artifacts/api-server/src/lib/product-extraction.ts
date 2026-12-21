@@ -274,6 +274,46 @@ function groundedCleanedDescription(
   return sentences.length ? sentences.join(" ") : null;
 }
 
+/**
+ * Deterministic description safety net, built from the merchant's own
+ * sentences when the model supplied nothing grounded: price sentences and
+ * contact-number sentences are dropped, formatting markers stripped, and a
+ * sentence that merely repeats the product name is not repeated as its own
+ * description. Every kept sentence is the merchant's text verbatim, so the
+ * fallback can never invent product facts — it can only stop losing them.
+ * Callers gate it to candidates that already carry a name/SKU/price signal
+ * and are the sole claimant of their sources, so it enriches a real
+ * candidate instead of rescuing a ghost card or borrowing a neighbouring
+ * product's sentences from a shared message.
+ */
+function deterministicDescriptionFromSource(
+  sourceText: string,
+  name: string | null,
+): string | null {
+  const normalizedName = name ? normalizeForGrounding(name) : "";
+  const kept: string[] = [];
+  let totalLength = 0;
+  for (const rawSentence of sourceText.split(SENTENCE_BOUNDARY)) {
+    const sentence = stripFormattingMarkers(rawSentence.trim())
+      .replace(SENTENCE_EDGE, "")
+      .trim();
+    if (sentence.length < 2 || !/\p{L}/u.test(sentence)) continue;
+    if (findPriceMentions(sentence).length > 0) continue;
+    // A run of 7+ digits is a phone/contact number, not product copy.
+    if (/\d{7,}/.test(toLatinDigits(sentence))) continue;
+    if (
+      normalizedName &&
+      normalizeForGrounding(sentence) === normalizedName
+    ) {
+      continue;
+    }
+    if (totalLength + sentence.length > 3000) break;
+    kept.push(sentence);
+    totalLength += sentence.length;
+  }
+  return kept.length ? kept.join(" ") : null;
+}
+
 const PLAIN_AMOUNT = /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/;
 
 /**
@@ -580,6 +620,15 @@ export function normalizeProductExtractionResponse(
       : [];
     return new Set(ids);
   });
+  // How many candidates claim each source id. The deterministic description
+  // fallback may only run for a sole claimant: with several products sharing
+  // one message it would happily copy a neighbour's sentences.
+  const candidateCountBySourceId = new Map<string, number>();
+  for (const ids of explicitProductSourceIdsByIndex) {
+    for (const id of ids) {
+      candidateCountBySourceId.set(id, (candidateCountBySourceId.get(id) ?? 0) + 1);
+    }
+  }
   const priorSpans = new Map<string, Array<PriorEvidenceSpan>>();
   const results: ProductExtractionCandidate[] = [];
 
@@ -905,22 +954,37 @@ export function normalizeProductExtractionResponse(
             ),
           ].slice(0, 20)
         : [];
-    // The description the product gets is the cleaned one, sentence by sentence
-    // checked against the merchant's words; the literal offer text stays beside
-    // it as `originalDescription`. A model that wrote nothing grounded falls
-    // back to the quote itself, which is the merchant's own text, and a model
-    // that could not quote the offer at all gets no description: without the
-    // literal text to check it against, its summary is not evidence.
-    const cleanedDescription = evidence.description
-      ? groundedCleanedDescription(
-          extractedString(rawData.description, 3000),
-          sourceText,
-        )
+    // The description the product gets is the cleaned one, sentence by
+    // sentence checked against the merchant's words; the literal offer text
+    // stays beside it as `originalDescription`. The sentence check runs
+    // against the source text directly, so it no longer depends on the
+    // model also quoting the whole offer verbatim into
+    // `evidence.description` — that coupling discarded perfectly grounded
+    // descriptions whenever the model's whole-ad quote was summarised or
+    // skipped a middle line. When the model supplied nothing grounded, a
+    // deterministic fallback keeps the merchant's own non-price,
+    // non-contact sentences — but only for a candidate that already carries
+    // a name/SKU/price signal and solely claims its sources, so it enriches
+    // real candidates instead of rescuing ghost cards or borrowing a
+    // neighbour product's sentences from a shared message. The whole-ad
+    // quote remains the last resort, exactly as a merchant's own text.
+    const cleanedDescription = groundedCleanedDescription(
+      extractedString(rawData.description, 3000),
+      sourceText,
+    );
+    const groundedSku = evidence.sku
+      ? extractedString(rawData.sku, 100)
       : null;
-    const description = cleanedDescription ?? evidence.description ?? null;
+    const fallbackDescription =
+      (name || groundedSku || price.price) &&
+      sourceMessageIds.every((id) => candidateCountBySourceId.get(id) === 1)
+        ? deterministicDescriptionFromSource(sourceText, name)
+        : null;
+    const description =
+      cleanedDescription ?? fallbackDescription ?? evidence.description ?? null;
     const extractedData: ExtractedProductData = {
       name,
-      sku: evidence.sku ? extractedString(rawData.sku, 100) : null,
+      sku: groundedSku,
       aliases,
       description,
       // Kept whenever the number is written in the source, even when the model
@@ -939,6 +1003,15 @@ export function normalizeProductExtractionResponse(
       evidence.sku &&
       groundingContains(evidence.sku, extractedData.sku)
         ? extractedData.sku
+        : null;
+    // The literal offer text kept beside a cleaned/fallback description for
+    // the review card's "show original" toggle: the model's validated
+    // whole-ad quote when it has one, otherwise the source text itself.
+    const literalOfferText =
+      evidence.description ?? sourceText.trim().slice(0, 3000);
+    const originalDescription =
+      description && literalOfferText && description !== literalOfferText
+        ? literalOfferText
         : null;
     const data: ExtractedProductData = {
       ...extractedData,
@@ -967,11 +1040,7 @@ export function normalizeProductExtractionResponse(
       ...(name && evidence.name && name !== evidence.name
         ? { originalName: evidence.name }
         : {}),
-      ...(cleanedDescription &&
-      evidence.description &&
-      cleanedDescription !== evidence.description
-        ? { originalDescription: evidence.description }
-        : {}),
+      ...(originalDescription ? { originalDescription } : {}),
     };
     const sourceTextsById = new Map(
       sourceMessageIds.map((id) => [id, sourceById.get(id)?.text ?? ""]),
