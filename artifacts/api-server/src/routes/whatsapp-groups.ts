@@ -1,6 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { Router, type IRouter } from "express";
-import { db, menaWhatsAppConnections, menaWhatsAppGroupSelections } from "@workspace/db";
+import {
+  db,
+  menaWhatsAppConnections,
+  menaWhatsAppGroupSelections,
+} from "@workspace/db";
 import { requireOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 import {
@@ -8,11 +12,11 @@ import {
   normalizeEvolutionGroups,
   type WhatsAppGroup,
 } from "../lib/whatsapp-groups";
+import { EvolutionApiError, evolutionRequest } from "../lib/whatsapp-evolution";
 import {
-  EvolutionApiError,
-  evolutionRequest,
-} from "../lib/whatsapp-evolution";
-import { reconcileWhatsAppGroupDirectory } from "../lib/whatsapp-group-identity";
+  loadWhatsAppGroupTrustStatuses,
+  reconcileWhatsAppGroupDirectory,
+} from "../lib/whatsapp-group-identity";
 import { evolutionErrorResponse } from "./whatsapp-route-errors";
 import { logger } from "../lib/logger.ts";
 
@@ -24,7 +28,8 @@ export async function connectedWhatsAppForWorkspace(workspaceId: string) {
     .from(menaWhatsAppConnections)
     .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
     .limit(1);
-  if (!connection) throw new EvolutionApiError(404, "WHATSAPP_CONNECTION_NOT_FOUND");
+  if (!connection)
+    throw new EvolutionApiError(404, "WHATSAPP_CONNECTION_NOT_FOUND");
   if (connection.status !== "connected") {
     throw new EvolutionApiError(409, "WHATSAPP_CONNECTION_NOT_OPEN");
   }
@@ -66,7 +71,10 @@ export async function freshWhatsAppGroups(
       },
       "WhatsApp group directory fetch failed",
     );
-    if (error instanceof Error && error.message === "EVOLUTION_API_INVALID_GROUPS_RESPONSE") {
+    if (
+      error instanceof Error &&
+      error.message === "EVOLUTION_API_INVALID_GROUPS_RESPONSE"
+    ) {
       throw new EvolutionApiError(502, error.message);
     }
     throw error;
@@ -98,7 +106,10 @@ router.get("/social/whatsapp/groups", requireWorkspace, async (req, res) => {
         .where(
           and(
             eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
-            eq(menaWhatsAppGroupSelections.instanceName, connection.instanceName),
+            eq(
+              menaWhatsAppGroupSelections.instanceName,
+              connection.instanceName,
+            ),
             eq(menaWhatsAppGroupSelections.selected, true),
           ),
         );
@@ -118,19 +129,28 @@ router.get("/social/whatsapp/groups", requireWorkspace, async (req, res) => {
       groups,
     );
     const selectedJids = new Set(
-      selections.flatMap(({ groupJid }) => groupJid ? [groupJid] : []),
+      selections.flatMap(({ groupJid }) => (groupJid ? [groupJid] : [])),
     );
     const selectedGroupIdsByJid = new Map(
       selections.flatMap(({ groupId, groupJid }) =>
         groupId && groupJid ? [[groupJid, groupId] as const] : [],
       ),
     );
+    // M1 trust tri-state surfaced per group (دليل الواجهة): the merchant can see
+    // why a group is discovered, verified, or rejected. Feature-detected — a
+    // pre-M1 schema simply omits the fields.
+    const trustByJid = await loadWhatsAppGroupTrustStatuses({
+      workspaceId,
+      instanceName: connection.instanceName,
+      groupJids: groups.map((group) => group.groupJid),
+    });
     const responseGroups = groups.map((group) => {
       const groupId = selectedGroupIdsByJid.get(group.groupJid);
       return {
         ...group,
         ...(groupId ? { groupId } : {}),
         selected: selectedJids.has(group.groupJid),
+        ...(trustByJid.get(group.groupJid) ?? {}),
       };
     });
 

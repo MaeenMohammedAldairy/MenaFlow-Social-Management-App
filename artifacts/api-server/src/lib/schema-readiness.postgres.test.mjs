@@ -192,6 +192,9 @@ test(
         // Stage 3 H4-a Contract: drops the five legacy owner-scoped unique
         // indexes retained during Expand once workspace-scoped replacements exist.
         "20261216000400_whatsapp_drop_legacy_owner_unique_indexes.sql",
+        // M1 group trust tri-state (B1a): status lifecycle columns, the
+        // transition audit table, and the grandfathering update.
+        "20261217120000_whatsapp_group_status_tristate.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

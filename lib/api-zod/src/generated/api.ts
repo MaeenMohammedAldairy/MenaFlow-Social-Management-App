@@ -574,7 +574,11 @@ export const GetWhatsAppGroupsResponse = zod.object({
   "name": zod.string(),
   "communityParentJid": zod.string().optional(),
   "selected": zod.boolean(),
-  "verifiedAt": zod.string().datetime({"offset":true}).optional()
+  "verifiedAt": zod.string().datetime({"offset":true}).optional(),
+  "status": zod.enum(['discovered', 'verified', 'rejected']).optional().describe('Directory trust tri-state (M1). Omitted when the schema predates the tri-state.'),
+  "statusReason": zod.string().nullish().describe('Why the last trust transition happened (merchant-visible).'),
+  "statusChangedAt": zod.string().datetime({"offset":true}).nullish(),
+  "statusChangedBy": zod.string().nullish().describe('Who moved the group (user:<id>, system:webhook, …).')
 }))
 })
 

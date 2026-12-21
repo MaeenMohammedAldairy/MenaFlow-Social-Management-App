@@ -51,7 +51,13 @@ import {
   buildInitialWhatsAppProductExtractionJobValues,
   resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
+  resolveWhatsAppWindowSettledGate,
 } from "./whatsapp-product-bundle-settle.ts";
+import {
+  resolveExtractionJobAgeHorizonMs,
+  resolveExtractionMaxBatch,
+  resolveExtractionRescheduleBounds,
+} from "./whatsapp-extraction-rate-limits.ts";
 import {
   expandFoldedAlbumCandidates,
   prepareAlbumFoldedSources,
@@ -79,6 +85,7 @@ import {
   FRESH_WORK_JOB_STATUS,
 } from "./product-extraction-lifecycle.ts";
 import {
+  automationSafeAvailability,
   detectGroupDisagreement,
   extractWhatsAppProductCandidates,
   generatedProductSku,
@@ -183,7 +190,15 @@ export {
   waitingMediaSweepLimit,
 };
 
-function extractionProductInput(candidate: ProductExtractionCandidate) {
+/**
+ * The availability a product row may carry without a merchant's word — see
+ * `automationSafeAvailability` in product-extraction.ts: «لا نقص مخزون وهمي»,
+ * only a person or the tracked-stock math may say `out_of_stock`. The extracted
+ * claim stays on the suggestion as evidence and on the review card as a
+ * question; the auto-created product row answers «unknown» until answered.
+ */
+
+export function extractionProductInput(candidate: ProductExtractionCandidate) {
   // A price without a currency cannot be a product: the catalog checks it. The
   // number is still on the suggestion, with the merchant's words for it.
   const hasVerifiedPricePair = Boolean(
@@ -209,8 +224,7 @@ function extractionProductInput(candidate: ProductExtractionCandidate) {
     features: sanitizeJsonbValue(candidate.facts.features),
     specifications: sanitizeJsonbValue(candidate.facts.specifications),
     accessories: sanitizeJsonbValue(candidate.facts.accessories),
-    availability: (candidate.data.availability ??
-      "unknown") as ProductAvailability,
+    availability: automationSafeAvailability(candidate.data.availability),
     status: "draft" as const,
   };
 }
@@ -218,16 +232,22 @@ function extractionProductInput(candidate: ProductExtractionCandidate) {
 // Association decisions wake `waiting_association` jobs immediately. Back off
 // the timed safety-net re-check as a job ages so unresolved history conflicts
 // do not churn claim/defer writes every hour (or minute) indefinitely.
+// The aged ladder is B6a (approved decision #4): gaps stay within the
+// reschedule bounds (≤6-24h) and reach the maximum at the job-age horizon
+// (72h) — both preliminary values behind feature flags.
+const RESCHEDULE_MIN_AGE_MS = 24 * 60 * 60_000;
+
 export function waitingAssociationNextRunAt(
   createdAt: Date | null | undefined,
   nowMs = Date.now(),
 ): Date {
   const ageMs = createdAt ? Math.max(0, nowMs - createdAt.getTime()) : 0;
+  const { minMs, maxMs } = resolveExtractionRescheduleBounds();
   const delayMs =
-    ageMs >= 72 * 60 * 60_000
-      ? 24 * 60 * 60_000
-      : ageMs >= 24 * 60 * 60_000
-        ? 6 * 60 * 60_000
+    ageMs >= resolveExtractionJobAgeHorizonMs()
+      ? maxMs
+      : ageMs >= RESCHEDULE_MIN_AGE_MS
+        ? minMs
         : 60 * 60_000;
   return new Date(nowMs + delayMs);
 }
@@ -1410,14 +1430,26 @@ export async function processProductExtractionJob(
         .limit(1)
     : [];
   for (const sourceMessage of manualLinking ? [] : sourceMessages) {
+    // B5 — `window_settled` (approved decision #3): the wait for a companion
+    // half has a settlement horizon (90 minutes by default, configurable).
+    // Its end is a review card — never an automatic link: the half is read on
+    // its own (filing a review suggestion) and any later pairing is the
+    // merchant's call forever. The park below may never cross the horizon.
+    const settleGate = resolveWhatsAppWindowSettledGate({
+      oldestArrivedAt: sourceMessage.createdAt,
+    });
+    if (settleGate.settled) continue;
     if (!(await hasUnresolvedAssociation(sourceMessage, confirmedMembers)))
       continue;
+    const backoffAt = waitingAssociationNextRunAt(job.createdAt);
     await updateJob(job, {
       status: "waiting_association",
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
       lastError: "WHATSAPP_CONTENT_ASSOCIATION_REQUIRES_REVIEW",
-      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
+      nextRunAt: new Date(
+        Math.min(backoffAt.getTime(), settleGate.settleAt.getTime()),
+      ),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
@@ -2878,6 +2910,103 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
   }
 }
 
+/**
+ * M1 claim gate (B1b / S8): a job whose message belongs to a group that is not
+ * `verified` must never reach the model — defense in depth behind the enqueue
+ * gate, and the line that stops jobs enqueued before a group was rejected (or
+ * un-verified) from spending AI budget. Feature-detected (table + column) so a
+ * worker on a pre-M1 schema claims exactly as before, matching the rolling-
+ * deploy posture of the enqueue gate.
+ */
+async function whatsappGroupTrustClaimGate(): Promise<ReturnType<typeof sql> | null> {
+  const probe = await db.execute(sql`
+    SELECT (to_regclass('mena_whatsapp_group_jids') IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'mena_whatsapp_group_jids'
+          AND column_name = 'status'
+      )) AS active
+  `);
+  const probeRows =
+    (probe as unknown as { rows?: Array<{ active: boolean }> }).rows ?? [];
+  if (!probeRows[0]?.active) return null;
+  return sql`NOT EXISTS (
+      SELECT 1 FROM mena_whatsapp_messages m
+      INNER JOIN mena_whatsapp_group_jids g
+        ON g.workspace_id = m.workspace_id
+       AND g.instance_name = m.instance_name
+       AND g.group_id = m.group_id
+      WHERE m.id = ${whatsappProductExtractionJobs.messageId}
+        AND g.status <> 'verified'
+    )`;
+}
+
+/**
+ * Claim due extraction jobs (at most five) under FOR UPDATE SKIP LOCKED and
+ * flip them to `processing`. Split out of `processWhatsAppProductExtractionQueue`
+ * so the claim boundary — including the M1 trust gate — is testable without
+ * invoking the model.
+ */
+export async function claimNextWhatsAppProductExtractionJobs(input?: {
+  now?: Date;
+}): Promise<Array<typeof whatsappProductExtractionJobs.$inferSelect>> {
+  const now = input?.now ?? new Date();
+  const trustGate = await whatsappGroupTrustClaimGate();
+  return db.transaction(async (transaction) => {
+    const pending = await transaction
+      .select()
+      .from(whatsappProductExtractionJobs)
+      .where(
+        and(
+          // `pending`, and every state that parks itself with a promise to look
+          // again: a job that wrote `next_run_at = now + 60s` into
+          // `waiting_media` was, until this line, unreadable by anything. The
+          // list is imported from the lifecycle module so a state cannot be
+          // added without deciding, here, who reads it.
+          inArray(whatsappProductExtractionJobs.status, [
+            ...CLAIMABLE_JOB_STATUSES,
+          ]),
+          lte(whatsappProductExtractionJobs.nextRunAt, now),
+          ...(trustGate ? [trustGate] : []),
+        ),
+      )
+      .orderBy(
+        // Fresh work before a re-check. A waiting job is by definition older
+        // than anything pending, and the claim batch (B6a: 20 by default,
+        // feature-flagged) is the whole concurrency ceiling of this pipeline:
+        // reclaimed purely by age, the thirteen parked jobs of
+        // 2026-11-27 would spend every pass re-deciding themselves and a
+        // merchant's new message would wait behind them forever.
+        asc(
+          sql`case when ${whatsappProductExtractionJobs.status} = ${FRESH_WORK_JOB_STATUS} then 0 else 1 end`,
+        ),
+        asc(whatsappProductExtractionJobs.createdAt),
+      )
+      .limit(resolveExtractionMaxBatch())
+      .for("update", { skipLocked: true });
+    if (pending.length === 0) return [];
+    const claimedAt = new Date();
+    return transaction
+      .update(whatsappProductExtractionJobs)
+      .set({
+        status: "processing",
+        claimToken: randomUUID(),
+        deadLetterAt: null,
+        attempts: sql`${whatsappProductExtractionJobs.attempts} + 1`,
+        lastAttemptAt: claimedAt,
+        updatedAt: claimedAt,
+      })
+      .where(
+        inArray(
+          whatsappProductExtractionJobs.id,
+          pending.map((job) => job.id),
+        ),
+      )
+      .returning();
+  });
+}
+
 let productQueueRunning = false;
 
 export async function processWhatsAppProductExtractionQueue(): Promise<number> {
@@ -2906,56 +3035,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
           lt(whatsappProductExtractionJobs.updatedAt, staleBefore),
         ),
       );
-    const jobs = await db.transaction(async (transaction) => {
-      const pending = await transaction
-        .select()
-        .from(whatsappProductExtractionJobs)
-        .where(
-          and(
-            // `pending`, and every state that parks itself with a promise to look
-            // again: a job that wrote `next_run_at = now + 60s` into
-            // `waiting_media` was, until this line, unreadable by anything. The
-            // list is imported from the lifecycle module so a state cannot be
-            // added without deciding, here, who reads it.
-            inArray(whatsappProductExtractionJobs.status, [
-              ...CLAIMABLE_JOB_STATUSES,
-            ]),
-            lte(whatsappProductExtractionJobs.nextRunAt, new Date()),
-          ),
-        )
-        .orderBy(
-          // Fresh work before a re-check. A waiting job is by definition older
-          // than anything pending, and `limit(3)` is the whole throughput of this
-          // pipeline: reclaimed purely by age, the thirteen parked jobs of
-          // 2026-11-27 would spend every pass re-deciding themselves and a
-          // merchant's new message would wait behind them forever.
-          asc(
-            sql`case when ${whatsappProductExtractionJobs.status} = ${FRESH_WORK_JOB_STATUS} then 0 else 1 end`,
-          ),
-          asc(whatsappProductExtractionJobs.createdAt),
-        )
-        .limit(5)
-        .for("update", { skipLocked: true });
-      if (pending.length === 0) return [];
-      const claimedAt = new Date();
-      return transaction
-        .update(whatsappProductExtractionJobs)
-        .set({
-          status: "processing",
-          claimToken: randomUUID(),
-          deadLetterAt: null,
-          attempts: sql`${whatsappProductExtractionJobs.attempts} + 1`,
-          lastAttemptAt: claimedAt,
-          updatedAt: claimedAt,
-        })
-        .where(
-          inArray(
-            whatsappProductExtractionJobs.id,
-            pending.map((job) => job.id),
-          ),
-        )
-        .returning();
-    });
+    const jobs = await claimNextWhatsAppProductExtractionJobs();
 
     await Promise.allSettled(
       jobs.map(async (job) => {

@@ -115,17 +115,27 @@ export function WhatsAppGroupsManagerModal({
   // Merge directory groups + currently saved groups so saved items remain visible
   // even while the directory is refreshing or if a saved group is temporarily absent.
   const allGroups = useMemo(() => {
-    const byJid = new Map<string, { groupJid: string; name: string }>();
+    type GroupRow = {
+      groupJid: string;
+      name: string;
+      status?: "discovered" | "verified" | "rejected";
+      statusReason?: string | null;
+    };
+    const byJid = new Map<string, GroupRow>();
     for (const group of savedGroups) {
       byJid.set(group.groupJid, {
         groupJid: group.groupJid,
         name: group.name || group.groupJid,
+        ...(group.status ? { status: group.status } : {}),
+        ...(group.statusReason ? { statusReason: group.statusReason } : {}),
       });
     }
     for (const group of directoryData?.groups ?? []) {
       byJid.set(group.groupJid, {
         groupJid: group.groupJid,
         name: group.name || group.groupJid,
+        ...(group.status ? { status: group.status } : {}),
+        ...(group.statusReason ? { statusReason: group.statusReason } : {}),
       });
     }
     const list = [...byJid.values()];
@@ -719,6 +729,41 @@ export function WhatsAppGroupsManagerModal({
                           </Text>
                         </View>
                       ) : null}
+                      {group.status ? (
+                        <View
+                          style={[
+                            styles.deltaBadge,
+                            {
+                              backgroundColor:
+                                group.status === "verified"
+                                  ? colors.accent
+                                  : group.status === "rejected"
+                                    ? colors.destructiveSoft
+                                    : colors.secondary,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.deltaBadgeText,
+                              {
+                                color:
+                                  group.status === "verified"
+                                    ? colors.accentForeground
+                                    : group.status === "rejected"
+                                      ? colors.destructive
+                                      : colors.mutedForeground,
+                              },
+                            ]}
+                          >
+                            {group.status === "verified"
+                              ? "موثّقة"
+                              : group.status === "rejected"
+                                ? "مرفوضة"
+                                : "مكتشفة"}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
                     {isPendingRemoval ? (
                       <Text
@@ -728,6 +773,16 @@ export function WhatsAppGroupsManagerModal({
                         ]}
                       >
                         ستبقى الرسائل المستوردة سابقًا محفوظة دون حذف.
+                      </Text>
+                    ) : null}
+                    {group.statusReason ? (
+                      <Text
+                        style={[
+                          styles.removalHint,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
+                        {group.statusReason}
                       </Text>
                     ) : null}
                   </View>

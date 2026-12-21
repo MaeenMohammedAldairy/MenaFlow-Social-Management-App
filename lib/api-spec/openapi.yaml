@@ -8179,6 +8179,24 @@ components:
         verifiedAt:
           type: string
           format: date-time
+        status:
+          type: string
+          enum: [discovered, verified, rejected]
+          description: >-
+            Directory trust tri-state (M1). Omitted when the schema predates the
+            tri-state.
+        statusReason:
+          type: string
+          nullable: true
+          description: Why the last trust transition happened (merchant-visible).
+        statusChangedAt:
+          type: string
+          format: date-time
+          nullable: true
+        statusChangedBy:
+          type: string
+          nullable: true
+          description: Who moved the group (user:<id>, system:webhook, …).
       required: [groupJid, kind, name, selected]
     WhatsAppGroupsResponse:
       type: object

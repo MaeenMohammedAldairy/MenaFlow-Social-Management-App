@@ -18,6 +18,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// The reprocess endpoint carries the B6a «3 في 15 دقيقة» rate limit (approved
+// decision #4). This file presses reprocess many times to cover its branches,
+// so it opts out of the limit explicitly — the limit itself is pinned in
+// whatsapp-extraction-rate-limits.test.mjs and its load behaviour is measured
+// in whatsapp-extraction-load.postgres.test.mjs.
+process.env.PRODUCT_EXTRACTION_MANUAL_REPROCESS_LIMIT = "1000";
+
 // Bundle the actual routes and isolate auth, DB and the queue. PostgreSQL
 // transaction/worker tests separately exercise the real implementations.
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -175,7 +182,7 @@ const mockedDb = {
 };
 const stubs = {
   "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,or,eq,ne,gt,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>()=>true,asc=()=>{},desc=()=>{},gte=()=>()=>true,notInArray=(field,values)=>row=>!values.includes(field(row));`,
-  "@workspace/db": `const x=globalThis.__productRouteFixture; export const db=x.db; export const {${names.join(",")}}=x.tables;`,
+  "@workspace/db": `const x=globalThis.__productRouteFixture; export const db=x.db; export const pool=x.pool; export const {${names.join(",")}}=x.tables;`,
   "meta-inbox-utils": `export const metaString=x=>typeof x==='string'?x.trim():'';`,
   "product-source-media": `export const resolveWhatsAppSourceMediaIds=async input=>{const x=globalThis.__productRouteFixture; x.sourceInput=input; return x.sources.filter(id=>!input.candidateMediaIds || input.candidateMediaIds.includes(id));};`,
   "product-review-media": `export const existingWorkspaceProductMediaIds=async()=>{const x=globalThis.__productRouteFixture;if(x.uploadError)throw Error("storage unavailable");return new Set(x.uploads);}; export const selectedReviewMedia=(ids,sources,uploads)=>ids.every(id=>sources.includes(id)||uploads.has(id))?[...new Set(ids)]:null;`,

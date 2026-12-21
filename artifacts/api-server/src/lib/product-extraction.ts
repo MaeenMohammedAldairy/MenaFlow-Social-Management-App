@@ -41,7 +41,10 @@ import {
   remapFactSourceIds,
   type ProductFactMap,
 } from "./product-facts.ts";
-import { supportedAvailability, supportedVariantQuote } from "./product-extraction-evidence.ts";
+import {
+  supportedAvailability,
+  supportedVariantQuote,
+} from "./product-extraction-evidence.ts";
 import { PRODUCT_EXTRACTION_PROMPT_VERSION } from "./product-extraction-prompt-version.ts";
 import type { AiImage } from "./ai-image-validation.ts";
 
@@ -233,7 +236,9 @@ function displayNameUsesOnlyTitleWords(
   displayName: string,
   literalTitle: string,
 ): boolean {
-  const titleWords = new Set(nameWords(literalTitle).map(withoutDefiniteArticle));
+  const titleWords = new Set(
+    nameWords(literalTitle).map(withoutDefiniteArticle),
+  );
   const words = nameWords(displayName).map(withoutDefiniteArticle);
   return words.length > 0 && words.every((word) => titleWords.has(word));
 }
@@ -241,7 +246,8 @@ function displayNameUsesOnlyTitleWords(
 /** A sentence ends at a period, an exclamation, a question mark or a line break. */
 const SENTENCE_BOUNDARY = /(?<=[.!?؟])\s+|\n+/u;
 /** Punctuation a sentence is wrapped in, which the merchant rarely wrote. */
-const SENTENCE_EDGE = /^[\s*_~`\-–—:،,.;!?؟()«»"']+|[\s*_~`\-–—:،,.;!?؟()«»"']+$/gu;
+const SENTENCE_EDGE =
+  /^[\s*_~`\-–—:،,.;!?؟()«»"']+|[\s*_~`\-–—:،,.;!?؟()«»"']+$/gu;
 
 /**
  * The cleaned description, keeping only the sentences the merchant actually
@@ -293,7 +299,8 @@ function normalizeVariants(
         ? String(rawPrice)
         : extractedString(rawPrice, 30);
     const normalized = priceText ? normalizedNumber(priceText) : null;
-    const price = normalized && PLAIN_AMOUNT.test(normalized) ? normalized : null;
+    const price =
+      normalized && PLAIN_AMOUNT.test(normalized) ? normalized : null;
     if (!label || !price) continue;
     const mention = mentions.find((candidate) => candidate.value === price);
     if (!mention) continue;
@@ -415,7 +422,11 @@ function computeVerifiedEvidenceSpan(
   const trimmed = quote.trim();
   if (!trimmed) return null;
   const lowerTrimmed = trimmed.toLocaleLowerCase();
-  let firstOverlapping: { sourceId: string; start: number; end: number } | null = null;
+  let firstOverlapping: {
+    sourceId: string;
+    start: number;
+    end: number;
+  } | null = null;
   for (const id of sourceMessageIds) {
     const text = sourceById.get(id)?.text ?? "";
     if (!text) continue;
@@ -424,13 +435,22 @@ function computeVerifiedEvidenceSpan(
       [text, trimmed],
       [lowerText, lowerTrimmed],
     ] as const) {
-      if (haystack.length !== text.length || needle.length !== trimmed.length) continue;
+      if (haystack.length !== text.length || needle.length !== trimmed.length)
+        continue;
       let from = 0;
       while (from <= haystack.length - needle.length) {
         const idx = haystack.indexOf(needle, from);
         if (idx < 0) break;
         const end = idx + trimmed.length;
-        if (!overlapsPriorFieldSpan(id, options?.field, idx, end, options?.priorSpans)) {
+        if (
+          !overlapsPriorFieldSpan(
+            id,
+            options?.field,
+            idx,
+            end,
+            options?.priorSpans,
+          )
+        ) {
           return { sourceId: id, start: idx, end };
         }
         firstOverlapping ??= { sourceId: id, start: idx, end };
@@ -441,10 +461,7 @@ function computeVerifiedEvidenceSpan(
   return firstOverlapping;
 }
 
-function supportedEvidence(
-  quote: unknown,
-  sourceText: string,
-): string | null {
+function supportedEvidence(quote: unknown, sourceText: string): string | null {
   return sourceQuote(quote, sourceText);
 }
 
@@ -499,10 +516,9 @@ export function normalizeProductExtractionResponse(
 } {
   let parsed: unknown;
   try {
-    const normalizedContent = content.trim().replace(
-      /^```(?:json)?\s*([\s\S]*?)\s*```$/i,
-      "$1",
-    );
+    const normalizedContent = content
+      .trim()
+      .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
     parsed = JSON.parse(normalizedContent);
   } catch {
     throw new Error("PRODUCT_EXTRACTION_INVALID_JSON");
@@ -515,7 +531,8 @@ export function normalizeProductExtractionResponse(
     !Array.isArray(root.nonProductMessageIds) ||
     root.nonProductMessageIds.some((id) => typeof id !== "string") ||
     (root.visibleText !== undefined && typeof root.visibleText !== "string") ||
-    (root.visibleTextByImage !== undefined && !Array.isArray(root.visibleTextByImage))
+    (root.visibleTextByImage !== undefined &&
+      !Array.isArray(root.visibleTextByImage))
   ) {
     throw new Error("PRODUCT_EXTRACTION_INVALID_RESPONSE");
   }
@@ -523,16 +540,24 @@ export function normalizeProductExtractionResponse(
   // them first and quotes from that. The transcription is the same kind of
   // evidence as a message: a value has to appear in it literally or it is
   // dropped. It never replaces the messages — both corpora count.
-  const visibleText = typeof root.visibleText === "string"
-    ? normalizePriceTextPreservingLines(root.visibleText)
-    : "";
+  const visibleText =
+    typeof root.visibleText === "string"
+      ? normalizePriceTextPreservingLines(root.visibleText)
+      : "";
   const imageSources = context.imageSourceIds ?? [];
   const imageTextByIndex = new Map<number, string[]>();
   if (Array.isArray(root.visibleTextByImage)) {
     for (const item of root.visibleTextByImage) {
       const entry = record(item);
       const index = entry?.image;
-      if (typeof index !== "number" || !Number.isInteger(index) || index < 1 || index > imageSources.length || typeof entry?.text !== "string") continue;
+      if (
+        typeof index !== "number" ||
+        !Number.isInteger(index) ||
+        index < 1 ||
+        index > imageSources.length ||
+        typeof entry?.text !== "string"
+      )
+        continue;
       const texts = imageTextByIndex.get(index) ?? [];
       texts.push(normalizePriceTextPreservingLines(entry.text));
       imageTextByIndex.set(index, texts);
@@ -548,14 +573,20 @@ export function normalizeProductExtractionResponse(
   const explicitProductSourceIdsByIndex = root.products.map((entry) => {
     const rec = record(entry);
     const ids = Array.isArray(rec?.sourceMessageIds)
-      ? rec.sourceMessageIds.filter((id): id is string => typeof id === "string")
+      ? rec.sourceMessageIds.filter(
+          (id): id is string => typeof id === "string",
+        )
       : [];
     return new Set(ids);
   });
   const priorSpans = new Map<string, Array<PriorEvidenceSpan>>();
   const results: ProductExtractionCandidate[] = [];
 
-  for (let productIndex = 0; productIndex < root.products.length; productIndex++) {
+  for (
+    let productIndex = 0;
+    productIndex < root.products.length;
+    productIndex++
+  ) {
     const rawProduct = root.products[productIndex];
     const candidate = record(rawProduct);
     if (
@@ -581,15 +612,18 @@ export function normalizeProductExtractionResponse(
     // would be impossible to trust.
     const reusesSource = sourceMessageIds.some((id) => assignedIds.has(id));
     const rawSpans = record(candidate.evidence_spans);
-    const evidenceSpans: NonNullable<ProductExtractionCandidate["evidenceSpans"]> = {};
+    const evidenceSpans: NonNullable<
+      ProductExtractionCandidate["evidenceSpans"]
+    > = {};
     if (rawSpans) {
       for (const [field, value] of Object.entries(rawSpans)) {
         const span = record(value);
-        const sourceId = typeof span?.sourceId === "string"
-          ? span.sourceId
-          : typeof span?.source_id === "string"
-            ? span.source_id
-            : null;
+        const sourceId =
+          typeof span?.sourceId === "string"
+            ? span.sourceId
+            : typeof span?.source_id === "string"
+              ? span.source_id
+              : null;
         const start = Number(span?.start);
         const end = Number(span?.end);
         if (
@@ -619,7 +653,11 @@ export function normalizeProductExtractionResponse(
       // Compatibility for old responses, only if each cited source has at most
       // one image; never spread an unindexed album transcript across products.
       candidateImageIndexes = imageSources.flatMap((id, index) =>
-        sourceMessageIds.includes(id) && imageSources.filter((item) => item === id).length === 1 ? [index + 1] : []);
+        sourceMessageIds.includes(id) &&
+        imageSources.filter((item) => item === id).length === 1
+          ? [index + 1]
+          : [],
+      );
     } else if (
       !Array.isArray(rawImageIndexes) ||
       rawImageIndexes.some(
@@ -638,7 +676,8 @@ export function normalizeProductExtractionResponse(
         if (sourceMessageIds.includes(imgSourceId)) continue;
         const imgSource = sourceById.get(imgSourceId);
         const claimedByOtherProduct = explicitProductSourceIdsByIndex.some(
-          (otherSet, otherIdx) => otherIdx !== productIndex && otherSet.has(imgSourceId),
+          (otherSet, otherIdx) =>
+            otherIdx !== productIndex && otherSet.has(imgSourceId),
         );
         // Auto-attach only a textless, same-group, unassigned photo omitted from sourceMessageIds.
         if (
@@ -662,7 +701,9 @@ export function normalizeProductExtractionResponse(
       .map((id) => sourceById.get(id)!.text)
       .join("\n");
     // The transcript is still the model's own assertion, not independent OCR.
-    const candidateVisibleText = candidateImageIndexes.flatMap((index) => imageTextByIndex.get(index) ?? []).join("\n");
+    const candidateVisibleText = candidateImageIndexes
+      .flatMap((index) => imageTextByIndex.get(index) ?? [])
+      .join("\n");
     const sourceText = candidateVisibleText
       ? `${writtenText}\n${candidateVisibleText}`.trim()
       : writtenText;
@@ -676,9 +717,10 @@ export function normalizeProductExtractionResponse(
     const evidence: Record<string, string | null> = {};
     const confidence: Record<string, number> = {};
     for (const field of fieldNames) {
-      evidence[field] = field === "description"
-        ? sourceQuote(rawEvidence[field], sourceText, 3000)
-        : supportedEvidence(rawEvidence[field], sourceText);
+      evidence[field] =
+        field === "description"
+          ? sourceQuote(rawEvidence[field], sourceText, 3000)
+          : supportedEvidence(rawEvidence[field], sourceText);
       confidence[field] = evidence[field]
         ? fieldConfidence(rawConfidence[field])
         : 0;
@@ -721,16 +763,23 @@ export function normalizeProductExtractionResponse(
     const messageText = normalizePriceTextPreservingLines(writtenText);
     const messageLines = messageText ? messageText.split("\n").length : 0;
     for (const option of price.options ?? []) {
-      option.origin = (option.sourceLine ?? 1) <= messageLines ? "message" : "image";
-      if (option.origin === "image" && option.sourceLine) option.sourceLine -= messageLines;
+      option.origin =
+        (option.sourceLine ?? 1) <= messageLines ? "message" : "image";
+      if (option.origin === "image" && option.sourceLine)
+        option.sourceLine -= messageLines;
     }
     const priceMentions = findPriceMentions(sourceText);
-    const variants = normalizeVariants(rawData.variants, sourceText, priceMentions);
+    const variants = normalizeVariants(
+      rawData.variants,
+      sourceText,
+      priceMentions,
+    );
     const variantPrices = new Set(variants.map((variant) => variant.price));
     // Sizes with different prices are not an ambiguity to resolve by picking a
     // number: they are different products, and the price stays a choice.
     const priceIsPerVariant = variants.length >= 2 && variantPrices.size > 1;
-    const currency = extractedString(rawData.currency, 3)?.toUpperCase() ?? null;
+    const currency =
+      extractedString(rawData.currency, 3)?.toUpperCase() ?? null;
     const normalizedCurrency =
       currency && /^[A-Z]{3}$/.test(currency) ? currency : null;
     // One rule decides which currency belongs to a price: the phrase the price
@@ -744,26 +793,35 @@ export function normalizeProductExtractionResponse(
     // stamped SAR on the 3,000), and the quote a model returns for a price is
     // often only the digits anyway.
     const country = context.workspaceCountry ?? null;
-    const variantPhrases = [...new Set(variants.flatMap((variant) => {
-      const mention = priceMentions.find(
-        (candidate) => candidate.value === variant.price,
-      );
-      return mention?.neighbourhood ? [mention.neighbourhood] : [];
-    }))];
+    const variantPhrases = [
+      ...new Set(
+        variants.flatMap((variant) => {
+          const mention = priceMentions.find(
+            (candidate) => candidate.value === variant.price,
+          );
+          return mention?.neighbourhood ? [mention.neighbourhood] : [];
+        }),
+      ),
+    ];
     const variantCodes = variantPhrases.map(
-      (phrase) => resolveCurrencyFromEvidence({ evidence: phrase, country }).code,
+      (phrase) =>
+        resolveCurrencyFromEvidence({ evidence: phrase, country }).code,
     );
-    const variantCurrency = variantCodes.length > 0 &&
-        variantCodes.every((code) => code !== null && code === variantCodes[0])
-      ? variantCodes[0]
-      : null;
+    const variantCurrency =
+      variantCodes.length > 0 &&
+      variantCodes.every((code) => code !== null && code === variantCodes[0])
+        ? variantCodes[0]
+        : null;
     const adjacentPhrases = price.currencyEvidence
       ? [price.currencyEvidence]
       : variantPhrases;
     const adjacentCurrencyEvidence = adjacentPhrases[0] ?? null;
     const modelCurrencyQuote = evidence.currency;
-    const quoteIsTheAdjacentPhrase = Boolean(modelCurrencyQuote) &&
-      adjacentPhrases.some((phrase) => phraseContainsPhrase(phrase, modelCurrencyQuote!));
+    const quoteIsTheAdjacentPhrase =
+      Boolean(modelCurrencyQuote) &&
+      adjacentPhrases.some((phrase) =>
+        phraseContainsPhrase(phrase, modelCurrencyQuote!),
+      );
     // Strict resolution first; the workspace's country settles only an ambiguity
     // the phrase itself left open («45 ريال»). The model's claimed code still has
     // to equal the resolved one, so a pair is never accepted on the country alone.
@@ -780,15 +838,21 @@ export function normalizeProductExtractionResponse(
     const currencyFamilies = distinctCurrencyFamilies(sourceText);
     // A code the model claimed is still checked against the evidence: agreeing
     // with the message is required, claiming nothing is not a contradiction.
-    const claimAgrees = normalizedCurrency === null ||
-      normalizedCurrency === resolvedCurrency;
-    const conflictingUnits = new Set(price.options?.filter((option) => option.price === price.price)
-      .map((option) => option.currency)).size > 1;
-    const verifiedCurrency = resolvedCurrency && !conflictingUnits &&
-        claimAgrees &&
-        currencyFamilies.length < 2
-      ? resolvedCurrency
-      : null;
+    const claimAgrees =
+      normalizedCurrency === null || normalizedCurrency === resolvedCurrency;
+    const conflictingUnits =
+      new Set(
+        price.options
+          ?.filter((option) => option.price === price.price)
+          .map((option) => option.currency),
+      ).size > 1;
+    const verifiedCurrency =
+      resolvedCurrency &&
+      !conflictingUnits &&
+      claimAgrees &&
+      currencyFamilies.length < 2
+        ? resolvedCurrency
+        : null;
     // Show what the code came from: the model's quote when it is the phrase
     // beside the number, otherwise that phrase itself.
     evidence.currency = verifiedCurrency
@@ -802,7 +866,8 @@ export function normalizeProductExtractionResponse(
     if (!verifiedCurrency || !quoteIsTheAdjacentPhrase) {
       confidence.currency = 0;
     }
-    const currencyDerivedFromCountry = Boolean(verifiedCurrency) &&
+    const currencyDerivedFromCountry =
+      Boolean(verifiedCurrency) &&
       isCurrencyDerivedFromCountry({
         evidence: adjacentCurrencyEvidence,
         code: verifiedCurrency,
@@ -813,22 +878,25 @@ export function normalizeProductExtractionResponse(
     const extractedName = evidence.name
       ? extractedString(rawData.name, 200)
       : null;
-    const name = extractedName && evidence.name &&
-        displayNameUsesOnlyTitleWords(extractedName, evidence.name)
-      ? extractedName
-      : null;
-    const aliases = aliasEvidence && name &&
-        aliasMatchesProductName(aliasEvidence, name)
-      ? [...new Set(
-          rawAliases.flatMap((value) => {
-            const alias = extractedString(value, 80);
-            return alias &&
-              aliasMatchesProductName(alias, name)
-              ? [alias]
-              : [];
-          }),
-        )].slice(0, 20)
-      : [];
+    const name =
+      extractedName &&
+      evidence.name &&
+      displayNameUsesOnlyTitleWords(extractedName, evidence.name)
+        ? extractedName
+        : null;
+    const aliases =
+      aliasEvidence && name && aliasMatchesProductName(aliasEvidence, name)
+        ? [
+            ...new Set(
+              rawAliases.flatMap((value) => {
+                const alias = extractedString(value, 80);
+                return alias && aliasMatchesProductName(alias, name)
+                  ? [alias]
+                  : [];
+              }),
+            ),
+          ].slice(0, 20)
+        : [];
     // The description the product gets is the cleaned one, sentence by sentence
     // checked against the merchant's words; the literal offer text stays beside
     // it as `originalDescription`. A model that wrote nothing grounded falls
@@ -853,37 +921,47 @@ export function normalizeProductExtractionResponse(
       // an unquoted number can never become a draft by itself.
       price: price.price,
       currency: verifiedCurrency,
-      availability: supportedAvailability(availability, evidence.availability) ? availability : null,
+      availability: supportedAvailability(availability, evidence.availability)
+        ? availability
+        : null,
     };
 
-    const verifiedSku = extractedData.sku && evidence.sku &&
-        groundingContains(evidence.sku, extractedData.sku)
-      ? extractedData.sku
-      : null;
+    const verifiedSku =
+      extractedData.sku &&
+      evidence.sku &&
+      groundingContains(evidence.sku, extractedData.sku)
+        ? extractedData.sku
+        : null;
     const data: ExtractedProductData = {
       ...extractedData,
       sku: verifiedSku,
       // An ambiguous price keeps its number and loses its claim to be trusted:
       // the reviewer sees both candidates with their quotes instead of an empty
       // field that looks like the merchant never wrote one.
-      priceStatus: priceIsPerVariant || price.status === "ambiguous"
-        ? "ambiguous"
-        : evidence.price || extractedData.price ? price.status : "missing",
+      priceStatus:
+        priceIsPerVariant || price.status === "ambiguous"
+          ? "ambiguous"
+          : evidence.price || extractedData.price
+            ? price.status
+            : "missing",
       rawPriceText: extractedData.price ? price.raw : null,
       ...(price.options && price.options.length > 1
         ? { priceOptions: price.options }
         : {}),
       ...(variants.length >= 2 ? { variants } : {}),
-      ...(Array.isArray(rawData.variants) && rawData.variants.length > variants.length
-        ? { unverifiedVariants: true } : {}),
+      ...(Array.isArray(rawData.variants) &&
+      rawData.variants.length > variants.length
+        ? { unverifiedVariants: true }
+        : {}),
       // The literal title stays beside the display name only when the two
       // differ: a card that already shows the merchant's own title has nothing
       // to reveal.
       ...(name && evidence.name && name !== evidence.name
         ? { originalName: evidence.name }
         : {}),
-      ...(cleanedDescription && evidence.description &&
-          cleanedDescription !== evidence.description
+      ...(cleanedDescription &&
+      evidence.description &&
+      cleanedDescription !== evidence.description
         ? { originalDescription: evidence.description }
         : {}),
     };
@@ -930,11 +1008,13 @@ export function normalizeProductExtractionResponse(
 
     // Keep valid in-bounds spans supplied by the model, and deterministically
     // compute verified spans whenever a span is missing or out of bounds.
-    const verifiedSpans: NonNullable<ProductExtractionCandidate["evidenceSpans"]> = {};
+    const verifiedSpans: NonNullable<
+      ProductExtractionCandidate["evidenceSpans"]
+    > = {};
     for (const field of fieldNames) {
       const modelSpan = evidenceSpans[field];
       const modelSourceText = modelSpan
-        ? sourceById.get(modelSpan.sourceId)?.text ?? ""
+        ? (sourceById.get(modelSpan.sourceId)?.text ?? "")
         : "";
       const fieldQuote = evidence[field];
       const normalizedFieldQuote = fieldQuote
@@ -985,7 +1065,12 @@ export function normalizeProductExtractionResponse(
             verified.end,
             priorSpans,
           ) &&
-          !repeatsPriorEvidenceQuote(verified.sourceId, field, quote, priorSpans)
+          !repeatsPriorEvidenceQuote(
+            verified.sourceId,
+            field,
+            quote,
+            priorSpans,
+          )
         );
       };
       const hasDistinctName = isDistinctSpan("name");
@@ -996,7 +1081,8 @@ export function normalizeProductExtractionResponse(
         Boolean(nameQuoteKey) &&
         sourceMessageIds.some((id) =>
           (priorSpans.get(id) ?? []).some(
-            (prior) => prior.field === "name" && prior.quoteKey === nameQuoteKey,
+            (prior) =>
+              prior.field === "name" && prior.quoteKey === nameQuoteKey,
           ),
         );
       const hasPriorDistinctDescription = sourceMessageIds.some((id) =>
@@ -1036,12 +1122,15 @@ export function normalizeProductExtractionResponse(
     ];
     // `complete` is the licence to become a product without a human touching
     // it, so a price that is only *probably* the price does not grant one.
-    const complete = requiredFields.every(
-      ({ field, value }) =>
-        Boolean(value) &&
-        confidence[field] >= highConfidence &&
-        evidence[field] !== null,
-    ) && data.priceStatus === "confirmed" && !data.unverifiedVariants;
+    const complete =
+      requiredFields.every(
+        ({ field, value }) =>
+          Boolean(value) &&
+          confidence[field] >= highConfidence &&
+          evidence[field] !== null,
+      ) &&
+      data.priceStatus === "confirmed" &&
+      !data.unverifiedVariants;
     results.push({
       classification: "product",
       sourceMessageIds,
@@ -1049,16 +1138,18 @@ export function normalizeProductExtractionResponse(
       evidence,
       confidence,
       evidenceSpans: verifiedSpans,
-      ...(candidateImageIndexes.length ? { imageIndexes: candidateImageIndexes } : {}),
+      ...(candidateImageIndexes.length
+        ? { imageIndexes: candidateImageIndexes }
+        : {}),
       facts,
       complete,
       currencyDerivedFromCountry,
     });
   }
 
-  const rawNonProductMessageIds = (root.nonProductMessageIds as string[]).filter(
-    (id) => !autoAddedImageSourceIds.has(id),
-  );
+  const rawNonProductMessageIds = (
+    root.nonProductMessageIds as string[]
+  ).filter((id) => !autoAddedImageSourceIds.has(id));
   const nonProductMessageIds = [...new Set(rawNonProductMessageIds)];
   if (
     nonProductMessageIds.length !== rawNonProductMessageIds.length ||
@@ -1118,20 +1209,26 @@ export function productExtractionSourceKey(
 export function detectGroupDisagreement(
   candidates: readonly ProductExtractionCandidate[],
 ): { mixedGroup: boolean; reasons: string[] } {
-  const products = candidates.filter((item) => item.classification === "product");
+  const products = candidates.filter(
+    (item) => item.classification === "product",
+  );
   const reasons: string[] = [];
   const names = new Set(
-    products.map((item) => item.data.name).filter((name): name is string =>
-      Boolean(name)),
+    products
+      .map((item) => item.data.name)
+      .filter((name): name is string => Boolean(name)),
   );
   const prices = new Set(
-    products.map((item) => item.data.price).filter((price): price is string =>
-      Boolean(price)),
+    products
+      .map((item) => item.data.price)
+      .filter((price): price is string => Boolean(price)),
   );
   if (names.size > 1) reasons.push("multiple_names");
   if (prices.size > 1) reasons.push("multiple_prices");
-  if (candidates.some((item) => item.classification !== "product") &&
-      products.length > 0) {
+  if (
+    candidates.some((item) => item.classification !== "product") &&
+    products.length > 0
+  ) {
     reasons.push("mixed_product_and_non_product");
   }
   return { mixedGroup: reasons.length > 0, reasons };
@@ -1141,6 +1238,26 @@ export function generatedProductSku(
   sourceMessageIds: readonly string[],
 ): string {
   return `MF-${productExtractionSourceKey(sourceMessageIds).slice(0, 16).toUpperCase()}`;
+}
+
+/**
+ * The availability a product row may carry without a merchant's word.
+ *
+ * «لا نقص مخزون وهمي»: only a person or the tracked-stock math may say
+ * `out_of_stock`. An extraction copies what an AD said — and an old ad saying
+ * «نفدت» must not put a live card in «غير متوفر»: the merchant may have
+ * restocked, and the auto-reply would then refuse a sale that could happen. The
+ * extracted claim stays on the suggestion as evidence and on the review card as
+ * a question; the product row answers «unknown» until the merchant answers.
+ */
+export function automationSafeAvailability(
+  extracted: string | null | undefined,
+): "unknown" | "in_stock" | "out_of_stock" | "preorder" {
+  return extracted === "out_of_stock"
+    ? "unknown"
+    : extracted === "in_stock" || extracted === "preorder"
+      ? extracted
+      : "unknown";
 }
 
 /**
@@ -1192,17 +1309,21 @@ export function remapProductExtractionCandidates(
       }
       return source.id;
     });
-    const sku = candidate.classification === "product" &&
-        candidate.data.name &&
-        !candidate.data.sku
-      ? generatedProductSku(sourceMessageIds)
-      : candidate.data.sku;
+    const sku =
+      candidate.classification === "product" &&
+      candidate.data.name &&
+      !candidate.data.sku
+        ? generatedProductSku(sourceMessageIds)
+        : candidate.data.sku;
     const localIdToSourceId = new Map(
       sources.map((source, index) => [String(index + 1), source.id]),
     );
     // The model quoted the local ids it was given; a fact or span naming one
     // that does not resolve is dropped rather than re-pointed at a guess.
-    const remappedFacts = remapFactSourceIds(candidate.facts, localIdToSourceId);
+    const remappedFacts = remapFactSourceIds(
+      candidate.facts,
+      localIdToSourceId,
+    );
     const remappedSpans = candidate.evidenceSpans
       ? Object.fromEntries(
           Object.entries(candidate.evidenceSpans).flatMap(([field, span]) => {
@@ -1269,10 +1390,11 @@ export async function extractWhatsAppProductCandidates(
     localSources.map((source, index) => [sources[index]?.id ?? "", source.id]),
   );
   const imageSourceIds = context.imageSourceIds ?? [];
-  if (images.length > 0 && (
-    imageSourceIds.length !== images.length ||
-    imageSourceIds.some((id) => !localIdBySourceId.has(id))
-  )) {
+  if (
+    images.length > 0 &&
+    (imageSourceIds.length !== images.length ||
+      imageSourceIds.some((id) => !localIdBySourceId.has(id)))
+  ) {
     throw new Error("PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH");
   }
   const imageSources = imageSourceIds.map((id, index) => ({
@@ -1312,9 +1434,11 @@ export async function extractWhatsAppProductCandidates(
     "إذا ذكرت رسالة واحدة أكثر من منتج، أعد منتجًا مستقلًا لكل عنصر مع نفس sourceMessageIds، وأضف evidence_spans يحدد لكل حقل source_id وموضع start/end داخل نص المصدر. بدون مواضع دقيقة تُرفض العناصر المتعددة.",
     "صنّف كل معرّف مصدر مرة واحدة على الأقل: إما ضمن منتج واضح في products أو ضمن nonProductMessageIds. لا تترك رسائل دون تصنيف.",
     images.length > 0
-      ? "أعد JSON بالشكل {visibleTextByImage:[{image:1,text:\"\"}],products:[{sourceMessageIds:[],imageIndexes:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}."
+      ? 'أعد JSON بالشكل {visibleTextByImage:[{image:1,text:""}],products:[{sourceMessageIds:[],imageIndexes:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.'
       : "أعد JSON بالشكل {products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.",
-  ].filter((line): line is string => line !== null).join("\n");
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
   const factListSchema = {
     type: "array",
     items: {
@@ -1357,7 +1481,20 @@ export async function extractWhatsAppProductCandidates(
           additionalProperties: false,
           properties: {
             ...(images.length > 0
-              ? { visibleTextByImage: { type: "array", items: { type: "object", additionalProperties: false, properties: { image: { type: "integer" }, text: { type: "string" } }, required: ["image", "text"] } } }
+              ? {
+                  visibleTextByImage: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      additionalProperties: false,
+                      properties: {
+                        image: { type: "integer" },
+                        text: { type: "string" },
+                      },
+                      required: ["image", "text"],
+                    },
+                  },
+                }
               : {}),
             products: {
               type: "array",
@@ -1369,7 +1506,14 @@ export async function extractWhatsAppProductCandidates(
                     type: "array",
                     items: { type: "string" },
                   },
-                  ...(images.length > 0 ? { imageIndexes: { type: "array", items: { type: "integer" } } } : {}),
+                  ...(images.length > 0
+                    ? {
+                        imageIndexes: {
+                          type: "array",
+                          items: { type: "integer" },
+                        },
+                      }
+                    : {}),
                   data: {
                     type: "object",
                     additionalProperties: false,
@@ -1445,10 +1589,7 @@ export async function extractWhatsAppProductCandidates(
                     type: "object",
                     additionalProperties: false,
                     properties: Object.fromEntries(
-                      fieldNames.map((field) => [
-                        field,
-                        { type: "number" },
-                      ]),
+                      fieldNames.map((field) => [field, { type: "number" }]),
                     ),
                     required: [...fieldNames],
                   },
@@ -1495,7 +1636,12 @@ export async function extractWhatsAppProductCandidates(
     maxTokens: images.length > 0 ? 6000 : 4000,
     timeoutMs: images.length > 0 ? 60_000 : 45_000,
   } satisfies AiProviderOptions;
-  const result = await callMeteredAiProvider(workspaceId, providerOptions, undefined, { purpose: "product_extraction" });
+  const result = await callMeteredAiProvider(
+    workspaceId,
+    providerOptions,
+    undefined,
+    { purpose: "product_extraction" },
+  );
   let model = result.model;
   // The last answer the model sent, kept for the few hours it takes to diagnose
   // a rejection. `rawResponse` follows the retry that was actually accepted.
@@ -1518,15 +1664,20 @@ export async function extractWhatsAppProductCandidates(
       groundingContext,
     );
   } catch (error) {
-    if (!(error instanceof Error) || !error.message.startsWith("PRODUCT_EXTRACTION_")) {
+    if (
+      !(error instanceof Error) ||
+      !error.message.startsWith("PRODUCT_EXTRACTION_")
+    ) {
       throw error;
     }
-    const alternateProvider = result.provider === "openai" ? "gemini" : "openai";
+    const alternateProvider =
+      result.provider === "openai" ? "gemini" : "openai";
     const alternateConfigured =
       alternateProvider === "openai"
         ? Boolean(process.env.OPENAI_API_KEY)
         : Boolean(process.env.GEMINI_API_KEY);
-    if (!alternateConfigured) throw attachRejectedResponses(error, [result.content]);
+    if (!alternateConfigured)
+      throw attachRejectedResponses(error, [result.content]);
 
     logger.warn(
       {

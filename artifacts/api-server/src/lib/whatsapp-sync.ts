@@ -183,6 +183,7 @@ import {
   trackActiveWhatsAppSyncStates,
   updateSyncState,
 } from "./whatsapp-sync-lifecycle.ts";
+import { ensureWhatsAppGroupJidIdentity } from "./whatsapp-group-identity.ts";
 
 export {
   ensureSyncState,
@@ -718,9 +719,43 @@ async function persistImportedMessage(
         relatedMessageIds.add(parent.id);
       }
     }
+    // M1 trust gate (B1a): product extraction additionally requires the group
+    // to be `verified`. A `discovered` or `rejected` group keeps its messages
+    // and media inventory (zero data loss) but must not wake the extraction
+    // pipeline — no jobs, therefore no AI calls and no auto-linking. The
+    // selection gate above stays as the merchant's per-group switch; this gate
+    // is the provenance lock in front of it. Feature-detected like
+    // `link_automation` above: before the M1 migration lands (rolling deploy),
+    // there is no trust column yet and pre-M1 behaviour is preserved — which
+    // matches the grandfathering decision, since every pre-M1 row is verified.
+    const groupStatusColumn = await transaction.execute(sql`
+      SELECT 1 AS present FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = 'mena_whatsapp_group_jids'
+        AND column_name = 'status'
+    `);
+    const hasGroupStatusColumn =
+      ((groupStatusColumn as unknown as { rows?: unknown[] }).rows?.length ??
+        0) > 0;
+    let groupVerified = true;
+    if (hasGroupStatusColumn) {
+      const [groupStatusRow] = await transaction
+        .select({ status: menaWhatsAppGroupJids.status })
+        .from(menaWhatsAppGroupJids)
+        .where(
+          and(
+            eq(menaWhatsAppGroupJids.workspaceId, workspaceId),
+            eq(menaWhatsAppGroupJids.instanceName, instanceName),
+            eq(menaWhatsAppGroupJids.groupId, groupId),
+          ),
+        )
+        .limit(1);
+      groupVerified = groupStatusRow?.status === "verified";
+    }
     if (
       saved && saved.source !== "archive" &&
       saved.messageStatus === "received" &&
+      groupVerified &&
       shouldAutoExtractProducts &&
       !isEmptyWhatsAppAlbumContainer(effectiveRow)
     ) {
@@ -2792,7 +2827,7 @@ async function processWhatsAppWebhookForConnection(input: {
     eventRemoteJidAlt,
     remoteJid,
   );
-  const [groupIdentity] = await db
+  const [existingGroupIdentity] = await db
     .select({
       groupId: menaWhatsAppGroupJids.groupId,
       groupJid: menaWhatsAppGroupJids.groupJid,
@@ -2806,11 +2841,27 @@ async function processWhatsAppWebhookForConnection(input: {
       ),
     )
     .limit(1);
+  let groupIdentity: { groupId: string; groupJid: string } | null = existingGroupIdentity ?? null;
   if (!groupIdentity) {
     if (isDeleteEvent && isWhatsAppDirectPhoneJid(directRemoteJid)) {
       logger.info({ workspaceId: connection.workspaceId, instanceName, eventName, conversationKey: directConversationKey }, "WHATSAPP_DIRECT_MESSAGE_DELETE_DEFERRED");
     }
-    return;
+    // B1a (MF-AUD-01 fix): a group event whose identity is missing must never
+    // vanish silently. Register the JID as `discovered` (messages retained,
+    // extraction locked behind the M1 trust gate) and keep processing.
+    // Direct-chat JIDs do not auto-register and keep their early return.
+    const discoveredGroupJid = groupJidCandidates.find((jid) =>
+      jid.endsWith("@g.us"),
+    );
+    if (!discoveredGroupJid) return;
+    const ensuredIdentity = await ensureWhatsAppGroupJidIdentity({
+      workspaceId: connection.workspaceId,
+      ownerId: connection.ownerId,
+      instanceName,
+      groupJid: discoveredGroupJid,
+    });
+    if (!ensuredIdentity) return;
+    groupIdentity = ensuredIdentity;
   }
   if (isDeleteEvent) {
     await waDelete.handleWhatsAppWebhookGroupDelete({

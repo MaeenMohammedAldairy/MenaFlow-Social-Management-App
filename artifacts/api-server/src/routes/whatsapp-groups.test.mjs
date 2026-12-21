@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { build } from "esbuild";
 
@@ -32,7 +33,7 @@ async function loadWhatsAppGroups(connectionRow) {
     "../lib/workspace-context": `export const requireWorkspace = (_q, _s, n) => n(); export const requestWorkspaceId = () => "ws-1";`,
     "../lib/whatsapp-groups": `export const EVOLUTION_GROUP_FETCH_TIMEOUT_MS = 1000; export const normalizeEvolutionGroups = (v) => v;`,
     "../lib/whatsapp-evolution": `export const EvolutionApiError = globalThis.__wagTest.EvolutionApiError; export const evolutionRequest = async () => [];`,
-    "../lib/whatsapp-group-identity": `export const reconcileWhatsAppGroupDirectory = async () => {};`,
+    "../lib/whatsapp-group-identity": `export const reconcileWhatsAppGroupDirectory = async () => {}; export const loadWhatsAppGroupTrustStatuses = async () => new Map();`,
     "./whatsapp-route-errors": `export const evolutionErrorResponse = () => {};`,
     "../lib/logger.ts": `export const logger = { info() {}, warn() {}, error() {} };`,
   };
@@ -63,6 +64,24 @@ async function loadWhatsAppGroups(connectionRow) {
   delete globalThis.__wagTest;
   return mod;
 }
+
+test("the directory response carries the trust tri-state for the merchant", () => {
+  // دليل الواجهة: the merchant sees WHY a group is discovered, verified or
+  // rejected — the merge is pinned here so a refactor cannot silently drop it.
+  const source = readFileSync(
+    new URL("./whatsapp-groups.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /await loadWhatsAppGroupTrustStatuses\(\{/);
+  assert.match(
+    source,
+    /\.\.\.\(trustByJid\.get\(group\.groupJid\) \?\? \{\}\)/,
+  );
+  assert.match(
+    source,
+    /groupJids: groups\.map\(\(group\) => group\.groupJid\)/,
+  );
+});
 
 test("connectedWhatsAppForWorkspace rejects missing or disconnected connections and returns open ones", async () => {
   const missing = await loadWhatsAppGroups(null);

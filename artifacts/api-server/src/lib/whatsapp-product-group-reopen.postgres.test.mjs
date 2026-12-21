@@ -1063,3 +1063,151 @@ test(
     }
   },
 );
+
+test(
+  "S11: a manual re-open of a product-backed group pays for a fresh reading — silent reasons stay frozen",
+  pgTestOptions({ timeout: 15_000 }),
+  async () => {
+    // Reproduces «إعادة فتح الألبوم 0/234» from the photo-silence audit: the
+    // product freeze removed every member of a product-backed group, so an
+    // explicit merchant press returned `reopened: 0` — 234 re-opens produced
+    // zero fresh readings. The freeze guards against SILENT re-cuts only; a
+    // manual press is not silent, and the extraction side answers it as a NEW
+    // suggestion version for review without rewriting the product row.
+    const schema = `menaflow_test_${randomUUID().replaceAll("-", "")}`;
+    const admin = new pg.Client(pgConnectionOptions());
+    await admin.connect();
+    const quoted = `"${schema}"`;
+    await admin.query(`CREATE SCHEMA ${quoted}`);
+    const pool = new pg.Pool(
+      pgConnectionOptions({
+        application_name: schema,
+        options: `-c search_path=${schema}`,
+      }),
+    );
+    const jobs = pgTable("mena_whatsapp_product_extraction_jobs", {
+      id: text("id").primaryKey(),
+      ownerId: text("owner_id"),
+      workspaceId: text("workspace_id"),
+      messageId: text("message_id"),
+      status: text("status"),
+      stage: text("stage"),
+      attempts: integer("attempts"),
+      rulesetVersion: text("ruleset_version"),
+      requestGeneration: integer("request_generation"),
+      claimToken: text("claim_token"),
+      idempotencyKey: text("idempotency_key"),
+      dedupeKey: text("dedupe_key"),
+      lastError: text("last_error"),
+      reasonCode: text("reason_code"),
+      deadLetterAt: timestamp("dead_letter_at", { withTimezone: true }),
+      nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+      createdAt: timestamp("created_at", { withTimezone: true }),
+      updatedAt: timestamp("updated_at", { withTimezone: true }),
+    });
+    const sources = pgTable("mena_product_extraction_sources", {
+      workspaceId: text("workspace_id"),
+      messageId: text("message_id"),
+      suggestionId: text("suggestion_id"),
+    });
+    const suggestions = pgTable("mena_product_extraction_suggestions", {
+      id: text("id"),
+      workspaceId: text("workspace_id"),
+      version: integer("version"),
+      productId: text("product_id"),
+      extractedData: jsonb("extracted_data"),
+    });
+    const messages = pgTable("mena_whatsapp_messages", {
+      id: text("id"),
+      ownerId: text("owner_id"),
+      workspaceId: text("workspace_id"),
+      source: text("source"),
+    });
+    const mockDb = mock.module("@workspace/db", {
+      namedExports: {
+        db: drizzle(pool),
+        whatsappProductExtractionJobs: jobs,
+        productExtractionSources: sources,
+        productExtractionSuggestions: suggestions,
+        menaWhatsAppMessages: messages,
+        menaWhatsAppGroups: {},
+        menaWhatsAppGroupSelections: {},
+        menaWhatsAppContentAssociations: {},
+      },
+    });
+    const mockLogger = mock.module("./logger.ts", {
+      namedExports: { logger: { info() {}, warn() {} } },
+    });
+    try {
+      await pool.query(`
+      CREATE TABLE mena_whatsapp_product_extraction_jobs (id text PRIMARY KEY, owner_id text, workspace_id text, message_id text, status text, stage text, attempts integer, ruleset_version text, request_generation integer NOT NULL DEFAULT 0, claim_token text, idempotency_key text, dedupe_key text, last_error text, reason_code text, dead_letter_at timestamptz, next_run_at timestamptz, created_at timestamptz, updated_at timestamptz);
+      CREATE TABLE mena_product_extraction_sources (workspace_id text, message_id text, suggestion_id text);
+      CREATE TABLE mena_product_extraction_suggestions (id text, workspace_id text, version integer, product_id text, extracted_data jsonb);
+      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, source text);
+      INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, source) VALUES
+        ('m-caption', 'owner', 'workspace', 'webhook'),
+        ('m-photo', 'owner', 'workspace', 'webhook');
+      -- The group's first reading created a product draft — the freeze's target.
+      INSERT INTO mena_product_extraction_suggestions (id, workspace_id, version, product_id, extracted_data)
+        VALUES ('sug-1', 'workspace', 1, 'prod-1', '{"analyzed_message_ids":["m-caption","m-photo"]}');
+      INSERT INTO mena_product_extraction_sources (workspace_id, message_id, suggestion_id) VALUES
+        ('workspace', 'm-caption', 'sug-1'),
+        ('workspace', 'm-photo', 'sug-1');
+      INSERT INTO mena_whatsapp_product_extraction_jobs (id, owner_id, workspace_id, message_id, status, stage, attempts, ruleset_version, request_generation)
+        VALUES ('job-1', 'owner', 'workspace', 'm-caption', 'complete', 'persistence', 1, 'v1', 0),
+               ('job-2', 'owner', 'workspace', 'm-photo', 'complete', 'persistence', 1, 'v1', 0);
+    `);
+      // Cache-busted: the shared module instance would carry test 1's pool.
+      const { reopenWhatsAppProductExtractionGroup } =
+        await import("./whatsapp-product-group-reopen.ts?run=s11");
+
+      // A SILENT reason keeps the freeze: a product-backed group is not
+      // re-cut quietly. (The protection this fix must not weaken.)
+      const silent = await reopenWhatsAppProductExtractionGroup({
+        workspaceId: "workspace",
+        messageIds: ["m-caption", "m-photo"],
+        reason: "association_accepted",
+        skipActive: true,
+      });
+      assert.equal(silent.reopened, 0, "silent reasons must stay frozen");
+      assert.equal(silent.deferred, 0);
+
+      // The merchant's explicit press re-opens the whole group at the next
+      // ruleset version — this returned 0 for all 234 live re-opens before.
+      const manual = await reopenWhatsAppProductExtractionGroup({
+        workspaceId: "workspace",
+        messageIds: ["m-caption", "m-photo"],
+        reason: "manual_reprocess",
+        skipActive: true,
+      });
+      assert.equal(
+        manual.reopened,
+        2,
+        "manual re-open must reopen every member",
+      );
+      assert.equal(manual.created, 0);
+      assert.equal(manual.rulesetVersion, "v2");
+      const rows = await pool.query(
+        `SELECT status, ruleset_version, request_generation FROM mena_whatsapp_product_extraction_jobs ORDER BY id`,
+      );
+      assert.deepEqual(rows.rows, [
+        {
+          status: "pending",
+          ruleset_version: "v2",
+          request_generation: 1,
+        },
+        {
+          status: "pending",
+          ruleset_version: "v2",
+          request_generation: 1,
+        },
+      ]);
+    } finally {
+      mockDb.restore();
+      mockLogger.restore();
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${quoted} CASCADE`);
+      await admin.end();
+    }
+  },
+);

@@ -385,7 +385,7 @@ node scripts/db-backup.mjs backup
 The script:
 
 1. writes a custom-format dump named `menaflow-YYYYMMDD-HHMMSS.dump`;
-2. **verifies it** — `pg_restore --list` must find at least 40 table-data entries and the file must be at least 64 KB. A truncated or empty dump fails loudly instead of sitting in a directory looking like a backup;
+2. **verifies it** — `pg_restore --list` must find at least 55 table-data entries and the file must be at least 64 KB. A truncated or empty dump fails loudly instead of sitting in a directory looking like a backup;
 3. prunes older dumps beyond `MENA_BACKUP_RETAIN` (default 7).
 
 A backup is not finished until it is copied off the host (object storage or another machine). The script says so and does not claim otherwise.
@@ -393,16 +393,33 @@ A backup is not finished until it is copied off the host (object storage or anot
 ### Testing a restore (do this once per release, and record the date)
 
 ```sh
-# 1. Create an empty scratch database — never the production one.
+# 1. Create an empty scratch database — never the production one — and
+#    prepare the Supabase-side extensions the schema indexes depend on.
+#    A --schema=public dump does not carry extension DDL, and pg_restore
+#    --clean recreates the `public` schema, so nothing may live in it:
+psql "$SCRATCH_URL" <<'SQL'
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions;
+SQL
+
 # 2. Restore into it. The script refuses a target whose host+database match
 #    DATABASE_URL, so this cannot be pointed at production by mistake.
 node scripts/db-backup.mjs restore /srv/backups/menaflow-20261130-120000.dump \
-  --into 'postgresql://user:pass@db.example.com:5432/menaflow_restore_test'
+  --into "$SCRATCH_URL"
 ```
 
-The script verifies the dump first, restores with `--clean --if-exists`, then queries `information_schema.tables` and requires at least 40 tables. Success prints the table count; anything else exits non-zero with the reason.
+The script verifies the dump first, restores with `--clean --if-exists`, then queries `information_schema.tables` and requires at least 55 tables. Success prints the table count; anything else exits non-zero with the reason. Record the run below.
 
 After a successful restore, apply `supabase/migrations/` **in order** to the scratch database and confirm the schema matches what Drizzle expects (`pnpm --filter @workspace/db run generate` must produce no diff). That second step is what proves the backup plus the migrations reproduce the current schema, not just an older one.
+
+`scripts/db-backup-restore-drill.test.mjs` automates the whole drill (backup → verify → restore → exact table-list and content comparison against the real migration chain) and skips itself when the PostgreSQL client tools or a test database are absent. Run it wherever `pg_dump`/`pg_restore`/`psql` are installed (override the commands with `PG_DUMP`/`PG_RESTORE`/`PSQL`).
+
+### سجل اختبار الاستعادة (restore test log)
+
+| التاريخ | الملف | النتيجة | البيئة |
+| --- | --- | --- | --- |
+| 2026-12-21 | `menaflow-drill-*` (scratch, migration chain) | ✓ استُعيدت كل الجداول (تطابق تام في القوائم والبيانات) | local PG 17.12 — `node --test scripts/db-backup-restore-drill.test.mjs` |
 
 ### Why not automatic
 

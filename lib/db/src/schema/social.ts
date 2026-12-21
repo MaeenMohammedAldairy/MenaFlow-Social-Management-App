@@ -16,6 +16,20 @@ import { workspaces } from "./workspaces.ts";
 export type WhatsAppGroupKind =
   "community" | "announcement" | "group" | "unknown";
 
+/**
+ * M1 group trust tri-state (decision approved 2026-12-17):
+ * - `discovered`: the group was first seen (webhook or directory sync). Its
+ *   messages and media inventory are retained, but it creates no product
+ *   extraction jobs and no AI calls until verified.
+ * - `verified`: the merchant explicitly approved the group for product work
+ *   (the existing group-selection save is that explicit act). The only
+ *   automatic path INTO this state is the one-time grandfathering migration.
+ * - `rejected`: isolated archive state; leaves only through an explicit action.
+ * Transitions are append-only audited in `menaWhatsAppGroupStatusEvents` via a
+ * database trigger, so no code path can change status without a trace.
+ */
+export type WhatsAppGroupStatus = "verified" | "discovered" | "rejected";
+
 export const menaMetaConnections = pgTable(
   "mena_meta_connections",
   {
@@ -178,12 +192,16 @@ export const menaWhatsAppGroups = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_groups_connection_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     foreignKey({
       columns: [table.parentGroupId, table.workspaceId, table.instanceName],
       foreignColumns: [table.id, table.workspaceId, table.instanceName],
       name: "mena_whatsapp_groups_parent_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_groups_kind_check",
       sql`${table.kind} IN ('community', 'announcement', 'group', 'unknown')`,
@@ -203,6 +221,20 @@ export const menaWhatsAppGroupJids = pgTable(
     groupJid: text("group_jid").notNull(),
     groupId: text("group_id").notNull(),
     kind: text("kind").$type<WhatsAppGroupKind>().notNull().default("unknown"),
+    /**
+     * M1 trust state. Default `discovered` is deliberate: a row that appears
+     * without an explicit merchant act must never unlock extraction by
+     * accident. See `WhatsAppGroupStatus`.
+     */
+    status: text("status")
+      .$type<WhatsAppGroupStatus>()
+      .notNull()
+      .default("discovered"),
+    statusChangedAt: timestamp("status_changed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    statusChangedBy: text("status_changed_by"),
+    statusReason: text("status_reason"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -229,10 +261,54 @@ export const menaWhatsAppGroupJids = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_group_jids_group_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_group_jids_kind_check",
       sql`${table.kind} IN ('community', 'announcement', 'group', 'unknown')`,
+    ),
+    check(
+      "mena_whatsapp_group_jids_status_check",
+      sql`${table.status} IN ('verified', 'discovered', 'rejected')`,
+    ),
+    index("mena_whatsapp_group_jids_status_idx").on(
+      table.workspaceId,
+      table.instanceName,
+      table.status,
+    ),
+  ],
+);
+
+/**
+ * Append-only audit trail for M1 group trust transitions, populated exclusively
+ * by the `mena_whatsapp_group_jids_status_event_trigger` database trigger — the
+ * application never writes this table directly. Deliberately free of foreign
+ * keys so an audit row survives any parent cleanup and the table never blocks
+ * operational deletes.
+ */
+export const menaWhatsAppGroupStatusEvents = pgTable(
+  "mena_whatsapp_group_status_events",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    instanceName: text("instance_name").notNull(),
+    groupJid: text("group_jid").notNull(),
+    groupId: text("group_id"),
+    fromStatus: text("from_status").$type<WhatsAppGroupStatus | null>(),
+    toStatus: text("to_status").$type<WhatsAppGroupStatus>().notNull(),
+    changedBy: text("changed_by"),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("mena_whatsapp_group_status_events_scope_idx").on(
+      table.workspaceId,
+      table.instanceName,
+      table.groupJid,
+      table.createdAt,
     ),
   ],
 );
@@ -248,7 +324,9 @@ export const menaWhatsAppAutoReplyEvents = pgTable(
     instanceName: text("instance_name").notNull(),
     remoteMessageId: text("remote_message_id").notNull(),
     status: text("status")
-      .$type<"queued" | "processing" | "sending" | "sent" | "failed" | "unknown">()
+      .$type<
+        "queued" | "processing" | "sending" | "sent" | "failed" | "unknown"
+      >()
       .notNull()
       .default("queued"),
     attempts: integer("attempts").notNull().default(0),
@@ -315,8 +393,9 @@ export const menaWhatsAppDirectMessages = pgTable(
       .default("received"),
     errorCode: text("error_code"),
     encryptedTextBody: text("encrypted_text_body").notNull(),
-    messageTimestamp: timestamp("message_timestamp", { withTimezone: true })
-      .notNull(),
+    messageTimestamp: timestamp("message_timestamp", {
+      withTimezone: true,
+    }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -348,7 +427,9 @@ export const menaWhatsAppDirectMessages = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_direct_messages_connection_fk",
-    }).onDelete("cascade").onUpdate("cascade"),
+    })
+      .onDelete("cascade")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_direct_messages_direction_check",
       sql`${table.direction} IN ('inbound', 'outbound')`,
@@ -462,7 +543,9 @@ export const menaWhatsAppDirectMessageMedia = pgTable(
         menaWhatsAppConnections.instanceName,
       ],
       name: "mena_whatsapp_direct_media_connection_fk",
-    }).onDelete("cascade").onUpdate("cascade"),
+    })
+      .onDelete("cascade")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_direct_media_index_check",
       sql`${table.mediaIndex} >= 0`,
@@ -487,7 +570,9 @@ export const menaWhatsAppGroupSelections = pgTable(
     groupId: text("group_id"),
     groupName: text("group_name").notNull(),
     selected: boolean("selected").notNull().default(true),
-    productAutoExtract: boolean("product_auto_extract").notNull().default(false),
+    productAutoExtract: boolean("product_auto_extract")
+      .notNull()
+      .default(false),
     /**
      * Per-group linking automation:
      * `auto` (default, current behaviour): auto-link unambiguous + suggest rest;
@@ -538,7 +623,9 @@ export const menaWhatsAppGroupSelections = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_group_selections_group_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_group_selections_link_automation_check",
       sql`${table.linkAutomation} IN ('auto', 'suggest', 'manual')`,
@@ -575,11 +662,9 @@ export const menaWhatsAppSyncStates = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("mena_whatsapp_sync_states_workspace_instance_group_jid_key").on(
-      table.workspaceId,
-      table.instanceName,
-      table.groupJid,
-    ),
+    uniqueIndex(
+      "mena_whatsapp_sync_states_workspace_instance_group_jid_key",
+    ).on(table.workspaceId, table.instanceName, table.groupJid),
     uniqueIndex("mena_whatsapp_sync_states_workspace_instance_group_id_key").on(
       table.workspaceId,
       table.instanceName,
@@ -598,7 +683,9 @@ export const menaWhatsAppSyncStates = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_sync_states_group_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
   ],
 );
 
@@ -654,15 +741,15 @@ export const menaWhatsAppMessages = pgTable(
       table.workspaceId,
       table.instanceName,
     ),
-    uniqueIndex("mena_whatsapp_messages_ws_instance_group_jid_remote_id_key").on(
+    uniqueIndex(
+      "mena_whatsapp_messages_ws_instance_group_jid_remote_id_key",
+    ).on(
       table.workspaceId,
       table.instanceName,
       table.groupJid,
       table.remoteMessageId,
     ),
-    uniqueIndex(
-      "mena_whatsapp_messages_ws_instance_group_id_remote_id_key",
-    ).on(
+    uniqueIndex("mena_whatsapp_messages_ws_instance_group_id_remote_id_key").on(
       table.workspaceId,
       table.instanceName,
       table.groupId,
@@ -681,7 +768,9 @@ export const menaWhatsAppMessages = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_messages_group_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_messages_media_group_source_check",
       sql`${table.mediaGroupSource} IS NULL OR ${table.mediaGroupSource} IN ('protocol_association', 'provider_album_container')`,
@@ -775,7 +864,9 @@ export const menaWhatsAppMessageMedia = pgTable(
         menaWhatsAppGroups.instanceName,
       ],
       name: "mena_whatsapp_message_media_group_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     foreignKey({
       columns: [table.messageId, table.workspaceId, table.instanceName],
       foreignColumns: [
@@ -784,7 +875,9 @@ export const menaWhatsAppMessageMedia = pgTable(
         menaWhatsAppMessages.instanceName,
       ],
       name: "mena_whatsapp_message_media_message_fk",
-    }).onDelete("restrict").onUpdate("cascade"),
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
     check(
       "mena_whatsapp_message_media_download_status_check",
       sql`${table.downloadStatus} IN ('pending', 'stored', 'failed', 'not_required')`,
@@ -835,7 +928,9 @@ export const menaWhatsAppImageFingerprints = pgTable(
     messageId: text("message_id").notNull(),
     imageSha256: text("image_sha256").notNull(),
     promptVersion: text("prompt_version").notNull(),
-    fingerprint: jsonb("fingerprint").$type<Record<string, unknown>>().notNull(),
+    fingerprint: jsonb("fingerprint")
+      .$type<Record<string, unknown>>()
+      .notNull(),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })

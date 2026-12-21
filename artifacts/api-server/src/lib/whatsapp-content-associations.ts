@@ -12,6 +12,7 @@ import {
   productExtractionSources,
   whatsappProductExtractionJobs,
 } from "@workspace/db";
+import { isWhatsAppPairWindowSettled } from "./whatsapp-product-bundle-settle.ts";
 import {
   findWhatsAppProductBundleSuggestions,
   selectAutoAcceptableProductBundleSuggestions,
@@ -516,6 +517,16 @@ export async function autoAcceptWhatsAppSuggestions(input: {
       !candidateMessage ||
       !sameWhatsAppSender(sourceMessage.senderId, candidateMessage.senderId)
     ) continue;
+    // B5 — `window_settled` (approved decision #3): a settled pair is never
+    // auto-linked. It stays a review card for the merchant — «بطاقة مراجعة
+    // أبدًا لا ربط آلي». The clock runs from the pair's oldest side.
+    if (
+      isWhatsAppPairWindowSettled({
+        sourceArrivedAt: sourceMessage.messageTimestamp,
+        candidateArrivedAt: candidateMessage.messageTimestamp,
+      })
+    )
+      continue;
     // Two members of the same confirmed album are already grouped by WhatsApp;
     // never emit a redundant intra-album content association edge.
     if (

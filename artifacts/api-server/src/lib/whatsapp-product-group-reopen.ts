@@ -47,8 +47,14 @@ const REOPENABLE_STATUSES = [
   "failed",
 ] as const;
 
-export const ACTIVE_GROUP_REPROCESS_STATUSES = ["pending", "processing", "waiting_media", "waiting_association"] as const;
-type ActiveGroupReprocessStatus = (typeof ACTIVE_GROUP_REPROCESS_STATUSES)[number];
+export const ACTIVE_GROUP_REPROCESS_STATUSES = [
+  "pending",
+  "processing",
+  "waiting_media",
+  "waiting_association",
+] as const;
+type ActiveGroupReprocessStatus =
+  (typeof ACTIVE_GROUP_REPROCESS_STATUSES)[number];
 
 export type GroupReopenResult = {
   activeStatus?: ActiveGroupReprocessStatus;
@@ -77,22 +83,29 @@ function groupVersionFrom(rulesetVersion: string | null | undefined): number {
  * a human edited must not be rewritten. Other callers that bypass this group
  * reopen path still need their own durable request handling.
  */
-type ExtractionTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type ExtractionTransaction = Parameters<
+  Parameters<typeof db.transaction>[0]
+>[0];
 
-export async function reopenWhatsAppProductExtractionGroup(input: {
-  workspaceId: string;
-  messageIds: readonly string[];
-  reason:
-    | "association_accepted"
-    | "association_reverted"
-    | "bundle_grown"
-    | "media_arrived"
-    | "manual_reprocess";
-  /** An explicit button press is idempotent while this group is already queued. */
-  skipActive?: boolean;
-}, transaction?: ExtractionTransaction): Promise<GroupReopenResult> {
+export async function reopenWhatsAppProductExtractionGroup(
+  input: {
+    workspaceId: string;
+    messageIds: readonly string[];
+    reason:
+      | "association_accepted"
+      | "association_reverted"
+      | "bundle_grown"
+      | "media_arrived"
+      | "manual_reprocess";
+    /** An explicit button press is idempotent while this group is already queued. */
+    skipActive?: boolean;
+  },
+  transaction?: ExtractionTransaction,
+): Promise<GroupReopenResult> {
   if (!transaction) {
-    return db.transaction((tx) => reopenWhatsAppProductExtractionGroup(input, tx));
+    return db.transaction((tx) =>
+      reopenWhatsAppProductExtractionGroup(input, tx),
+    );
   }
   const memberIds = [...new Set(input.messageIds.filter(Boolean))];
   if (memberIds.length > GROUP_REOPEN_MEMBER_LIMIT) {
@@ -115,43 +128,61 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
         suggestionId: productExtractionSources.suggestionId,
       })
       .from(productExtractionSources)
-      .where(and(
-        eq(productExtractionSources.workspaceId, input.workspaceId),
-        inArray(productExtractionSources.messageId, memberIds),
-      )),
+      .where(
+        and(
+          eq(productExtractionSources.workspaceId, input.workspaceId),
+          inArray(productExtractionSources.messageId, memberIds),
+        ),
+      ),
     transaction
       .select({ rulesetVersion: whatsappProductExtractionJobs.rulesetVersion })
       .from(whatsappProductExtractionJobs)
-      .where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
-        inArray(whatsappProductExtractionJobs.messageId, memberIds),
-      )),
+      .where(
+        and(
+          eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
+          inArray(whatsappProductExtractionJobs.messageId, memberIds),
+        ),
+      ),
   ]);
-  const priorSuggestionIds = [...new Set(
-    sourceRows.map((row) => row.suggestionId).filter((id): id is string => Boolean(id)),
-  )];
-  const priorSuggestions = priorSuggestionIds.length > 0
-    ? await transaction
-        .select({
-          id: productExtractionSuggestions.id,
-          version: productExtractionSuggestions.version,
-          productId: productExtractionSuggestions.productId,
-          extractedData: productExtractionSuggestions.extractedData,
-        })
-        .from(productExtractionSuggestions)
-        .where(and(
-          eq(productExtractionSuggestions.workspaceId, input.workspaceId),
-          inArray(productExtractionSuggestions.id, priorSuggestionIds),
-        ))
-    : [];
+  const priorSuggestionIds = [
+    ...new Set(
+      sourceRows
+        .map((row) => row.suggestionId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const priorSuggestions =
+    priorSuggestionIds.length > 0
+      ? await transaction
+          .select({
+            id: productExtractionSuggestions.id,
+            version: productExtractionSuggestions.version,
+            productId: productExtractionSuggestions.productId,
+            extractedData: productExtractionSuggestions.extractedData,
+          })
+          .from(productExtractionSuggestions)
+          .where(
+            and(
+              eq(productExtractionSuggestions.workspaceId, input.workspaceId),
+              inArray(productExtractionSuggestions.id, priorSuggestionIds),
+            ),
+          )
+      : [];
 
   // A suggestion that already created a product freezes its message: the group
   // still re-extracts through its other members, but a live draft is never
-  // quietly re-cut from under the merchant.
+  // quietly re-cut from under the merchant. The freeze guards against SILENT
+  // re-cuts only — an explicit merchant press (manual_reprocess) is not silent:
+  // the merchant asked for a fresh reading of exactly this group, and the
+  // extraction side answers it as a NEW suggestion version for review without
+  // rewriting the product row (its `canCreate` rule). Without this exemption the
+  // freeze ate every member of a product-backed group and manual re-open
+  // returned `reopened: 0` — the «إعادة فتح الألبوم 0/234» of the photo-silence
+  // audit: 234 explicit re-opens produced zero fresh readings.
   const frozenSuggestionIds = new Set(
     priorSuggestions.filter((row) => row.productId).map((row) => row.id),
   );
-  if (frozenSuggestionIds.size > 0) {
+  if (frozenSuggestionIds.size > 0 && input.reason !== "manual_reprocess") {
     for (const source of sourceRows) {
       if (source.suggestionId && frozenSuggestionIds.has(source.suggestionId)) {
         members.delete(source.messageId);
@@ -169,18 +200,24 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
   // The first source query finds relevant suggestion ids, but it is restricted
   // to the current members. Load all sources of those suggestions before testing
   // for exact coverage; otherwise an older, wider reading looks like an exact fit.
-  const coverageSources = priorSuggestionIds.length > 0
-    ? await transaction
-        .select({
-          messageId: productExtractionSources.messageId,
-          suggestionId: productExtractionSources.suggestionId,
-        })
-        .from(productExtractionSources)
-        .where(and(
-          eq(productExtractionSources.workspaceId, input.workspaceId),
-          inArray(productExtractionSources.suggestionId, priorSuggestionIds),
-        ))
-    : [];
+  const coverageSources =
+    priorSuggestionIds.length > 0
+      ? await transaction
+          .select({
+            messageId: productExtractionSources.messageId,
+            suggestionId: productExtractionSources.suggestionId,
+          })
+          .from(productExtractionSources)
+          .where(
+            and(
+              eq(productExtractionSources.workspaceId, input.workspaceId),
+              inArray(
+                productExtractionSources.suggestionId,
+                priorSuggestionIds,
+              ),
+            ),
+          )
+      : [];
   const coveredBy = new Map<string, Set<string>>();
   for (const source of coverageSources) {
     if (!source.suggestionId) continue;
@@ -193,8 +230,13 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     input.reason !== "manual_reprocess" &&
     members.size > 0 &&
     priorSuggestions.some((row) => {
-      if (row.version !== Math.max(...priorSuggestions.map((item) => item.version))) return false;
-      const covered = analyzedMessageIds(row.extractedData) ?? coveredBy.get(row.id);
+      if (
+        row.version !==
+        Math.max(...priorSuggestions.map((item) => item.version))
+      )
+        return false;
+      const covered =
+        analyzedMessageIds(row.extractedData) ?? coveredBy.get(row.id);
       return (
         Boolean(covered) &&
         [...members].every((messageId) => covered!.has(messageId)) &&
@@ -223,7 +265,12 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     1,
   );
   if (members.size === 0) {
-    return { reopened: 0, deferred: 0, created: 0, rulesetVersion: `v${reachedVersion + 1}` };
+    return {
+      reopened: 0,
+      deferred: 0,
+      created: 0,
+      rulesetVersion: `v${reachedVersion + 1}`,
+    };
   }
 
   // Lock existing jobs in a deterministic order: a claim or completion cannot
@@ -232,19 +279,32 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     const jobs = await transaction
       .select()
       .from(whatsappProductExtractionJobs)
-      .where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
-        inArray(whatsappProductExtractionJobs.messageId, [...members]),
-      ))
+      .where(
+        and(
+          eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
+          inArray(whatsappProductExtractionJobs.messageId, [...members]),
+        ),
+      )
       .orderBy(asc(whatsappProductExtractionJobs.id))
       .for("update");
-    const version = Math.max(reachedVersion, ...jobs.map((job) => groupVersionFrom(job.rulesetVersion))) + 1;
+    const version =
+      Math.max(
+        reachedVersion,
+        ...jobs.map((job) => groupVersionFrom(job.rulesetVersion)),
+      ) + 1;
     const rulesetVersion = `v${version}`;
     const activeStatus = input.skipActive
-      ? ACTIVE_GROUP_REPROCESS_STATUSES.find((status) => jobs.some((job) =>
-          job.status === status && !(status === "waiting_association" &&
-            input.reason === "manual_reprocess" && job.lastError === "ARCHIVE_REQUIRES_MANUAL_REVIEW"),
-        ))
+      ? ACTIVE_GROUP_REPROCESS_STATUSES.find((status) =>
+          jobs.some(
+            (job) =>
+              job.status === status &&
+              !(
+                status === "waiting_association" &&
+                input.reason === "manual_reprocess" &&
+                job.lastError === "ARCHIVE_REQUIRES_MANUAL_REVIEW"
+              ),
+          ),
+        )
       : undefined;
     if (activeStatus) {
       return { reopened: 0, deferred: 0, rulesetVersion, activeStatus };
@@ -252,24 +312,41 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     let reopened = 0;
     let deferred = 0;
     for (const job of jobs) {
-      if (job.status !== "processing" && !REOPENABLE_STATUSES.some((status) => status === job.status)) continue;
+      if (
+        job.status !== "processing" &&
+        !REOPENABLE_STATUSES.some((status) => status === job.status)
+      )
+        continue;
       const running = job.status === "processing";
-      await transaction.update(whatsappProductExtractionJobs).set({
-        requestGeneration: (job.requestGeneration ?? 0) + 1,
-        rulesetVersion,
-        idempotencyKey: createHash("sha256")
-          .update(`${input.workspaceId}:${job.messageId}:${rulesetVersion}`)
-          .digest("hex"),
-        // Keep the running claim and its timeout; it will observe the new
-        // generation before committing and put the latest request back in line.
-        ...(running ? {} : {
-          status: "pending" as const, stage: "received" as const, attempts: 0,
-          lastError: null, deadLetterAt: null, claimToken: null, nextRunAt: now, updatedAt: now,
-        }),
-      }).where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
-        eq(whatsappProductExtractionJobs.id, job.id),
-      ));
+      await transaction
+        .update(whatsappProductExtractionJobs)
+        .set({
+          requestGeneration: (job.requestGeneration ?? 0) + 1,
+          rulesetVersion,
+          idempotencyKey: createHash("sha256")
+            .update(`${input.workspaceId}:${job.messageId}:${rulesetVersion}`)
+            .digest("hex"),
+          // Keep the running claim and its timeout; it will observe the new
+          // generation before committing and put the latest request back in line.
+          ...(running
+            ? {}
+            : {
+                status: "pending" as const,
+                stage: "received" as const,
+                attempts: 0,
+                lastError: null,
+                deadLetterAt: null,
+                claimToken: null,
+                nextRunAt: now,
+                updatedAt: now,
+              }),
+        })
+        .where(
+          and(
+            eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
+            eq(whatsappProductExtractionJobs.id, job.id),
+          ),
+        );
       if (running) deferred += 1;
       else reopened += 1;
     }
@@ -277,7 +354,13 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
   });
   const { reopened, deferred, rulesetVersion } = scheduled;
   if (scheduled.activeStatus) {
-    return { reopened: 0, deferred: 0, created: 0, rulesetVersion, activeStatus: scheduled.activeStatus };
+    return {
+      reopened: 0,
+      deferred: 0,
+      created: 0,
+      rulesetVersion,
+      activeStatus: scheduled.activeStatus,
+    };
   }
 
   let created = 0;
@@ -288,10 +371,12 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     const jobless = await transaction
       .select({ messageId: whatsappProductExtractionJobs.messageId })
       .from(whatsappProductExtractionJobs)
-      .where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
-        inArray(whatsappProductExtractionJobs.messageId, [...members]),
-      ));
+      .where(
+        and(
+          eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
+          inArray(whatsappProductExtractionJobs.messageId, [...members]),
+        ),
+      );
     const hasJob = new Set(jobless.map((row) => row.messageId));
     const withoutJob = await transaction
       .select({
@@ -301,14 +386,20 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
         workspaceId: menaWhatsAppMessages.workspaceId,
       })
       .from(menaWhatsAppMessages)
-      .where(and(
-        eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-        inArray(menaWhatsAppMessages.id, [...members]),
-      ))
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+          inArray(menaWhatsAppMessages.id, [...members]),
+        ),
+      )
       .then((rows) => rows.filter((row) => !hasJob.has(row.id)));
     for (const message of withoutJob) {
-      if (message.source === "archive" && input.reason !== "manual_reprocess") continue;
-      const jobId = whatsappProductExtractionJobId(message.workspaceId, message.id);
+      if (message.source === "archive" && input.reason !== "manual_reprocess")
+        continue;
+      const jobId = whatsappProductExtractionJobId(
+        message.workspaceId,
+        message.id,
+      );
       const inserted = await transaction
         .insert(whatsappProductExtractionJobs)
         .values({

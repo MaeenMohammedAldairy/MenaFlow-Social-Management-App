@@ -348,13 +348,14 @@ test("the schema the migrations build is the schema the live database holds", ()
   // crash-reports table for the mobile error boundary intake (58), plus the
   // per-publication identity and metric-history tables for analytics (60), plus
   // the durable Clerk account-deletion outbox (61), plus the operator audit
-  // ledger for manual plan activation (62), plus the WhatsApp association queue (63).
+  // ledger for manual plan activation (62), plus the WhatsApp association queue (63),
+  // plus the M1 WhatsApp group trust tri-state audit table (64).
   // Changing it means a migration added or removed a table, which is exactly the
   // moment the lockdown requirement applies, so it should be updated by hand
   // with the guard's verdict in front of you.
   assert.equal(
     repo.existing.length,
-    63,
+    64,
     `surviving tables: ${repo.existing.map((entry) => entry.table).join(", ")}`,
   );
   // The 13 WhatsApp Cloud tables were removed a day after they were added, and
