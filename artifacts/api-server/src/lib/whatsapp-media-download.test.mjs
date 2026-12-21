@@ -118,7 +118,7 @@ async function loadMediaDownloadWorker({
     hasMedia,
   };
   const stubs = {
-    "drizzle-orm": `const tagged=(op)=>(...args)=>({op,args}); const op=(...a)=>a; export const and=tagged("and"),eq=tagged("eq"),ne=tagged("ne"),isNull=op,isNotNull=op,like=op,asc=op,gt=op,lte=op,notExists=op,notLike=op,or=op,sql=op;`,
+    "drizzle-orm": `const tagged=(op)=>(...args)=>({op,args}); const op=(...a)=>a; export const and=tagged("and"),eq=tagged("eq"),ne=tagged("ne"),isNull=op,isNotNull=op,like=op,asc=op,gt=op,gte=op,lt=op,lte=op,notExists=op,notLike=op,or=op,sql=op;`,
     "@workspace/db": `
       const __wm = globalThis.__waMediaTest;
       export const db = __wm.db;
@@ -140,6 +140,9 @@ async function loadMediaDownloadWorker({
       export const mediaDownloadAttemptLimit = () => 5;
       export const mediaDownloadFailureReason = ({ errorCode }) => errorCode;
       export const messageAgeMs = () => 1000;
+      export const FAILED_MEDIA_REVIVAL_COOLDOWN_MS = 6 * 60 * 60_000;
+      export const MEDIA_UPSTREAM_EXPIRY_AGE_MS = 21 * 24 * 60 * 60 * 1000;
+      export const shouldReviveFailedMedia = () => false;
     `,
     "whatsapp-media-storage": `
       const __wm = globalThis.__waMediaTest;

@@ -376,3 +376,64 @@ test("auth errors fail immediately, 502/504/unavailable use short retry, and wor
   });
   assert.equal(direct503.nextRunAt.getTime(), workspaceFloor);
 });
+
+test("retry jitter spreads a failed batch instead of rescheduling it as a herd", () => {
+  const base = planExtractionFailure({
+    reason: "PRODUCT_EXTRACTION_INVALID_JSON",
+    attempts: 2,
+    now,
+  }).nextRunAt.getTime();
+  // No randomness injected: the schedule stays exact (the test-suite default).
+  assert.equal(base, now.getTime() + 60_000);
+  for (const roll of [0, 0.5, 1]) {
+    const jittered = planExtractionFailure({
+      reason: "PRODUCT_EXTRACTION_INVALID_JSON",
+      attempts: 2,
+      now,
+      random: () => roll,
+    }).nextRunAt.getTime();
+    // Jitter delays further, never earlier, and by at most the capped spread.
+    assert.ok(jittered >= base, `roll ${roll}`);
+    assert.ok(jittered <= base + 15_000, `roll ${roll}`);
+  }
+  const full = planExtractionFailure({
+    reason: "PRODUCT_EXTRACTION_INVALID_JSON",
+    attempts: 2,
+    now,
+    random: () => 1,
+  }).nextRunAt.getTime();
+  assert.equal(full, base + 15_000);
+  // Distinct rolls desynchronize siblings that failed in the same batch.
+  const a = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: 1,
+    now,
+    random: () => 0.25,
+  }).nextRunAt.getTime();
+  const b = planExtractionFailure({
+    reason: "OPENAI_HTTP_429",
+    attempts: 1,
+    now,
+    random: () => 0.75,
+  }).nextRunAt.getTime();
+  assert.notEqual(a, b);
+});
+
+test("invalid-input database errors fail fast instead of burning the retry ladder", () => {
+  const plan = planExtractionFailure({
+    reason: "DATABASE_ERROR:22P02",
+    attempts: 1,
+    now,
+  });
+  assert.equal(plan.kind, "attempts_exhausted");
+  assert.equal(plan.status, "failed");
+  assert.equal(plan.nextRunAt.getTime(), now.getTime());
+  // Other database errors keep the ordinary retry ladder.
+  const other = planExtractionFailure({
+    reason: "DATABASE_ERROR:40001",
+    attempts: 1,
+    now,
+  });
+  assert.equal(other.kind, "retry");
+  assert.equal(other.status, "pending");
+});

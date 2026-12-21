@@ -664,6 +664,25 @@ export function draftReadiness(
     blockers.push({ field: "media", label: "صورة أو فيديو واحد على الأقل" });
   }
   const advisory = draft.description.trim() ? [] : ["وصف المنتج"];
+  // A unit cost above the selling price is almost always a typo (an extra
+  // zero), and the save used to succeed in silence while the margin panel
+  // read the stored values. Warn live, without blocking a deliberate
+  // below-cost clearance save.
+  const readinessPrice = draft.price?.trim()
+    ? normalizeMoneyForSave(draft.price)
+    : null;
+  const readinessCost = draft.costPrice?.trim()
+    ? normalizeMoneyForSave(draft.costPrice)
+    : null;
+  if (
+    readinessPrice !== null &&
+    readinessCost !== null &&
+    isValidMoneyAmount(readinessPrice) &&
+    isValidMoneyAmount(readinessCost) &&
+    Number(readinessCost) > Number(readinessPrice)
+  ) {
+    advisory.push("تكلفة الوحدة أعلى من سعر البيع");
+  }
   const changedFacts = changedDraftFacts(
     options.baseline
       ? {

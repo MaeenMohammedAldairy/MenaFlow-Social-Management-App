@@ -350,7 +350,9 @@ test("does not keep model-invented names, descriptions, or prices", () => {
   const {
     candidates: [candidate],
   } = normalizeProductExtractionResponse(JSON.stringify(payload), [source]);
-  assert.equal(candidate.data.name, null);
+  // The invented name is refused; the merchant's literal title stands in its
+  // place instead of the name being lost.
+  assert.equal(candidate.data.name, "حقيبة سفر كبيرة");
   assert.equal(candidate.data.description, "حقيبة سفر كبيرة");
   assert.equal(candidate.data.price, null);
   assert.equal(candidate.complete, false);
@@ -505,7 +507,13 @@ test("normalizes Arabic-Indic price digits and refuses unsupported evidence", ()
     candidates: [candidate],
   } = normalizeProductExtractionResponse(JSON.stringify(payload), [source]);
   assert.equal(candidate.data.price, "125");
-  assert.equal(candidate.data.description, null);
+  // The model's unsupported description evidence is still refused (evidence
+  // and confidence stay empty) — but the description itself is now derived
+  // server-side from the merchant's own line instead of being left empty.
+  assert.equal(
+    candidate.data.description,
+    "حقيبة سفر كبيرة، السعر ١٢٥ ريال سعودي، متوفرة الآن",
+  );
   assert.equal(candidate.evidence.description, null);
   assert.equal(candidate.confidence.description, 0);
   assert.equal(candidate.complete, false);
@@ -784,15 +792,15 @@ test("image indexes distinguish multiple attachments on one message", () => {
   assert.equal(matched.data.name, "Blue coat");
   assert.deepEqual(matched.imageIndexes, [2]);
   payload.products[0].imageIndexes = [3];
-  assert.throws(
-    () =>
-      normalizeProductExtractionResponse(
-        JSON.stringify(payload),
-        [photoMessage],
-        context,
-      ),
-    /IMAGE_SOURCE_MISMATCH/,
-  );
+  // An out-of-range index is dropped, not fatal: the claim simply attaches no
+  // photo, so the name it was meant to ground is refused on its own merits.
+  const dropped = normalizeProductExtractionResponse(
+    JSON.stringify(payload),
+    [photoMessage],
+    context,
+  ).candidates[0];
+  assert.equal(dropped.data.name, null);
+  assert.deepEqual(dropped.imageIndexes ?? [], []);
 });
 
 test("regional prices preserve separate labels, evidence and currencies without inferring an unnamed region", async () => {
@@ -872,7 +880,7 @@ test("regional prices preserve separate labels, evidence and currencies without 
   );
 });
 
-test("H3: deduplicates valid imageIndexes, auto-attaches only textless same-group unassigned photos, and rejects invalid indexes", () => {
+test("H3: deduplicates valid imageIndexes, auto-attaches only textless same-group unassigned photos, and repairs invalid claims instead of rejecting the group", () => {
   const textMsg = { ...source, id: "t1", groupId: "g1" };
   const photo1 = { ...source, id: "p1", groupId: "g1", text: "" };
   const photoWithCaption = {
@@ -898,53 +906,49 @@ test("H3: deduplicates valid imageIndexes, auto-attaches only textless same-grou
   assert.deepEqual(okRes.candidates[0].imageIndexes, [1]);
   assert.deepEqual(okRes.candidates[0].sourceMessageIds, ["t1", "p1"]);
 
-  // 2. Out-of-range, non-integer, and non-array imageIndexes are rejected.
+  // 2. Out-of-range, non-integer, and non-array imageIndexes are dropped, and
+  // the rest of the group still extracts. (220 live groups died on this.)
   for (const bad of [[0], [2], [1.5], ["1"], "1"]) {
     const p = extraction();
     p.products[0].sourceMessageIds = ["t1", "p1"];
     p.products[0].imageIndexes = bad;
-    assert.throws(
-      () =>
-        normalizeProductExtractionResponse(
-          JSON.stringify(p),
-          [textMsg, photo1],
-          { imageSourceIds: ["p1"] },
-        ),
-      /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+    const res = normalizeProductExtractionResponse(
+      JSON.stringify(p),
+      [textMsg, photo1],
+      { imageSourceIds: ["p1"] },
     );
+    assert.deepEqual(res.candidates[0].imageIndexes ?? [], []);
   }
 
-  // 3. Caption-bearing photo is NOT auto-attached.
+  // 3. Caption-bearing photo is NOT auto-attached (its message keeps its own
+  // classification), but the model's image claim is kept for attribution.
   const capPayload = extraction();
   capPayload.products[0].sourceMessageIds = ["t1"];
   capPayload.products[0].imageIndexes = [1];
   capPayload.nonProductMessageIds = ["p2"];
-  assert.throws(
-    () =>
-      normalizeProductExtractionResponse(
-        JSON.stringify(capPayload),
-        [textMsg, photoWithCaption],
-        { imageSourceIds: ["p2"] },
-      ),
-    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  const capRes = normalizeProductExtractionResponse(
+    JSON.stringify(capPayload),
+    [textMsg, photoWithCaption],
+    { imageSourceIds: ["p2"] },
   );
+  assert.deepEqual(capRes.candidates[0].sourceMessageIds, ["t1"]);
+  assert.deepEqual(capRes.candidates[0].imageIndexes, [1]);
 
-  // 4. Cross-group photo is NOT auto-attached.
+  // 4. Cross-group photo is likewise kept as an image claim only.
   const crossPayload = extraction();
   crossPayload.products[0].sourceMessageIds = ["t1"];
   crossPayload.products[0].imageIndexes = [1];
   crossPayload.nonProductMessageIds = ["p3"];
-  assert.throws(
-    () =>
-      normalizeProductExtractionResponse(
-        JSON.stringify(crossPayload),
-        [textMsg, photoOtherGroup],
-        { imageSourceIds: ["p3"] },
-      ),
-    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  const crossRes = normalizeProductExtractionResponse(
+    JSON.stringify(crossPayload),
+    [textMsg, photoOtherGroup],
+    { imageSourceIds: ["p3"] },
   );
+  assert.deepEqual(crossRes.candidates[0].sourceMessageIds, ["t1"]);
+  assert.deepEqual(crossRes.candidates[0].imageIndexes, [1]);
 
-  // 5. Photo claimed explicitly by a later product is NOT auto-attached to the first.
+  // 5. Photo claimed explicitly by a later product: the first product drops
+  // its claim instead of sharing the photo or sinking the group.
   const textMsg2 = { ...source, id: "t2", groupId: "g1" };
   const claimedLater = extraction();
   claimedLater.products[0].sourceMessageIds = ["t1"];
@@ -953,17 +957,15 @@ test("H3: deduplicates valid imageIndexes, auto-attaches only textless same-grou
   second.sourceMessageIds = ["t2", "p1"];
   second.imageIndexes = [1];
   claimedLater.products.push(second);
-  assert.throws(
-    () =>
-      normalizeProductExtractionResponse(
-        JSON.stringify(claimedLater),
-        [textMsg, textMsg2, photo1],
-        { imageSourceIds: ["p1"] },
-      ),
-    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  const claimedRes = normalizeProductExtractionResponse(
+    JSON.stringify(claimedLater),
+    [textMsg, textMsg2, photo1],
+    { imageSourceIds: ["p1"] },
   );
+  assert.deepEqual(claimedRes.candidates[0].imageIndexes ?? [], []);
+  assert.deepEqual(claimedRes.candidates[1].imageIndexes, [1]);
 
-  // 6. Photo auto-attached to product 1 cannot also be auto-attached to product 2.
+  // 6. Photo auto-attached to product 1 is not also attributed to product 2.
   const sharedPhoto = extraction();
   sharedPhoto.products[0].sourceMessageIds = ["t1"];
   sharedPhoto.products[0].imageIndexes = [1];
@@ -971,15 +973,14 @@ test("H3: deduplicates valid imageIndexes, auto-attaches only textless same-grou
   secondAuto.sourceMessageIds = ["t2"];
   secondAuto.imageIndexes = [1];
   sharedPhoto.products.push(secondAuto);
-  assert.throws(
-    () =>
-      normalizeProductExtractionResponse(
-        JSON.stringify(sharedPhoto),
-        [textMsg, textMsg2, photo1],
-        { imageSourceIds: ["p1"] },
-      ),
-    /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+  const sharedRes = normalizeProductExtractionResponse(
+    JSON.stringify(sharedPhoto),
+    [textMsg, textMsg2, photo1],
+    { imageSourceIds: ["p1"] },
   );
+  assert.deepEqual(sharedRes.candidates[0].imageIndexes, [1]);
+  assert.deepEqual(sharedRes.candidates[0].sourceMessageIds, ["t1", "p1"]);
+  assert.deepEqual(sharedRes.candidates[1].imageIndexes ?? [], []);
 });
 
 test("H3: shared-source accepts deterministic non-overlapping identity spans (missing or drifted offsets) and still rejects duplicates", () => {

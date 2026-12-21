@@ -661,6 +661,7 @@ export function ProductExtractionCard({
         sourceLine?: number;
         origin?: "message" | "image";
         context: string;
+        preferred?: boolean;
       }>;
     }
   ).priceOptions;
@@ -1106,7 +1107,8 @@ export function ProductExtractionCard({
           })}
           {[...priceOptions].sort((a, b) =>
             (supplierPriceLabel ? Number(b.label === supplierPriceLabel) - Number(a.label === supplierPriceLabel) : 0) ||
-            (preferredPriceLabel ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0)
+            (preferredPriceLabel ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0) ||
+            Number(Boolean(b.preferred)) - Number(Boolean(a.preferred))
           ).map((option, index) => {
             const formattedOptionPrice = Number.isFinite(Number(option.price))
               ? formatArabicNumber(Number(option.price))
@@ -1115,7 +1117,7 @@ export function ProductExtractionCard({
               <Pressable
                 key={`${option.price}-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={`اختيار ${option.label ?? "السعر"} ${formattedOptionPrice} ${option.currency ?? "تحقق من العملة"}`}
+                accessibilityLabel={`اختيار ${option.label ?? "السعر"} ${formattedOptionPrice} ${option.currency ?? "تحقق من العملة"}${option.preferred ? " (الأرجح)" : ""}`}
                 disabled={actionPending}
                 onPress={() => onSelectPriceOption(option.price, option.currency ?? null)}
                 style={[
@@ -1128,6 +1130,7 @@ export function ProductExtractionCard({
                   <Text style={[styles.priceOptionAmount, { color: colors.foreground }]}>
                     {option.label ? `${option.label} · ` : ""}{formattedOptionPrice}
                     {option.currency ? ` ${option.currency}` : " · تحقق من العملة"}
+                    {option.preferred ? " · الأرجح" : ""}
                   </Text>
                   {option.context ? (
                     <Text

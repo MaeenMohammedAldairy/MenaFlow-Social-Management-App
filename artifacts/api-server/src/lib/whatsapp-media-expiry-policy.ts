@@ -120,6 +120,38 @@ export function mediaDownloadFailureReason(input: {
  * written before the reason existed falls back to the message's age, which is
  * the same evidence the original download attempt used.
  */
+/** How long a failed download rests before the worker may revive it. */
+export const FAILED_MEDIA_REVIVAL_COOLDOWN_MS = 6 * 60 * 60_000;
+
+/**
+ * Whether a permanently-failed download earns one more bounded cycle.
+ *
+ * A download that exhausted its attempts during a transient outage (the
+ * connection down for an afternoon) used to stay `failed` forever: the worker
+ * only selects `pending` messages, so 408 live media rows never revived even
+ * though their recorded reason was retryable and WhatsApp still served the
+ * object. Revival is bounded three ways: the recorded reason must be
+ * retryable, the message must still be inside the upstream serving window
+ * (past it, the object is gone and revival is five wasted calls), and the
+ * failure must have rested for the cooldown (which also spaces revivals of
+ * the same message, since a revival stamps `updated_at`).
+ */
+export function shouldReviveFailedMedia(input: {
+  retryable: boolean;
+  messageAgeMs: number | null;
+  failedForMs: number;
+  cooldownMs?: number;
+}): boolean {
+  if (!input.retryable) return false;
+  if (
+    input.messageAgeMs !== null &&
+    input.messageAgeMs > MEDIA_UPSTREAM_EXPIRY_AGE_MS
+  ) {
+    return false;
+  }
+  return input.failedForMs >= (input.cooldownMs ?? FAILED_MEDIA_REVIVAL_COOLDOWN_MS);
+}
+
 export function isExpiredWhatsAppMediaFailure(input: {
   downloadStatus?: string | null;
   failureReason?: string | null;

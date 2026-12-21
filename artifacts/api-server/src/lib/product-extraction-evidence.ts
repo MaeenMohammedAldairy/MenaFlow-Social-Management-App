@@ -1,5 +1,9 @@
 import { containsIgnoringSpacing, foldArabicLetters, stripArabicDiacritics, toLatinDigits } from "./arabic-text.ts";
-import { findNumberMentions } from "./product-price-parsing.ts";
+import {
+  findNumberMentions,
+  normalizePriceTextPreservingLines,
+  type PriceMention,
+} from "./product-price-parsing.ts";
 
 function fold(text: string): string {
   return foldArabicLetters(stripArabicDiacritics(toLatinDigits(text.normalize("NFKC"))))
@@ -22,6 +26,30 @@ export function supportedAvailability(value: unknown, quote: unknown): boolean {
   return value === "in_stock" && positive;
 }
 
+/**
+ * Availability derived from the merchant's own text when the model quoted
+ * none. Measured live: 54 cards carried availability words in the ad while the
+ * field stayed null, because the model's evidence quote was missing even
+ * though the words were written. Each line is judged on its own with the same
+ * conservative rule as a quote; questions («متوفر؟») and a message that says
+ * both things derive nothing.
+ */
+export function deriveAvailabilityFromText(
+  text: string,
+): "in_stock" | "out_of_stock" | "preorder" | null {
+  const seen = new Set<"in_stock" | "out_of_stock" | "preorder">();
+  for (const segment of text.split(/\n|(?<=[.!؟])\s+/u)) {
+    const trimmed = segment.trim();
+    if (!trimmed || /[؟?]/u.test(trimmed)) continue;
+    if (/^(?:هل|متى|وين|أين|كم|عندك)\b/u.test(trimmed)) continue;
+    if (supportedAvailability("in_stock", trimmed)) seen.add("in_stock");
+    else if (supportedAvailability("out_of_stock", trimmed)) seen.add("out_of_stock");
+    else if (supportedAvailability("preorder", trimmed)) seen.add("preorder");
+    if (seen.size > 1) return null;
+  }
+  return seen.size === 1 ? [...seen][0]! : null;
+}
+
 /** A variant quote must contain its label and a single, matching price. */
 export function supportedVariantQuote(label: string, price: string, quote: unknown): boolean {
   if (typeof quote !== "string" || !quote.trim()) return false;
@@ -31,4 +59,99 @@ export function supportedVariantQuote(label: string, price: string, quote: unkno
   const labelNumbers = new Set(findNumberMentions(label).map((mention) => mention.value));
   const numbers = findNumberMentions(quote).map((mention) => mention.value);
   return numbers.includes(price) && numbers.every((number) => number === price || labelNumbers.has(number));
+}
+
+/**
+ * Pairs a size label with its price from the merchant's own line when the
+ * model's variant quote does not show both together.
+ *
+ * Only 5 of 300 live suggestions carried variants, although «6 فتحات… 8
+ * فتحات…» ads are routine: the model named the sizes but quoted the label and
+ * the price in separate fragments, so the strict quote check dropped every
+ * pair. The rescue works in the same normalized text the price mentions were
+ * read from: find the label's line, look at the price mentions on it, and take
+ * the amount only when the line leaves no choice — one distinct amount, or the
+ * amount nearest the label when it is the one the model claimed. The returned
+ * quote is the merchant's own substring from label to price.
+ */
+export function rescueVariantPairing(
+  label: string,
+  claimedPrice: string | null,
+  sourceText: string,
+  mentions: readonly PriceMention[],
+): { price: string; quote: string } | null {
+  const normalized = normalizePriceTextPreservingLines(sourceText);
+  const labelNormalized = normalizePriceTextPreservingLines(label);
+  if (!normalized || !labelNormalized) return null;
+  const labelNumbers = new Set(
+    findNumberMentions(labelNormalized).map((mention) => mention.value),
+  );
+  // Spaceless view (spaces/tabs removed, newlines kept) so «6فتحات» in the ad
+  // matches the label «6 فتحات» the model reported, with an index map back.
+  const toOriginal: number[] = [];
+  const spacelessChars: string[] = [];
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i]!;
+    if (ch === " " || ch === "\t" || ch === "\r") continue;
+    spacelessChars.push(ch);
+    toOriginal.push(i);
+  }
+  const spaceless = spacelessChars.join("");
+  const labelSpaceless = labelNormalized.replace(/[^\S\n]/gu, "");
+  if (!labelSpaceless) return null;
+  const toSpaceless = new Array<number>(normalized.length).fill(-1);
+  toOriginal.forEach((originalIndex, spacelessIndex) => {
+    toSpaceless[originalIndex] = spacelessIndex;
+  });
+  let searchFrom = 0;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const labelStart = spaceless.indexOf(labelSpaceless, searchFrom);
+    if (labelStart === -1) return null;
+    const labelEnd = labelStart + labelSpaceless.length;
+    searchFrom = labelEnd;
+    const lineStart = spaceless.lastIndexOf("\n", labelStart - 1) + 1;
+    const nextBreak = spaceless.indexOf("\n", labelEnd);
+    const lineEnd = nextBreak === -1 ? spaceless.length : nextBreak;
+    const lineMentions = mentions.filter((mention) => {
+      const at = toSpaceless[mention.index];
+      return at >= lineStart && at < lineEnd && !labelNumbers.has(mention.value);
+    });
+    const distinct = [...new Set(lineMentions.map((mention) => mention.value))];
+    let chosen: PriceMention | undefined;
+    if (distinct.length === 1) {
+      chosen = lineMentions[0];
+    } else if (distinct.length > 1) {
+      // Several amounts on the line: trust the pairing only when the nearest
+      // amount to the label is the one the model claimed for this size.
+      let nearest: PriceMention | undefined;
+      let nearestDistance = Number.POSITIVE_INFINITY;
+      for (const mention of lineMentions) {
+        const at = toSpaceless[mention.index]!;
+        const distance =
+          at >= labelEnd ? at - labelEnd : labelStart - at;
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearest = mention;
+        }
+      }
+      if (nearest && claimedPrice !== null && nearest.value === claimedPrice) {
+        chosen = nearest;
+      }
+    }
+    if (!chosen) continue;
+    const chosenAt = toSpaceless[chosen.index]!;
+    const from = Math.min(
+      toOriginal[labelStart]!,
+      toOriginal[chosenAt]!,
+    );
+    const to = Math.max(
+      toOriginal[labelEnd - 1]! + 1,
+      toOriginal[chosenAt]! + chosen.raw.length,
+    );
+    const quote = normalized.slice(from, to).trim();
+    if (quote && supportedVariantQuote(label, chosen.value, quote)) {
+      return { price: chosen.value, quote };
+    }
+  }
+  return null;
 }

@@ -132,6 +132,12 @@ test("marks known content/account blockers for user action", () => {
     true,
   );
   assert.equal(isProductPublicationActionRequired("META_HTTP_429"), false);
+  // A WhatsApp bundle that needs human review is an action, not a retry:
+  // republishing the same bundle produces the same conflict.
+  assert.equal(
+    isProductPublicationActionRequired("WHATSAPP_BUNDLE_REVIEW_REQUIRED"),
+    true,
+  );
 });
 
 test("a post text the merchant must fix is an action, not a retry", () => {

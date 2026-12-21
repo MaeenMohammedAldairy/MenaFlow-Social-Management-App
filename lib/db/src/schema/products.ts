@@ -365,6 +365,12 @@ export const productExtractionSuggestions = pgTable(
       .notNull()
       .default({}),
     aiModel: text("ai_model").notNull(),
+    /**
+     * Whether the extraction met the completeness licence (every required
+     * field present, quoted, and at high confidence) when it was stored.
+     * Persisted so filters and metrics never recompute it from JSON.
+     */
+    complete: boolean("complete").notNull().default(false),
     status: text("status")
       .$type<
         | "review"

@@ -96,6 +96,14 @@ export type AiProviderCallOptions = AiProviderOptions & {
    * an explicit merchant-triggered retry, never for background workers.
    */
   ignoreProviderCooldowns?: boolean;
+  /**
+   * Keep the other provider in the plan after `preferredProvider`, so a
+   * transient failure (429/503/network) of the preferred one falls through to
+   * it within the same call instead of failing the call. Extraction's
+   * alternate-provider retry sets this: the first provider just answered, so
+   * it is a legitimate safety net when the alternate is throttled.
+   */
+  allowProviderFallback?: boolean;
 };
 
 export type AiProviderResult = {
@@ -607,6 +615,7 @@ export async function callAiProvider(
     cooldowns: providerCooldowns,
     now,
     ignoreCooldowns: options.ignoreProviderCooldowns,
+    allowProviderFallback: options.allowProviderFallback,
   });
 
   if (plan.order.length === 0) {

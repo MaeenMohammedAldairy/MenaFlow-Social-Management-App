@@ -132,6 +132,7 @@ import { PRODUCT_EXTRACTION_PROMPT_VERSION } from "./product-extraction-prompt-v
 import type { AiImage } from "./ai-image-validation.ts";
 import { isPriceReadyForDraft } from "./product-price-parsing.ts";
 import {
+  classifySenderRole,
   computeExtractionConfidence,
   extractionConfidenceReasons,
   matchProductCandidate,
@@ -2131,13 +2132,11 @@ export async function processProductExtractionJob(
                 ? "RECORDED_ALBUM_COMPLETE"
                 : "RECORDED";
 
-  const senderRole: SenderRole = sourceMessages.some(
-    (message) => message.fromMe,
-  )
-    ? "merchant"
-    : sourceMessages.some((message) => message.senderId)
-      ? "customer"
-      : "unknown";
+  const senderRole: SenderRole = classifySenderRole({
+    fromMe: sourceMessages.some((message) => message.fromMe),
+    senderId:
+      sourceMessages.find((message) => message.senderId)?.senderId ?? null,
+  });
   const persisted = await db.transaction(async (transaction) => {
     await transaction.execute(sql`
       SELECT pg_advisory_xact_lock(
@@ -2440,7 +2439,10 @@ export async function processProductExtractionJob(
           ...extractionProductInput(candidate),
           sku:
             candidate.data.sku ??
-            generatedProductSku(candidate.sourceMessageIds),
+            generatedProductSku(
+              candidate.sourceMessageIds,
+              `${candidate.data.name ?? ""}|${candidate.data.price ?? ""}`,
+            ),
           normalizedName: name || null,
           sourceTrust: senderRole,
           lastExtractionSuggestionId: suggestionId,
@@ -2562,6 +2564,7 @@ export async function processProductExtractionJob(
           _overall: computedConfidence,
         }),
         aiModel: extraction.model,
+        complete: candidate.complete,
         status,
         productId,
         updatedAt: new Date(),
@@ -3052,6 +3055,8 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
             workspaceBackoffUntilMs: getWorkspaceProviderBackoffUntilMs(
               job.workspaceId,
             ),
+            // A batch that fails together must not be rescheduled together.
+            random: Math.random,
           });
           if (plan.kind === "provider_backoff") {
             recordWorkspaceProviderBackoff(
