@@ -455,8 +455,12 @@ test("the manual reprocess route requests a manual rerun rather than group growt
 test("waiting_association parking backs off with job age instead of fixed 1-minute/1-hour spins", () => {
   const source = read("./whatsapp-product-extraction.ts");
   assert.match(source, /export function waitingAssociationNextRunAt\(/);
-  assert.match(source, /ageMs >= 72 \* 60 \* 60_000/);
-  assert.match(source, /ageMs >= 24 \* 60 \* 60_000/);
+  // B6a (approved decision #4): the aged ladder is flag-governed — the
+  // re-check gaps come from the ≤6-24h flags and reach their maximum at the
+  // job-age horizon flag (72h), never a fixed spin.
+  assert.match(source, /ageMs >= resolveExtractionJobAgeHorizonMs\(\)/);
+  assert.match(source, /ageMs >= RESCHEDULE_MIN_AGE_MS/);
+  assert.match(source, /resolveExtractionRescheduleBounds\(\)/);
   const matches =
     source.match(/waitingAssociationNextRunAt\(job\.createdAt\)/g) ?? [];
   assert.equal(matches.length, 8);

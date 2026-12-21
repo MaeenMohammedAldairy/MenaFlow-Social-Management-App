@@ -16,6 +16,12 @@ import {
   sql,
 } from "drizzle-orm";
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
+import {
+  PostgresRateLimitStore,
+  resolveRateLimitStoreMode,
+} from "../lib/postgres-rate-limit-store";
+import { resolveManualReprocessRateLimit } from "../lib/whatsapp-extraction-rate-limits";
 import {
   db,
   menaWhatsAppGroups,
@@ -26,6 +32,7 @@ import {
   menaProductExtractionEvents,
   menaProductMatchCandidates,
   menaWhatsAppMessages,
+  pool,
   productExtractionSources,
   productExtractionSuggestions,
   products,
@@ -1326,10 +1333,36 @@ const reprocessActiveMessages = {
   waiting_association: "التحليل بانتظار تأكيد ربط الرسائل في مصادر البيانات.",
 } satisfies Record<(typeof ACTIVE_GROUP_REPROCESS_STATUSES)[number], string>;
 
+// B6a — approved decision #4 «3 في 15 دقيقة»: every explicit reprocess press
+// is a full AI re-read, so the endpoint carries its own sliding-window limit.
+// Preliminary values behind feature flags until a load test measures them.
+const manualReprocessRate = resolveManualReprocessRateLimit();
+const manualReprocessRateLimit = rateLimit({
+  store:
+    resolveRateLimitStoreMode() === "postgres"
+      ? new PostgresRateLimitStore(pool, "manual-reprocess")
+      : undefined,
+  windowMs: manualReprocessRate.windowMs,
+  limit: manualReprocessRate.limit,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    const userId = requestOwnerId(req);
+    return userId ? `user:${userId}` : `workspace:${requestWorkspaceId(req)}`;
+  },
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: "طلبات إعادة التحليل كثيرة جدًا. انتظر قليلًا ثم حاول مجددًا.",
+      code: "WHATSAPP_REPROCESS_RATE_LIMITED",
+    });
+  },
+});
+
 router.post(
   "/social/products/whatsapp-extractions/:id/reprocess",
   requireWorkspace,
   requireProductWriter,
+  manualReprocessRateLimit,
   async (req, res) => {
     const workspaceId = requestWorkspaceId(req);
     const suggestionId = metaString(req.params.id);

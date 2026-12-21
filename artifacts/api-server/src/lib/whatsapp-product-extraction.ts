@@ -54,6 +54,11 @@ import {
   resolveWhatsAppWindowSettledGate,
 } from "./whatsapp-product-bundle-settle.ts";
 import {
+  resolveExtractionJobAgeHorizonMs,
+  resolveExtractionMaxBatch,
+  resolveExtractionRescheduleBounds,
+} from "./whatsapp-extraction-rate-limits.ts";
+import {
   expandFoldedAlbumCandidates,
   prepareAlbumFoldedSources,
 } from "./whatsapp-album-vision-folding.ts";
@@ -227,16 +232,22 @@ export function extractionProductInput(candidate: ProductExtractionCandidate) {
 // Association decisions wake `waiting_association` jobs immediately. Back off
 // the timed safety-net re-check as a job ages so unresolved history conflicts
 // do not churn claim/defer writes every hour (or minute) indefinitely.
+// The aged ladder is B6a (approved decision #4): gaps stay within the
+// reschedule bounds (≤6-24h) and reach the maximum at the job-age horizon
+// (72h) — both preliminary values behind feature flags.
+const RESCHEDULE_MIN_AGE_MS = 24 * 60 * 60_000;
+
 export function waitingAssociationNextRunAt(
   createdAt: Date | null | undefined,
   nowMs = Date.now(),
 ): Date {
   const ageMs = createdAt ? Math.max(0, nowMs - createdAt.getTime()) : 0;
+  const { minMs, maxMs } = resolveExtractionRescheduleBounds();
   const delayMs =
-    ageMs >= 72 * 60 * 60_000
-      ? 24 * 60 * 60_000
-      : ageMs >= 24 * 60 * 60_000
-        ? 6 * 60 * 60_000
+    ageMs >= resolveExtractionJobAgeHorizonMs()
+      ? maxMs
+      : ageMs >= RESCHEDULE_MIN_AGE_MS
+        ? minMs
         : 60 * 60_000;
   return new Date(nowMs + delayMs);
 }
@@ -2962,8 +2973,9 @@ export async function claimNextWhatsAppProductExtractionJobs(input?: {
       )
       .orderBy(
         // Fresh work before a re-check. A waiting job is by definition older
-        // than anything pending, and `limit(3)` is the whole throughput of this
-        // pipeline: reclaimed purely by age, the thirteen parked jobs of
+        // than anything pending, and the claim batch (B6a: 20 by default,
+        // feature-flagged) is the whole concurrency ceiling of this pipeline:
+        // reclaimed purely by age, the thirteen parked jobs of
         // 2026-11-27 would spend every pass re-deciding themselves and a
         // merchant's new message would wait behind them forever.
         asc(
@@ -2971,7 +2983,7 @@ export async function claimNextWhatsAppProductExtractionJobs(input?: {
         ),
         asc(whatsappProductExtractionJobs.createdAt),
       )
-      .limit(5)
+      .limit(resolveExtractionMaxBatch())
       .for("update", { skipLocked: true });
     if (pending.length === 0) return [];
     const claimedAt = new Date();
