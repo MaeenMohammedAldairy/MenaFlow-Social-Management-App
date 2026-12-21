@@ -162,3 +162,23 @@
 | `artifacts/api-server/src/lib/schema-readiness.ts` + حارس lockdown + `workspace-deletion.ts` | حراس M1 |
 | `docs/audit/whatsapp-extraction-decisions-and-exceptions-2026-12-17.md` | سجل القرارات وحالات الاستثناء |
 | `docs/audit/whatsapp-extraction-final-report-2026-12-17.md` | هذا التقرير |
+
+## 10. إغلاق — 2026-12-21 (جلسة التنفيذ)
+
+سُجِّل هذا القسم لتوثيق إغلاق التوصيات الثماني بعد اكتمال دفعات التنفيذ،
+وهو سجل ولا يُعيد كتابة أقسام التقرير الأصلية.
+
+| التوصية | الحالة | الدليل |
+| --- | --- | --- |
+| 1. تطبيق M1 على الإنتاج | ✅ **مُطبَّق** (تأكيد المالك الصريح «طبّق الآن») | نُفِّذ عبر Supabase migration runner وسُجِّل `20261221195747:whatsapp_group_status_tristate`; التحقق: 4 أعمدة ثقة + CHECK + جدول `mena_whatsapp_group_status_events` (RLS نافٍ) + المشغّل قائم؛ التوزيع **131 `verified` (مُدرَجة) + 18 `discovered` (تنتظر تحقق التاجر)** |
+| تحديث `LIVE_MIGRATION_HISTORY` | ✅ | إضافة السجل + تعيين `APPLIED_UNDER_ANOTHER_VERSION` (الملف `20261217120000` ↔ الحي `20261221195747`) — **migration-history أخضر 4/4** |
+| 2+3. تداخل قيد FK (H4-b) | ✅ **مُغلق بالتدقيق** | القيد `mena_whatsapp_message_media_message_fk` على الإنتاج: مُركّب `(message_id, workspace_id, instance_name)`، `convalidated=true`، `ON UPDATE CASCADE ON DELETE RESTRICT`، وفهرس الطفل `mena_whatsapp_message_media_msg_ws_inst_idx` قائم؛ حزمة H4 كاملة **6/6 خضراء على PG 17.12**. التداخل المُبلَّغ عنه (قياس stash 2026-12-17) لم يُعِد الظهور — أُغلق بالفحص |
+| 4. B6a القيم الأربع | ✅ (دفعة سابقة `8ab3498`) | قيم أولية خلف أعلام + اختبار حَمل |
+| 5. F3 جولة الاستعادة | ✅ (دفعة `7b11f36`) | جولة فعلية backup→verify→restore + `scripts/db-backup-restore-drill.test.mjs` |
+| 6. F1/F2 | ✅ **حزمة تسليم** — خطوتان بشريتان | `docs/owner-handoff-legal-and-meta.md` (نصوص + صفحات + بوابة اكتمال + روابط Meta جاهزة؛ تبقى: `OPERATOR` + مراجعة قانونية + تقديم Meta — خارج حدود التنفيذ الآلي بالقرار المعتمد) |
+| 7. B0b=(ب) | ✅ **مُغلق** (قرار المالك: «مغطاة بـB6b») | السجلات المكشوفة = الوظائف الميتة (392) وقد أُحييت في مكانها عبر مسار إعادة المعالجة المعتمد (B6b) — لا تعديل/حذف/نقل خارجه |
+| 8. H4-b فحص FK | ✅ (انظر السطر الثالث) | — |
+| بند إضافي: تشغيل B6b على الإنتاج | ⏳ **بيد المالك** (قرار: «سأشغّل السكربت بنفسي») | الأمران في `docs/whatsapp-dead-job-revival-runbook.md` + استعلامات التحقق — الـ392 مُؤهَّلة والتشغيل يُنفَّذ من بيئة لها وصول |
+
+**نتيجة الحزمة**: `not ok 484` (migration-history) — آخر أحمر مقصود — **أُغلق**؛
+الحالة المباركة بلا أحمر مقصود بعد هذا الإغلاق.

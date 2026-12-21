@@ -1,4 +1,7 @@
 -- M1 — WhatsApp group trust tri-state (B1a, decision approved 2026-12-17).
+-- Applied to the live project on 2026-12-21 under version 20261221195747
+-- (the Supabase migration runner stamps its own timestamp — mapped in
+-- APPLIED_UNDER_ANOTHER_VERSION in migration-history.test.mjs).
 --
 -- Adds the `status` lifecycle (`verified` / `discovered` / `rejected`) to
 -- `mena_whatsapp_group_jids` plus an append-only transition audit table fed by
