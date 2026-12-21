@@ -27,6 +27,10 @@ import {
 } from "@workspace/db";
 import { randomUUID } from "node:crypto";
 import { ensureSyncState } from "./whatsapp-sync-state.ts";
+import {
+  rearmExtractionJobOnEditedMessage,
+  snapshotStoredWhatsAppContent,
+} from "./whatsapp-message-edit-rearm.ts";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 import {
@@ -49,6 +53,7 @@ import {
   getWhatsAppRecordRemoteJids,
   getWhatsAppWebhookGroupJidCandidates,
   hasWhatsAppMessageContent,
+  hasWhatsAppImportedContentChanged,
   isWhatsAppAlbumContainer,
   isWhatsAppRevokeProtocolMessage,
   filterHistoryRecordsForGroup,
@@ -583,6 +588,13 @@ async function persistImportedMessage(
       }
     }
 
+    // Phase 0: snapshot the stored readable content before the upsert so a
+    // later edit can be told apart from a duplicate replay (the job row is
+    // unique per message, so the insert below alone would swallow an edit).
+    const existingMessage = await snapshotStoredWhatsAppContent(transaction, {
+      workspaceId, instanceName, groupId, remoteMessageId,
+    });
+
     const [saved] = await transaction
       .insert(menaWhatsAppMessages)
       .values(effectiveRow)
@@ -785,6 +797,17 @@ async function persistImportedMessage(
           .onConflictDoNothing();
       }
     }
+    // An edit that changed the readable content re-arms the existing job
+    // instead of dying on the insert's conflict clause above.
+    await rearmExtractionJobOnEditedMessage(transaction, {
+      workspaceId,
+      saved,
+      existing: existingMessage,
+      next: { textBody: effectiveRow.textBody, caption: effectiveRow.caption },
+      groupVerified,
+      shouldAutoExtractProducts,
+      isEmptyAlbumContainer: isEmptyWhatsAppAlbumContainer(effectiveRow),
+    });
     return saved ?? null;
   });
 

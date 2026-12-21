@@ -181,6 +181,56 @@ export function classifySenderRole(input: {
   return "unknown";
 }
 
+export type ExtractionSenderPolicyLike = {
+  role?: string | null;
+  trust?: string | null;
+};
+
+/**
+ * Sender role for a whole extraction group (Phase 0 unification).
+ *
+ * The worker used to derive the role from `fromMe`/`senderId` alone, so a
+ * supplier publishing into the merchant's group was classified `customer`
+ * (confidence penalty + misleading review reason + wrong source trust),
+ * even though the per-group sender registry already knew better.
+ *
+ * Precedence: the business owner's own messages (`fromMe`) → a sender the
+ * merchant registered as `supplier` or marked `trusted` → any other
+ * identified sender → unknown. `merchant` here keeps its existing meaning
+ * in this schema — "a catalog-fact source" — while `supplierDetected`
+ * records the finer fact for the suggestion payload without a migration.
+ * Policy keys are the registry's canonical forms (`phone:<digits>` /
+ * `lid:<id>`), which is also how `senderId` is stored on messages.
+ */
+export function resolveExtractionSenderRole(input: {
+  messages: readonly {
+    fromMe?: boolean | null;
+    senderId?: string | null;
+  }[];
+  policies?: ReadonlyMap<string, ExtractionSenderPolicyLike> | null;
+}): { role: SenderRole; supplierDetected: boolean } {
+  let supplierDetected = false;
+  let trustedSource = false;
+  let identifiedSender = false;
+  for (const message of input.messages) {
+    const policy = message.senderId
+      ? input.policies?.get(message.senderId)
+      : undefined;
+    if (policy?.role === "supplier") {
+      supplierDetected = true;
+      trustedSource = true;
+    }
+    if (policy?.trust === "trusted") trustedSource = true;
+    if (message.senderId || policy?.role === "buyer") identifiedSender = true;
+  }
+  if (input.messages.some((message) => message.fromMe)) {
+    return { role: "merchant", supplierDetected };
+  }
+  if (trustedSource) return { role: "merchant", supplierDetected };
+  if (identifiedSender) return { role: "customer", supplierDetected };
+  return { role: "unknown", supplierDetected };
+}
+
 function tokenSet(value: string): Set<string> {
   return new Set(
     normalizedProductName(value)

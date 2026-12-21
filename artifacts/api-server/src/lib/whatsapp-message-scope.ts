@@ -91,6 +91,30 @@ export function extractWhatsAppTextFromMessage(
   return texts.length > 0 ? texts.join("\n") : null;
 }
 
+/**
+ * Whether an incoming upsert actually changes the readable content of a
+ * message that is already stored (Phase 0: edited-message re-extraction).
+ *
+ * Duplicate webhook deliveries replay the same text and must stay no-ops;
+ * an edit (Evolution `editedMessage`, or a corrected history row) changes
+ * `textBody`/`caption` and must re-arm extraction. Callers compare the
+ * *effective* next values — i.e. after their usual null-coalescing against
+ * the stored row — so a media-only update that carries no text can never
+ * register as a change. Media-only edits are intentionally out of scope:
+ * they do not change what the text extraction read.
+ */
+export function hasWhatsAppImportedContentChanged(
+  existing: { textBody?: string | null; caption?: string | null } | null | undefined,
+  next: { textBody?: string | null; caption?: string | null },
+): boolean {
+  if (!existing) return false;
+  const norm = (value: string | null | undefined) => value ?? "";
+  return (
+    norm(existing.textBody) !== norm(next.textBody) ||
+    norm(existing.caption) !== norm(next.caption)
+  );
+}
+
 export function extractWhatsAppReplyToRemoteId(
   value: Record<string, unknown> | null,
 ): string | null {

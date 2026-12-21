@@ -135,8 +135,10 @@ import {
   computeExtractionConfidence,
   extractionConfidenceReasons,
   matchProductCandidate,
+  resolveExtractionSenderRole,
   type SenderRole,
 } from "./product-intake-policy.ts";
+import { getWhatsAppSenderPolicies } from "./whatsapp-sender-registry.ts";
 import { recordExtractionEvent } from "./product-intake-service.ts";
 import {
   getWhatsAppContentAssociationDecisions,
@@ -2131,13 +2133,33 @@ export async function processProductExtractionJob(
                 ? "RECORDED_ALBUM_COMPLETE"
                 : "RECORDED";
 
-  const senderRole: SenderRole = sourceMessages.some(
-    (message) => message.fromMe,
-  )
-    ? "merchant"
-    : sourceMessages.some((message) => message.senderId)
-      ? "customer"
-      : "unknown";
+  // Phase 0: consult the per-group sender registry before classifying the
+  // group. A supplier (or a sender the merchant marked trusted) publishing
+  // into the group is a catalog-fact source, not a customer signal — the old
+  // fromMe/senderId-only derivation penalized exactly those messages.
+  // The registry reader already degrades to an empty map when its table is
+  // absent; any other failure here must not fail a paid extraction, so the
+  // role simply falls back to the pre-registry derivation.
+  let senderPolicies:
+    | Awaited<ReturnType<typeof getWhatsAppSenderPolicies>>
+    | undefined;
+  const policyMessage = sourceMessages.find((message) => message.groupId);
+  if (policyMessage?.groupId) {
+    try {
+      senderPolicies = await getWhatsAppSenderPolicies(
+        job.workspaceId,
+        policyMessage.instanceName,
+        policyMessage.groupId,
+      );
+    } catch {
+      senderPolicies = undefined;
+    }
+  }
+  const senderResolution = resolveExtractionSenderRole({
+    messages: sourceMessages,
+    policies: senderPolicies,
+  });
+  const senderRole: SenderRole = senderResolution.role;
   const persisted = await db.transaction(async (transaction) => {
     await transaction.execute(sql`
       SELECT pg_advisory_xact_lock(
@@ -2523,6 +2545,9 @@ export async function processProductExtractionJob(
             folded: foldedStoredImages,
             pending: visionImages.pending,
           },
+          // Cost of this reading when the provider reported it (Phase 0):
+          // tokens of the accepted answer, alongside the per-call metering.
+          ai_token_usage: extraction.usage ?? null,
           // Which rial came from the country rather than from the message. The
           // review card asks the merchant to confirm it before one-tap approval.
           currencyDerivedFromCountry: candidate.currencyDerivedFromCountry,
@@ -2554,6 +2579,12 @@ export async function processProductExtractionJob(
           }),
           generated_sku: hasGeneratedSku,
           sender_role: senderRole,
+          // Finer than the schema's merchant/customer/unknown enum: records
+          // that a registry-known supplier authored the group, so review and
+          // a future offers model can attribute it without a migration.
+          ...(senderResolution.supplierDetected
+            ? { supplier_sender: true }
+            : {}),
           evidence_spans: candidate.evidenceSpans ?? {},
         }),
         evidence: sanitizeJsonbValue(candidate.evidence),

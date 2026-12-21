@@ -4,6 +4,7 @@ import {
   buildGeminiRequestBody,
   buildOpenAiRequestBody,
   callAiProvider,
+  normalizeAiTokenUsage,
 } from "./ai-provider.ts";
 
 test("keeps Gemini prompts text-only and removes media links and data URIs", () => {
@@ -343,4 +344,45 @@ test("cooldown refusal exposes its deadline without making another request", asy
     if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS;
     else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
   }
+});
+
+test("normalizes OpenAI usage (snake_case) and derives a missing total", () => {
+  assert.deepEqual(
+    normalizeAiTokenUsage({
+      prompt_tokens: 1234,
+      completion_tokens: 567,
+      total_tokens: 1801,
+    }),
+    { promptTokens: 1234, completionTokens: 567, totalTokens: 1801 },
+  );
+  assert.deepEqual(
+    normalizeAiTokenUsage({ prompt_tokens: 10, completion_tokens: 5 }),
+    { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+  );
+  assert.equal(normalizeAiTokenUsage(undefined), undefined);
+  assert.equal(normalizeAiTokenUsage(null), undefined);
+  assert.equal(normalizeAiTokenUsage("nope"), undefined);
+});
+
+test("normalizes Gemini usageMetadata (camelCase) and drops non-finite counts", () => {
+  assert.deepEqual(
+    normalizeAiTokenUsage({
+      promptTokenCount: 2000,
+      candidatesTokenCount: 800,
+      totalTokenCount: 2800,
+    }),
+    { promptTokens: 2000, completionTokens: 800, totalTokens: 2800 },
+  );
+  // One bad field invalidates only itself; a provider-reported total is
+  // kept even when a component count is unusable.
+  assert.deepEqual(
+    normalizeAiTokenUsage({
+      prompt_tokens: "12",
+      completion_tokens: 5,
+      total_tokens: 17,
+    }),
+    { completionTokens: 5, totalTokens: 17 },
+  );
+  // Nothing usable at all collapses to undefined, never an empty object.
+  assert.equal(normalizeAiTokenUsage({}), undefined);
 });

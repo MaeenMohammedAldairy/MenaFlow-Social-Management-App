@@ -17,7 +17,10 @@
  * Pure: no database, no model, no side effects.
  */
 
-import { currencyCodeFromEvidence } from "./product-currency-resolution.ts";
+import {
+  currencyCodeFromEvidence,
+  resolveCurrencyFromEvidence,
+} from "./product-currency-resolution.ts";
 import {
   collapseWhitespace,
   collapseWhitespacePreservingLines,
@@ -408,6 +411,30 @@ function buildPriceOptions(
     });
   }
   return options;
+}
+
+/**
+ * Fill each option's currency from its own neighbourhood phrase, using the
+ * same strict-then-country resolution as the product's main currency.
+ *
+ * `buildPriceOptions` only knows strict phrases («ريال يمني» → YER), so a bare
+ * «ريال» left every option at `currency: null` and the review card fell back
+ * to «تحقق من العملة» even when the workspace country settled the main price.
+ * An explicit code already on an option is never overwritten, and without a
+ * country (or an unusable phrase) the option stays null — never guessed.
+ */
+export function withResolvedPriceOptionCurrencies(
+  options: readonly PriceOption[],
+  country?: string | null,
+): PriceOption[] {
+  return options.map((option) => {
+    if (option.currency) return option;
+    const resolved = resolveCurrencyFromEvidence({
+      evidence: option.currencyEvidence,
+      country,
+    }).code;
+    return resolved ? { ...option, currency: resolved } : option;
+  });
 }
 
 const PLAIN_AMOUNT = /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/;

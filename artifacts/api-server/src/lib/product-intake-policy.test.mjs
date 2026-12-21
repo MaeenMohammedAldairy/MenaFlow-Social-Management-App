@@ -8,6 +8,7 @@ import {
   extractionConfidenceReasons,
   matchProductCandidate,
   requiresOverrideReason,
+  resolveExtractionSenderRole,
 } from "./product-intake-policy.ts";
 
 const data = {
@@ -72,6 +73,59 @@ test("sender role comes from fromMe or a known merchant sender", () => {
   );
   assert.equal(classifySenderRole({ senderId: "customer-1" }), "customer");
   assert.equal(classifySenderRole({}), "unknown");
+});
+
+test("extraction group role honors the sender registry: supplier/trusted are catalog sources, not customers", () => {
+  const policies = new Map([
+    ["phone:967700000001", { role: "supplier", trust: "normal" }],
+    ["phone:967700000002", { role: "buyer", trust: "normal" }],
+    ["lid:12345678901234", { role: "unknown", trust: "trusted" }],
+  ]);
+  // A supplier publishing into the merchant's group is a catalog-fact source.
+  assert.deepEqual(
+    resolveExtractionSenderRole({
+      messages: [{ fromMe: false, senderId: "phone:967700000001" }],
+      policies,
+    }),
+    { role: "merchant", supplierDetected: true },
+  );
+  // A registered buyer stays a customer signal.
+  assert.deepEqual(
+    resolveExtractionSenderRole({
+      messages: [{ fromMe: false, senderId: "phone:967700000002" }],
+      policies,
+    }),
+    { role: "customer", supplierDetected: false },
+  );
+  // Trust alone (no supplier role recorded yet) also counts as a fact source.
+  assert.deepEqual(
+    resolveExtractionSenderRole({
+      messages: [{ fromMe: false, senderId: "lid:12345678901234" }],
+      policies,
+    }),
+    { role: "merchant", supplierDetected: false },
+  );
+  // The owner's own messages win; unregistered senders keep the old behavior.
+  assert.deepEqual(
+    resolveExtractionSenderRole({
+      messages: [{ fromMe: true, senderId: null }],
+      policies,
+    }),
+    { role: "merchant", supplierDetected: false },
+  );
+  assert.deepEqual(
+    resolveExtractionSenderRole({
+      messages: [{ fromMe: false, senderId: "phone:999" }],
+      policies,
+    }),
+    { role: "customer", supplierDetected: false },
+  );
+  assert.deepEqual(
+    resolveExtractionSenderRole({
+      messages: [{ fromMe: false, senderId: null }],
+    }),
+    { role: "unknown", supplierDetected: false },
+  );
 });
 
 test("an exact SKU blocks product creation unless an override reason is given", () => {

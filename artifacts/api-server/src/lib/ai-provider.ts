@@ -98,11 +98,65 @@ export type AiProviderCallOptions = AiProviderOptions & {
   ignoreProviderCooldowns?: boolean;
 };
 
+export type AiTokenUsage = {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+};
+
 export type AiProviderResult = {
   content: string;
   model: string;
   provider: "openai" | "gemini";
+  /**
+   * Provider-reported token usage when the response carried it. Until Phase 0
+   * this was parsed by nobody and dropped, so extraction cost could only be
+   * counted in calls. Optional: callers that never read it are unaffected.
+   */
+  usage?: AiTokenUsage;
 };
+
+/**
+ * Normalize a provider `usage` object (OpenAI snake_case or Gemini
+ * `usageMetadata` camelCase) into one shape. Unknown or non-finite fields are
+ * omitted rather than coerced — a fabricated zero would read as free.
+ */
+export function normalizeAiTokenUsage(raw: unknown): AiTokenUsage | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const pick = (...keys: string[]): number | undefined => {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+        return value;
+      }
+    }
+    return undefined;
+  };
+  const promptTokens = pick("prompt_tokens", "promptTokenCount", "promptTokens");
+  const completionTokens = pick(
+    "completion_tokens",
+    "candidatesTokenCount",
+    "completionTokens",
+  );
+  const totalTokens =
+    pick("total_tokens", "totalTokenCount", "totalTokens") ??
+    (promptTokens !== undefined && completionTokens !== undefined
+      ? promptTokens + completionTokens
+      : undefined);
+  if (
+    promptTokens === undefined &&
+    completionTokens === undefined &&
+    totalTokens === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -443,20 +497,26 @@ async function callOpenAI(
       message?: { content?: string | null };
       finish_reason?: string | null;
     }>;
+    usage?: unknown;
   };
   const choice = payload.choices?.[0];
   if (choice?.finish_reason === "length")
     throw new Error("OPENAI_INCOMPLETE_RESPONSE");
   const content = choice?.message?.content?.trim();
   if (!content) throw new Error("OPENAI_EMPTY_RESPONSE");
-  return { content, model, provider: "openai" };
+  return {
+    content,
+    model,
+    provider: "openai",
+    usage: normalizeAiTokenUsage(payload.usage),
+  };
 }
 
 async function callGeminiModel(
   modelName: string,
   geminiKey: string,
   options: AiProviderOptions,
-): Promise<string> {
+): Promise<{ content: string; usage?: AiTokenUsage }> {
   const geminiBody = buildGeminiRequestBody(options);
 
   const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? 30_000);
@@ -484,6 +544,7 @@ async function callGeminiModel(
       content?: { parts?: Array<{ text?: string }> };
       finishReason?: string;
     }>;
+    usageMetadata?: unknown;
   };
   const candidate = payload.candidates?.[0];
   if (candidate?.finishReason === "MAX_TOKENS")
@@ -493,7 +554,7 @@ async function callGeminiModel(
     .join("")
     .trim();
   if (!content) throw new Error("GEMINI_EMPTY_RESPONSE");
-  return content;
+  return { content, usage: normalizeAiTokenUsage(payload.usageMetadata) };
 }
 
 async function callGemini(
@@ -522,8 +583,8 @@ async function callGemini(
         : new DOMException("The operation was aborted.", "AbortError");
     }
     try {
-      const content = await callGeminiModel(model, key, options);
-      return { content, model, provider: "gemini" };
+      const { content, usage } = await callGeminiModel(model, key, options);
+      return { content, model, provider: "gemini", usage };
     } catch (error) {
       if (options.signal?.aborted) throw error;
       lastError =

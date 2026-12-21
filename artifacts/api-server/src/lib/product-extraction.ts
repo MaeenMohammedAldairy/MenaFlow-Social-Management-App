@@ -31,6 +31,7 @@ import {
   findPriceMentions,
   normalizePriceTextPreservingLines,
   resolveExtractedPrice,
+  withResolvedPriceOptionCurrencies,
   type PriceMention,
   type PriceOption,
   type PriceStatus,
@@ -793,6 +794,13 @@ export function normalizeProductExtractionResponse(
     // stamped SAR on the 3,000), and the quote a model returns for a price is
     // often only the digits anyway.
     const country = context.workspaceCountry ?? null;
+    // Price options carry the same bare-«ريال» ambiguity as the main price;
+    // settle each option's currency from its own neighbourhood phrase (and
+    // the workspace country as last resort) so the review card never shows
+    // «تحقق من العملة» for an amount the main price already resolved.
+    if (price.options && price.options.length > 0) {
+      price.options = withResolvedPriceOptionCurrencies(price.options, country);
+    }
     const variantPhrases = [
       ...new Set(
         variants.flatMap((variant) => {
@@ -1383,6 +1391,12 @@ export async function extractWhatsAppProductCandidates(
    * what the model had written.
    */
   rawResponse: string;
+  /**
+   * Provider-reported tokens for the accepted answer when the provider sent
+   * them. Lets a suggestion carry its own extraction cost instead of only a
+   * call count. Null when the provider reported no usage.
+   */
+  usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | null;
 }> {
   const localSources = toLocalProductExtractionSources(sources);
   const images = context.images ?? [];
@@ -1646,6 +1660,7 @@ export async function extractWhatsAppProductCandidates(
   // The last answer the model sent, kept for the few hours it takes to diagnose
   // a rejection. `rawResponse` follows the retry that was actually accepted.
   let rawResponse = result.content;
+  let usage = result.usage ?? null;
   let normalized: ReturnType<typeof normalizeProductExtractionResponse>;
   // The grounding check compares the images with the ids the *model was shown*,
   // which are the short local ones. Passing the caller's real message ids here
@@ -1718,12 +1733,14 @@ export async function extractWhatsAppProductCandidates(
     }
     model = fallbackResult.model;
     rawResponse = fallbackResult.content;
+    usage = fallbackResult.usage ?? usage;
   }
   return {
     model,
     candidates: remapProductExtractionCandidates(normalized, sources),
     promptVersion: PRODUCT_EXTRACTION_PROMPT_VERSION,
     rawResponse,
+    usage,
   };
 }
 

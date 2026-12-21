@@ -8,6 +8,7 @@ import {
   extractWhatsAppWebhookMessageId,
   filterHistoryRecordsForGroup,
   getWhatsAppRecordRemoteJids,
+  hasWhatsAppImportedContentChanged,
   isWhatsAppRevokeProtocolMessage,
 } from "./whatsapp-message-scope.ts";
 
@@ -325,4 +326,37 @@ test("extractWhatsAppWebhookBatch expands data.keys delete batches and inherits 
   assert.deepEqual(expanded?.[2], { key: { id: "m3", remoteJid: "789@g.us" } });
 
   assert.deepEqual(extractWhatsAppWebhookBatch({ data: { keys: [] } }), []);
+});
+
+test("edited-message detection: identical replays are no-ops, text/caption edits are changes", () => {
+  const stored = { textBody: "السعر 4750 ريال", caption: null };
+  // Duplicate webhook replay: same effective content.
+  assert.equal(hasWhatsAppImportedContentChanged(stored, { ...stored }), false);
+  // A price correction changes textBody.
+  assert.equal(
+    hasWhatsAppImportedContentChanged(stored, {
+      textBody: "السعر 4500 ريال",
+      caption: null,
+    }),
+    true,
+  );
+  // A caption-only edit (text null coalesced to stored) still counts.
+  assert.equal(
+    hasWhatsAppImportedContentChanged(stored, {
+      textBody: "السعر 4750 ريال",
+      caption: "تعديل: السعر للجنوب مختلف",
+    }),
+    true,
+  );
+  // First sighting is never a "change" — the initial job insert handles it.
+  assert.equal(hasWhatsAppImportedContentChanged(null, stored), false);
+  assert.equal(hasWhatsAppImportedContentChanged(undefined, stored), false);
+  // Null and empty are the same readable content.
+  assert.equal(
+    hasWhatsAppImportedContentChanged(
+      { textBody: null, caption: "" },
+      { textBody: "", caption: null },
+    ),
+    false,
+  );
 });
