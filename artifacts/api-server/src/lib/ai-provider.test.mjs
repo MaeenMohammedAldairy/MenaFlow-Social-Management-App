@@ -351,6 +351,7 @@ test("provider isolation: an OpenAI 429 cools OpenAI alone and Gemini answers", 
   const oldOpen = process.env.OPENAI_API_KEY;
   const oldGemini = process.env.GEMINI_API_KEY;
   const oldCooldown = process.env.AI_PROVIDER_COOLDOWN_MS;
+  const oldOrder = process.env.AI_PROVIDER_ORDER;
   const originalFetch = globalThis.fetch;
   const hosts = [];
   try {
@@ -358,6 +359,9 @@ test("provider isolation: an OpenAI 429 cools OpenAI alone and Gemini answers", 
     process.env.OPENAI_API_KEY = "test-key";
     process.env.GEMINI_API_KEY = "test-key";
     process.env.AI_PROVIDER_COOLDOWN_MS = "90000";
+    // This scenario isolates an OpenAI-first failure; the default order is
+    // Gemini-first, so pin the old order for the duration of the test.
+    process.env.AI_PROVIDER_ORDER = "openai,gemini";
     globalThis.fetch = async (url) => {
       const host = new URL(String(url)).host;
       hosts.push(host);
@@ -407,6 +411,8 @@ test("provider isolation: an OpenAI 429 cools OpenAI alone and Gemini answers", 
     else process.env.GEMINI_API_KEY = oldGemini;
     if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS;
     else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
+    if (oldOrder === undefined) delete process.env.AI_PROVIDER_ORDER;
+    else process.env.AI_PROVIDER_ORDER = oldOrder;
   }
 });
 

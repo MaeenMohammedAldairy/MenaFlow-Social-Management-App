@@ -494,10 +494,23 @@ test("bundle member overrides validate their shape and map their errors", async 
 
     // Each domain error keeps its own status: a missing bundle is not the same
     // problem as a bundle that is too large to split.
+    const messages = new Map();
     for (const [code, status] of [
       ["BUNDLE_NOT_FOUND", 404],
       ["MESSAGE_NOT_IN_BUNDLE", 404],
       ["BUNDLE_TOO_LARGE", 409],
+      ["INVALID_CHOICE", 409],
+      ["MOVE_TARGET_NOT_FOUND", 404],
+      ["MOVE_SENDER_MISMATCH", 409],
+      ["MOVE_BLOCKED_BY_REJECTION", 409],
+      ["MOVE_WITH_TEXT_NOT_ALLOWED", 409],
+      ["MOVE_WITH_CAPTION_NOT_ALLOWED", 409],
+      ["MOVE_MEDIA_NOT_STORED", 409],
+      ["BUNDLE_TOO_SMALL_TO_REMOVE", 409],
+      ["PRIMARY_AD_REQUIRES_TEXT", 409],
+      ["COVER_MEDIA_INVALID", 409],
+      ["MULTIPLE_PRIMARY_ADS", 409],
+      ["MULTIPLE_COVERS", 409],
     ]) {
       state.errorCode = code;
       const response = await fetch(url, {
@@ -508,8 +521,17 @@ test("bundle member overrides validate their shape and map their errors", async 
         }),
       });
       assert.equal(response.status, status, code);
-      assert.equal((await response.json()).code, code);
+      const body = await response.json();
+      assert.equal(body.code, code);
+      assert.ok(body.error, `${code} must carry its own sentence`);
+      messages.set(code, body.error);
     }
+    // One sentence per refusal rule — the fixed failure mode is a single
+    // generic message for every cause, merchant included.
+    assert.equal(new Set(messages.values()).size, messages.size);
+    assert.match(messages.get("MOVE_WITH_CAPTION_NOT_ALLOWED"), /تعليقًا/);
+    assert.match(messages.get("MOVE_WITH_TEXT_NOT_ALLOWED"), /نصًّا/);
+    assert.match(messages.get("INVALID_CHOICE"), /تغيّرت الحزمة/);
   });
 });
 

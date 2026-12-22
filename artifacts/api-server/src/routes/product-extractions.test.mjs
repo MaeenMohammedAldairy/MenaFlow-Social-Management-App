@@ -592,6 +592,82 @@ test("source-specific review rejects blank and repeated message IDs", async () =
   });
 });
 
+test("the list names the accepted bundle behind a suggestion so its card can split it", async () => {
+  await withRoutes(async (url) => {
+    fixture.rows.productExtractionSuggestions = [
+      {
+        id: "s1",
+        workspaceId: "ws",
+        status: "review",
+        classification: "product",
+        groupKey: "g1",
+        version: 1,
+        senderRole: "merchant",
+        supplierId: null,
+        matchedProductId: null,
+        mediaState: null,
+        extractedData: {},
+        evidence: {},
+        createdAt: new Date(),
+      },
+    ];
+    fixture.rows.productExtractionSources = [
+      {
+        workspaceId: "ws",
+        suggestionId: "s1",
+        messageId: "m1",
+        textBody: "عرض",
+        caption: null,
+        senderId: "sender",
+        senderName: "متجر",
+        groupId: "group",
+        instanceName: "instance",
+        groupName: null,
+        messageTimestamp: new Date(),
+        cover: null,
+      },
+      {
+        workspaceId: "ws",
+        suggestionId: "s1",
+        messageId: "m2",
+        textBody: null,
+        caption: null,
+        senderId: "sender",
+        senderName: "متجر",
+        groupId: "group",
+        instanceName: "instance",
+        groupName: null,
+        messageTimestamp: new Date(),
+        cover: null,
+      },
+    ];
+    const headers = { "x-workspace": "ws", "x-owner": "owner" };
+    const list = async () => {
+      const response = await fetch(
+        `${url}/social/products/whatsapp-extractions`,
+        { headers },
+      );
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    // No accepted bundle covers the group: nothing to split.
+    fixture.bundle = null;
+    let body = await list();
+    assert.equal(body.suggestions[0].bundleId, null);
+    assert.deepEqual(body.suggestions[0].bundleMemberIds, []);
+    // An accepted bundle covers it: the card gets its identity and members.
+    fixture.bundle = {
+      bundleId: "bundle-1",
+      memberIds: ["m1", "m2"],
+      conflict: false,
+    };
+    body = await list();
+    assert.equal(body.suggestions[0].bundleId, "bundle-1");
+    assert.deepEqual(body.suggestions[0].bundleMemberIds, ["m1", "m2"]);
+    assert.ok(fixture.lookups.some((l) => l.w === "ws" && l.id === "m1"));
+  });
+});
+
 test("manual queue API validates inputs and reports group conflicts", async () => {
   await withRoutes(async (url) => {
     let response = await post(`${url}/social/products/extract-whatsapp`, {

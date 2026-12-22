@@ -246,10 +246,16 @@ router.get(
       eq(productExtractionSuggestions.workspaceId, workspaceId),
       ne(productExtractionSuggestions.status, "dismissed"),
     );
+    // The same presence test as `suggestionHasPrice` in the list policy,
+    // applied inside SQL so the missing-price count and the `price=missing`
+    // filter cannot disagree with the rows they describe.
+    const hasPriceExpr = () =>
+      sql<boolean>`coalesce(btrim(${productExtractionSuggestions.extractedData}->>'price'), '') <> ''`;
     const countRows = await db
       .select({
         classification: productExtractionSuggestions.classification,
         status: productExtractionSuggestions.status,
+        hasPrice: hasPriceExpr(),
         total: sql<number>`count(*)::int`,
       })
       .from(productExtractionSuggestions)
@@ -257,6 +263,7 @@ router.get(
       .groupBy(
         productExtractionSuggestions.classification,
         productExtractionSuggestions.status,
+        hasPriceExpr(),
       );
     const suggestionCounts = summarizeProductExtractionSuggestions(countRows);
     const senderRoleFilter =
@@ -313,6 +320,11 @@ router.get(
       ...(senderRoleFilter
         ? [eq(productExtractionSuggestions.senderRole, senderRoleFilter)]
         : []),
+      ...(listQuery.pricePresence === "missing"
+        ? [sql`not (${hasPriceExpr()})`]
+        : listQuery.pricePresence === "present"
+          ? [hasPriceExpr()]
+          : []),
     );
     const suggestions = await db
       .select()
@@ -324,6 +336,7 @@ router.get(
     const unfiltered =
       listQuery.classification === null &&
       listQuery.statuses.length === 0 &&
+      listQuery.pricePresence === "any" &&
       senderRoleFilter === null &&
       !sourceMessageId;
     const total = unfiltered
@@ -805,6 +818,43 @@ router.get(
       });
       sourcesBySuggestionId.set(source.suggestionId, current);
     }
+    // Accepted-bundle identity per extraction group on this page, resolved
+    // once per distinct `groupKey` through the single grouping authority.
+    // The review card's split action needs the bundle the merchant is
+    // actually looking at; a group nobody accepted has no bundle to split,
+    // and a failed resolution degrades to «no split» rather than failing
+    // the whole page.
+    const bundleByGroupKey = new Map<
+      string,
+      { bundleId: string; memberIds: string[] } | null
+    >();
+    for (const suggestion of suggestions) {
+      const groupKey = suggestion.groupKey;
+      if (!groupKey || bundleByGroupKey.has(groupKey)) continue;
+      const firstSourceId =
+        sourcesBySuggestionId.get(suggestion.id)?.[0]?.id ?? null;
+      if (!firstSourceId) {
+        bundleByGroupKey.set(groupKey, null);
+        continue;
+      }
+      try {
+        const group = await resolveProductGroup(workspaceId, firstSourceId);
+        bundleByGroupKey.set(
+          groupKey,
+          group && !group.conflict && group.bundleId && group.memberIds.length > 1
+            ? { bundleId: group.bundleId, memberIds: group.memberIds }
+            : null,
+        );
+      } catch {
+        bundleByGroupKey.set(groupKey, null);
+      }
+    }
+    const bundleForSuggestion = (suggestion: {
+      groupKey: string | null;
+    }): { bundleId: string; memberIds: string[] } | null =>
+      suggestion.groupKey
+        ? (bundleByGroupKey.get(suggestion.groupKey) ?? null)
+        : null;
     res.json({
       suggestions: suggestions.map((suggestion) => {
         const suggestionSources = sourcesBySuggestionId.get(suggestion.id) ?? [];
@@ -943,6 +993,12 @@ router.get(
             : null,
           missingFields,
           missingFieldMessages: missingProductFieldMessages(missingFields),
+          // The accepted bundle behind this reading, when one exists: the
+          // card splits it through the bundle-member overrides, which
+          // re-extract both halves. `null` means there is no accepted
+          // bundle here to split.
+          bundleId: bundleForSuggestion(suggestion)?.bundleId ?? null,
+          bundleMemberIds: bundleForSuggestion(suggestion)?.memberIds ?? [],
           reviewReasons: productReviewReasons(reviewInput),
           canQuickApprove: canQuickApproveProductSuggestion(reviewInput),
           canBulkApprove: canBulkApproveProductSuggestion(reviewInput),

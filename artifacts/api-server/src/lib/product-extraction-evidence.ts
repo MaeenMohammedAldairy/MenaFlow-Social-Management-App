@@ -50,6 +50,140 @@ export function deriveAvailabilityFromText(
   return seen.size === 1 ? [...seen][0]! : null;
 }
 
+/**
+ * Deterministic category derivation for ads that never state one.
+ *
+ * The extraction prompt keeps `category` a literal source phrase only (a
+ * taxonomy word the model invents is dropped by the grounding gate), and
+ * supplier ads almost never utter a category phrase — 181 of 186 live
+ * products carried none. This derivation is the deliberate second tier: it
+ * never touches the literal gate, it only fills the gap afterwards from
+ * distinctive product words, and the result is marked `derived_rules` at
+ * the call site so the merchant sees it as a suggestion, not catalog truth.
+ * Specific phrases are ordered before generic ones; doubt returns null.
+ */
+const CATEGORY_RULES: Array<{ category: string; keywords: string[] }> = [
+  {
+    category: "سيارات وإكسسواراتها",
+    keywords: [
+      "منظم سياره", "حامل سياره", "غطاء سياره", "فرش سياره",
+      "ممسحه سياره", "حامل جوال للسياره",
+    ],
+  },
+  {
+    category: "ملابس داخلية",
+    keywords: [
+      "حماله صدر", "حمالات صدر", "صدريه", "كلوت", "مشد",
+      "ملابس داخليه", "قميص نوم", "لانجري",
+    ],
+  },
+  {
+    category: "أطفال وألعاب",
+    keywords: [
+      "العاب اطفال", "لعبه اطفال", "دميه", "حفاض", "رضاعه اطفال",
+      "شفاط حليب", "عربيه اطفال", "مكعبات بناء",
+    ],
+  },
+  {
+    category: "عطور وبخور",
+    keywords: ["عطر", "بخور", "مسك", "عود", "معطر جو", "perfume"],
+  },
+  {
+    category: "عناية وجمال",
+    keywords: [
+      "زيت شعر", "زيت طبيعي", "زيوت طبيعيه", "كريم", "شامبو",
+      "سيروم", "لوشن", "واقي شمس", "صابون",
+    ],
+  },
+  {
+    category: "مطبخ وأدواته",
+    keywords: [
+      "قدر ضغط", "مقلاه", "سكين مطبخ", "خلاط", "عصاره",
+      "قلايه هوائيه", "غلايه", "محضر طعام", "حافظه طعام",
+    ],
+  },
+  {
+    category: "إضاءة",
+    keywords: ["مصباح", "لمبه", "كشاف", "شريط اضاءه", "اضاءه ليد", "فانوس"],
+  },
+  {
+    category: "رياضة ولياقة",
+    keywords: ["دمبل", "حزام مقاومه", "بساط يوغا", "قفاز ملاكمه", "جهاز رياضي"],
+  },
+  {
+    category: "أحذية",
+    keywords: ["حذاء", "صندل", "شبشب", "جزمه", "نعال", "كوتشي"],
+  },
+  {
+    category: "ملابس نسائية",
+    keywords: [
+      "فستان", "عبايه", "جلابيه", "بلوزه", "تنوره",
+      "طقم نسائي", "بيجامه", "بجامه",
+    ],
+  },
+  {
+    category: "ملابس رجالية",
+    keywords: ["ثوب", "دشداشه", "قميص رجالي", "بنطلون", "جاكيت رجالي"],
+  },
+  {
+    category: "أجهزة منزلية",
+    keywords: ["غساله", "ثلاجه", "مكيف", "فرن كهربائي", "ميكروويف", "مكنسه", "سخان"],
+  },
+  {
+    category: "أثاث ومستلزمات منزل",
+    keywords: [
+      "وساده", "مقعد", "كرسي", "طاوله", "كنبه", "ستاره",
+      "سجاده", "مرتبه", "منظم تخزين", "رف تخزين",
+    ],
+  },
+  {
+    category: "إلكترونيات وهواتف",
+    keywords: [
+      "شاحن", "باور بانك", "سماعه", "سماعات", "كيبل شحن",
+      "محول كهرباء", "هاتف", "جوال", "ايفون", "سامسونج",
+      "جراب هاتف", "حمايه شاشه",
+    ],
+  },
+];
+
+function foldCategoryText(text: string): string {
+  return fold(text).replace(/ة/g, "ه").replace(/ى/g, "ي");
+}
+
+const FOLDED_CATEGORY_RULES = CATEGORY_RULES.map((rule) => ({
+  category: rule.category,
+  keywords: rule.keywords.map(foldCategoryText),
+}));
+
+function matchCategoryTier(text: string): string | null {
+  if (!text.trim()) return null;
+  const folded = foldCategoryText(text);
+  for (const rule of FOLDED_CATEGORY_RULES) {
+    if (rule.keywords.some((keyword) => folded.includes(keyword))) {
+      return rule.category;
+    }
+  }
+  return null;
+}
+
+/**
+ * Derive a category from the product's own words when the ad stated none.
+ * The name/aliases tier (what the product IS) wins over the free-text tier
+ * (what the ad also mentions); within a tier, specific rules beat generic
+ * ones. Returns null when nothing distinctive matches — doubt stays empty.
+ */
+export function deriveCategoryFromText(input: {
+  name?: string | null;
+  aliases?: string[];
+  text?: string | null;
+}): string | null {
+  const identity = [input.name ?? "", ...(input.aliases ?? [])].join(" ");
+  return (
+    matchCategoryTier(identity) ??
+    (input.text ? matchCategoryTier(input.text) : null)
+  );
+}
+
 /** A variant quote must contain its label and a single, matching price. */
 export function supportedVariantQuote(label: string, price: string, quote: unknown): boolean {
   if (typeof quote !== "string" || !quote.trim()) return false;

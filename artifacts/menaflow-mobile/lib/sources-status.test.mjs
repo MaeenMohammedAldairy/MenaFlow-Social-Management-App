@@ -104,6 +104,20 @@ test("WhatsApp is described only by functional state, never internal mechanism",
     ),
     "واتساب يعمل بشكل طبيعي",
   );
+  // Silence verdict: provider still says connected, but nothing has been
+  // processed for hours and the automatic repair could not revive it.
+  const silent = {
+    whatsapp: {
+      connectionState: "connected",
+      accountName: "+966561234567",
+      needsReauth: true,
+      silentSince: "2026-12-22T16:16:00.000Z",
+    },
+  };
+  assert.equal(isSourceConnected(silent, "whatsapp"), false);
+  assert.equal(sourceStatus(silent, "whatsapp", LOADED), "يحتاج إعادة ربط");
+  assert.match(sourceDetail(silent, "whatsapp", LOADED), /أعد ربط واتساب/);
+  assert.equal(attentionSourceCount(silent), 1);
   assert.equal(
     sourceDetail(
       {

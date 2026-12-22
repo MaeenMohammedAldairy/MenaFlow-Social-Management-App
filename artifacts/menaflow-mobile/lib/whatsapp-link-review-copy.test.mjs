@@ -20,6 +20,8 @@ import {
   linkEvidenceChips,
   undirectedMessagePairKey,
   undoSecondsRemaining,
+  bundleOverrideErrorMessageAr,
+  bundleOverrideCodeFromError,
   LINK_REVIEW_BATCH_LIMIT,
   LINK_REVIEW_UNDO_WINDOW_MS,
 } from "./whatsapp-link-review-copy.ts";
@@ -529,4 +531,68 @@ test("informational vision review notes show Arabic labels without being tagged 
       `${note} should not be classified as conflict`,
     );
   }
+});
+
+test("every bundle override refusal code names its own fix in Arabic", () => {
+  // One sentence per server rule: the move-with-caption refusal must not
+  // read like the bundle-not-found one, or the merchant cannot tell what
+  // to change. Unknown codes stay null so the caller falls back.
+  const codes = [
+    "BUNDLE_NOT_FOUND",
+    "MESSAGE_NOT_IN_BUNDLE",
+    "BUNDLE_TOO_LARGE",
+    "INVALID_CHOICE",
+    "MOVE_TARGET_NOT_FOUND",
+    "MOVE_SENDER_MISMATCH",
+    "MOVE_BLOCKED_BY_REJECTION",
+    "MOVE_WITH_TEXT_NOT_ALLOWED",
+    "MOVE_WITH_CAPTION_NOT_ALLOWED",
+    "MOVE_MEDIA_NOT_STORED",
+    "BUNDLE_TOO_SMALL_TO_REMOVE",
+    "PRIMARY_AD_REQUIRES_TEXT",
+    "COVER_MEDIA_INVALID",
+    "MULTIPLE_PRIMARY_ADS",
+    "MULTIPLE_COVERS",
+  ];
+  const sentences = codes.map((code) => {
+    const sentence = bundleOverrideErrorMessageAr(code);
+    assert.ok(sentence, `${code} needs its own Arabic sentence`);
+    assert.match(sentence, /[\u0600-\u06FF]/, `${code} must be Arabic`);
+    return sentence;
+  });
+  assert.equal(
+    new Set(sentences).size,
+    codes.length,
+    "each refusal rule reads differently",
+  );
+  assert.match(
+    bundleOverrideErrorMessageAr("MOVE_WITH_CAPTION_NOT_ALLOWED"),
+    /تعليقًا/,
+  );
+  assert.equal(bundleOverrideErrorMessageAr("SOMETHING_NEW"), null);
+  assert.equal(bundleOverrideErrorMessageAr(undefined), null);
+  assert.equal(bundleOverrideErrorMessageAr(null), null);
+});
+
+test("the refusal code is read off an ApiError-shaped failure, nothing else", () => {
+  assert.equal(
+    bundleOverrideCodeFromError({
+      data: { code: "MOVE_WITH_CAPTION_NOT_ALLOWED" },
+    }),
+    "MOVE_WITH_CAPTION_NOT_ALLOWED",
+  );
+  // Composed with the copy map, a shaped failure yields its sentence.
+  assert.match(
+    bundleOverrideErrorMessageAr(
+      bundleOverrideCodeFromError({
+        data: { code: "MOVE_WITH_TEXT_NOT_ALLOWED" },
+      }),
+    ),
+    /نصًّا/,
+  );
+  assert.equal(bundleOverrideCodeFromError({ data: null }), null);
+  assert.equal(bundleOverrideCodeFromError({ data: { code: 409 } }), null);
+  assert.equal(bundleOverrideCodeFromError(new Error("boom")), null);
+  assert.equal(bundleOverrideCodeFromError(null), null);
+  assert.equal(bundleOverrideCodeFromError(undefined), null);
 });

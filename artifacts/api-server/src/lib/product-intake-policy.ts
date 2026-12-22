@@ -182,13 +182,22 @@ export function computeExtractionConfidence(input: ConfidenceInput): number {
     ["description", 0.1],
     ["aliases", 0.05],
   ];
-  let score = 0;
+  // Renormalize over the fields actually present: absence is not evidence
+  // against the extraction. Availability is almost never stated in an ad, so
+  // the old absolute sum capped a fully-evidenced card near 0.85 and dragged
+  // the live average to ~0.4 — a number that read as "untrustworthy" even
+  // when name/price/description were all quoted verbatim. Penalties below
+  // still apply on top of the normalized base.
+  let weighted = 0;
+  let possible = 0;
   for (const [field, weight] of weights) {
     const value = input.data[field];
     const present = Array.isArray(value) ? value.length > 0 : Boolean(value);
     if (!present) continue;
-    score += weight * (hasEvidence(input.evidence, field) ? 1 : 0.45);
+    possible += weight;
+    weighted += weight * (hasEvidence(input.evidence, field) ? 1 : 0.45);
   }
+  let score = possible > 0 ? weighted / possible : 0;
 
   const senderRole = input.senderRole ?? "unknown";
   score +=

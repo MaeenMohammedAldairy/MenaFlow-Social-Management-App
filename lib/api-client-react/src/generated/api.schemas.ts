@@ -1779,6 +1779,13 @@ export interface SocialAccountStatus {
      * @nullable
      */
   unlinkedAt?: string | null;
+  /** WhatsApp. True when the row still reports connected but no inbound event has been processed beyond the silence threshold — the session is alive in name only and the merchant should re-link. False/absent otherwise. */
+  needsReauth?: boolean;
+  /**
+     * WhatsApp. When the last inbound event was processed, present only while needsReauth is true; otherwise null.
+     * @nullable
+     */
+  silentSince?: string | null;
   authorizationStatus?: SocialAccountStatusAuthorizationStatus;
   authorizationReason?: SocialAccountStatusAuthorizationReason;
   missingPermissions?: string[];
@@ -4223,6 +4230,13 @@ export interface ProductExtractionSuggestion {
      * @nullable
      */
   groupKey?: string | null;
+  /**
+     * The accepted content bundle behind this reading, when the group was confirmed as one. Null when no accepted bundle covers these messages, in which case there is nothing to split. Splitting goes through the bundle-member overrides, which re-extract both halves.
+     * @nullable
+     */
+  bundleId?: string | null;
+  /** The messages the accepted bundle currently covers, after explicit detachments. Empty when `bundleId` is null. */
+  bundleMemberIds?: string[];
   /** Ordinal inside the group's answer, 1-based. A group of three products is three rows sharing one `groupKey` and `version`. */
   itemIndex?: number;
   /** What happened to the group's photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card's values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems. */
@@ -4320,6 +4334,8 @@ export interface ProductExtractionSuggestionCounts {
   pendingReview: number;
   /** Awaiting a decision and holding a product — the badge number */
   pendingProductReview: number;
+  /** Of the pending product reviews, how many carry no extracted price. The offer was read but its number was not, often because the price sat in a photo that had not been stored when the reading ran. */
+  pendingProductReviewMissingPrice: number;
   draftCreated: number;
   possibleDuplicate: number;
   /** Suggestions waiting on the merchant to accept or reject a change to an existing product */
@@ -5119,6 +5135,8 @@ export type GetWhatsAppProductExtractionsParams = {
   classification?: GetWhatsAppProductExtractionsClassification;
   /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for non-dismissed statuses. Request `dismissed` explicitly to recover dismissed suggestions. */
   status?: GetWhatsAppProductExtractionsStatusItem[];
+  /** Restrict the page by price presence. `missing` lists only suggestions whose stored extraction carries no price — the fixable backlog where the offer was read but its number was not. Omit it (or pass `any`) for every row. */
+  price?: GetWhatsAppProductExtractionsPrice;
   /** Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role. */
   senderRole?: GetWhatsAppProductExtractionsSenderRole;
   /**
@@ -5155,6 +5173,15 @@ export const GetWhatsAppProductExtractionsStatusItem = {
   rejected_update: 'rejected_update',
   superseded: 'superseded',
   dismissed: 'dismissed',
+} as const;
+
+export type GetWhatsAppProductExtractionsPrice = typeof GetWhatsAppProductExtractionsPrice[keyof typeof GetWhatsAppProductExtractionsPrice];
+
+
+export const GetWhatsAppProductExtractionsPrice = {
+  any: 'any',
+  missing: 'missing',
+  present: 'present',
 } as const;
 
 export type GetWhatsAppProductExtractionsSenderRole = typeof GetWhatsAppProductExtractionsSenderRole[keyof typeof GetWhatsAppProductExtractionsSenderRole];

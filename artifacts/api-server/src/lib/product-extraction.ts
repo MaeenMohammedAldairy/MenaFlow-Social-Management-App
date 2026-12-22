@@ -46,6 +46,7 @@ import {
 } from "./product-facts.ts";
 import {
   deriveAvailabilityFromText,
+  deriveCategoryFromText,
   rescueVariantPairing,
   supportedAvailability,
   supportedVariantQuote,
@@ -78,6 +79,12 @@ export type ExtractedProductData = {
   availability: "in_stock" | "out_of_stock" | "preorder" | null;
   /** Literal category phrase quoted from the source, never an invented taxonomy. */
   category?: string | null;
+  /**
+   * Where `category` came from: the merchant's own literal phrase, or the
+   * deterministic keyword derivation that fills the gap when the ad stated
+   * none. Derived values are suggestions the merchant can correct.
+   */
+  categorySource?: "literal" | "derived_rules" | null;
   /** Why the source message was sent: offer, inquiry, complaint, chat, or unknown. */
   intent?: ProductExtractionIntent;
   /**
@@ -1146,6 +1153,24 @@ export function normalizeProductExtractionResponse(
       evidence.description ??
       deriveDescriptionFromText(writtenText) ??
       null;
+    // Category tier 1 (literal): only a phrase the merchant actually wrote.
+    // Tier 2 (derived): when the ad stated none — the overwhelmingly common
+    // case live (181 of 186 recent products) — a deterministic keyword rule
+    // over the product's own words suggests one, marked as derived so the
+    // reviewer reads it as a proposal, never as catalog truth.
+    const literalCategory = (() => {
+      const category = extractedString(rawData.category, 120);
+      return category && groundingContains(sourceText, category)
+        ? category
+        : null;
+    })();
+    const derivedCategory = literalCategory
+      ? null
+      : deriveCategoryFromText({
+          name,
+          aliases,
+          text: description ?? sourceText,
+        });
     const extractedData: ExtractedProductData = {
       name,
       sku: evidence.sku ? extractedString(rawData.sku, 100) : null,
@@ -1167,15 +1192,17 @@ export function normalizeProductExtractionResponse(
         : evidence.availability
           ? null
           : deriveAvailabilityFromText(writtenText),
-      // Category is a literal source phrase only. A model-supplied taxonomy
-      // word that never appears in the message or its photo transcript is
-      // dropped to null instead of becoming catalog truth.
-      category: (() => {
-        const category = extractedString(rawData.category, 120);
-        return category && groundingContains(sourceText, category)
-          ? category
-          : null;
-      })(),
+      // Category: the merchant's literal phrase when stated; otherwise the
+      // deterministic derivation over the product's own words. A
+      // model-supplied taxonomy word that never appears in the message or
+      // its photo transcript is still dropped — derivation is rules over
+      // the merchant's words, not the model's invention.
+      category: literalCategory ?? derivedCategory,
+      categorySource: literalCategory
+        ? "literal"
+        : derivedCategory
+          ? "derived_rules"
+          : null,
       intent:
         normalizeExtractionIntent(rawData.intent) ??
         deriveExtractionIntent({
@@ -1226,6 +1253,14 @@ export function normalizeProductExtractionResponse(
         ? { originalDescription: evidence.description }
         : {}),
     };
+    if (data.categorySource === "derived_rules") {
+      confidence.category = 0.5;
+    } else if (
+      data.categorySource === "literal" &&
+      confidence.category === undefined
+    ) {
+      confidence.category = 0.9;
+    }
     const sourceTextsById = new Map(
       sourceMessageIds.map((id) => [id, sourceById.get(id)?.text ?? ""]),
     );

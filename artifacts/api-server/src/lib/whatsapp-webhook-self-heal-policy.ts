@@ -546,3 +546,36 @@ export async function executeSelfHealCycle(
 
   return { action: plan.action, reasons: plan.reasons, verifications, repair };
 }
+
+/**
+ * Merchant-facing silence verdict for the connection status payload.
+ *
+ * The worker's silence repair (reconnect + webhook reset) is automatic, but
+ * when the session was dropped by WhatsApp itself it cannot heal without a
+ * fresh pairing — and until now nothing told the merchant, so the card kept
+ * saying «متصل» over a dead session. This is the read-side twin of the
+ * worker's detection: same evidence (last accepted event per instance),
+ * same threshold, evaluated for one connection at status-read time.
+ * Deliberately unlinked rows never report here — their display already says
+ * «غير مربوط» through the `unlinked_at` stamp.
+ */
+export function computeWhatsAppSilenceReauth(input: {
+  nowMs: number;
+  lastProcessedAtMs: number | null;
+  connectedAtMs: number | null;
+  rowConnected: boolean;
+  unlinked: boolean;
+  silenceThresholdMs: number;
+}): { needsReauth: boolean; silentSince: Date | null } {
+  const baseline = input.lastProcessedAtMs ?? input.connectedAtMs;
+  if (
+    input.unlinked ||
+    !input.rowConnected ||
+    baseline === null ||
+    input.silenceThresholdMs <= 0 ||
+    input.nowMs - baseline <= input.silenceThresholdMs
+  ) {
+    return { needsReauth: false, silentSince: null };
+  }
+  return { needsReauth: true, silentSince: new Date(baseline) };
+}

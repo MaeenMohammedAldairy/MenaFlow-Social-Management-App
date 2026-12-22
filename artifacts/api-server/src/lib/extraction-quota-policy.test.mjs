@@ -96,6 +96,26 @@ test("ordinary faults retry with exponential backoff", () => {
   }
 });
 
+test("a total vision read failure retries on the ordinary ladder, then exhausts", () => {
+  // Stored photos whose reads all failed are a transient-infrastructure
+  // fault, not an auth fault and not a quota pause: it must neither fail
+  // fast (a storage blip would lose the offer) nor park the workspace.
+  const reason = "PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_503";
+  assert.equal(isProviderAuthFailureReason(reason), false);
+  const retry = planExtractionFailure({ reason, attempts: 1, now });
+  assert.equal(retry.kind, "retry");
+  assert.equal(retry.status, "pending");
+  assert.equal(retry.consumeAttempt, true);
+  assert.equal(retry.pauseWorkspaceQueue, false);
+  const exhausted = planExtractionFailure({
+    reason,
+    attempts: EXTRACTION_MAX_ATTEMPTS,
+    now,
+  });
+  assert.equal(exhausted.kind, "attempts_exhausted");
+  assert.equal(exhausted.status, "failed");
+});
+
 test("the backoff is capped at an hour", () => {
   assert.equal(extractionRetryDelayMs(1), 30_000);
   assert.equal(extractionRetryDelayMs(10), EXTRACTION_MAX_RETRY_DELAY_MS);

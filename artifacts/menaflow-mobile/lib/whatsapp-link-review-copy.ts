@@ -329,6 +329,60 @@ export function formatGapAr(gapMs: unknown): string | null {
   return `بفارق ${formatArabicNumber(minutes)} د ${direction}`;
 }
 
+/**
+ * Arabic sentence for one bundle-member save refusal, keyed by the server's
+ * stable `code` (see `WhatsAppBundleOverrideError`). Each sentence names the
+ * fix, not just the failure — the merchant who hit «لا يمكن نقل رسالة تحمل
+ * تعليقًا» knows to detach instead of move. Unknown codes return null so the
+ * caller can fall back to the server's own message.
+ */
+export function bundleOverrideErrorMessageAr(code: unknown): string | null {
+  switch (code) {
+    case "BUNDLE_NOT_FOUND":
+      return "لم يُعثر على حزمة الرسائل.";
+    case "MESSAGE_NOT_IN_BUNDLE":
+      return "إحدى الصور لا تنتمي إلى هذه الحزمة.";
+    case "BUNDLE_TOO_LARGE":
+      return "تتجاوز الحزمة الحد الأقصى للرسائل.";
+    case "INVALID_CHOICE":
+      return "تغيّرت الحزمة منذ فتحتها. حدّث الرسائل ثم أعد المحاولة.";
+    case "MOVE_TARGET_NOT_FOUND":
+      return "لم تُعثر على الحزمة المصدر أو الوجهة. حدّث الرسائل ثم أعد المحاولة.";
+    case "MOVE_SENDER_MISMATCH":
+      return "النقل متاح فقط بين رسائل من المرسل نفسه.";
+    case "MOVE_BLOCKED_BY_REJECTION":
+      return "رفضتَ سابقًا ربط هذه الرسائل بالحزمة الوجهة، فلا يمكن نقلها إليها.";
+    case "MOVE_WITH_TEXT_NOT_ALLOWED":
+      return "لا يمكن نقل رسالة تحمل نصًّا. افصلها بدلًا من نقلها.";
+    case "MOVE_WITH_CAPTION_NOT_ALLOWED":
+      return "لا يمكن نقل رسالة تحمل تعليقًا على الصورة. افصلها بدلًا من نقلها.";
+    case "MOVE_MEDIA_NOT_STORED":
+      return "يمكن نقل الصور المخزّنة فقط. هذه الرسالة لا تحمل صورة مخزّنة صالحة للنقل.";
+    case "BUNDLE_TOO_SMALL_TO_REMOVE":
+      return "النقل سيترك الحزمة الأصلية بأقل من رسالتين. افصل الرسائل بدلًا من نقلها.";
+    case "PRIMARY_AD_REQUIRES_TEXT":
+      return "الإعلان الأساسي يجب أن يكون رسالة نصية أو رسالة معلّقة.";
+    case "COVER_MEDIA_INVALID":
+      return "صورة الغلاف المختارة ليست صورة مخزّنة في هذه الرسالة.";
+    case "MULTIPLE_PRIMARY_ADS":
+      return "يمكن تعيين إعلان أساسي واحد فقط في الحزمة.";
+    case "MULTIPLE_COVERS":
+      return "يمكن تعيين صورة غلاف واحدة فقط في الحزمة.";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Reads the server refusal `code` off an ApiError-shaped failure
+ * (`error.data.code`), or null when the failure carries none. Duck-typed so
+ * this pure-copy module stays free of the API client import.
+ */
+export function bundleOverrideCodeFromError(error: unknown): string | null {
+  const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
+  return typeof code === "string" ? code : null;
+}
+
 export function savedLinkWarning(reason?: string): string {
   switch (reason) {
     case "time_gap": return "أكثر من ١٠ دقائق بين الرسالتين";

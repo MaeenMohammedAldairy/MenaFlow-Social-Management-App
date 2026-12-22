@@ -93,6 +93,7 @@ async function loadSocialRouter() {
       export const whatsappProductExtractionJobs = {};
       export const menaWhatsAppGroupJids = {};
       export const menaWhatsAppGroupSelections = {};
+      export const menaInboundWebhookEvents = {};
       export const workspaceMembers = {
         workspaceId: "workspace_id",
         userId: "user_id",

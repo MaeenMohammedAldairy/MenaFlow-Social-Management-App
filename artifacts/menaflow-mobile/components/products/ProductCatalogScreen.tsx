@@ -116,6 +116,7 @@ import {
   proposeProductUpdate,
   mergeProductExtraction,
   reprocessProductExtraction,
+  splitWhatsAppBundleMembers,
   restoreProductExtraction,
   decideProductChangeProposal,
   getProductChangeProposals,
@@ -330,6 +331,7 @@ function ProductCatalogContent({
   const [senderRoleFilter, setSenderRoleFilter] = useState<
     "all" | "merchant" | "customer" | "unknown"
   >("all");
+  const [missingPriceOnly, setMissingPriceOnly] = useState(false);
   const [selectedSuggestionIds, setSelectedSuggestionIds] = useState<
     Set<string>
   >(new Set());
@@ -344,7 +346,7 @@ function ProductCatalogContent({
     setExpandedReviewId(null);
     setReviewSelectionMode(false);
     setSelectedSuggestionIds(new Set());
-  }, [extractionFilter, senderRoleFilter]);
+  }, [extractionFilter, senderRoleFilter, missingPriceOnly]);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const saveWorkspaceCountry = useMutation({
     mutationFn: (country: CountryCode) =>
@@ -379,6 +381,7 @@ function ProductCatalogContent({
     userId ?? "local",
     extractionFilter,
     senderRoleFilter,
+    missingPriceOnly ? "missing-price" : "any-price",
     activeWorkspaceId,
   ] as const;
   const catalog = useQuery({
@@ -417,6 +420,7 @@ function ProductCatalogContent({
       getWhatsAppProductExtractions({
         ...extractionFilterDefinition.query,
         ...(senderRoleFilter !== "all" ? { senderRole: senderRoleFilter } : {}),
+        ...(missingPriceOnly ? { price: "missing" as const } : {}),
         limit: PRODUCT_EXTRACTION_PAGE_SIZE,
         offset: pageParam,
       }),
@@ -940,6 +944,29 @@ function ProductCatalogContent({
     onSuccess: refresh,
     onError: (cause) =>
       setError(formatUserErrorMessage(cause, "تعذرت إعادة الاقتراح للمراجعة.")),
+  });
+  // Detaching photos from the accepted bundle behind a card. The server
+  // re-extracts both halves (the same reopen the sources workspace relies
+  // on), so success only has to refresh the queue.
+  const splitBundleExtraction = useMutation({
+    mutationFn: (input: { bundleId: string; detachedMessageIds: string[] }) =>
+      splitWhatsAppBundleMembers(input.bundleId, input.detachedMessageIds),
+    onSuccess: async () => {
+      showAppNotice({
+        title: "تم فصل الصور",
+        message:
+          "سيُعاد استخراج كل جزء على حدة، وستظهر النتائج الجديدة في قائمة المراجعة.",
+        tone: "success",
+      });
+      await refresh();
+    },
+    onMutate: () => setError(""),
+    onError: (cause) =>
+      showAppNotice({
+        title: "تعذر فصل الصور",
+        message: formatUserErrorMessage(cause, "تعذر فصل صور الحزمة."),
+        tone: "error",
+      }),
   });
   const [proposalFilter, setProposalFilter] = useState<
     "all" | ProductChangeProposal["status"]
@@ -1504,6 +1531,14 @@ function ProductCatalogContent({
         mergeExtraction.mutate({ suggestionId: suggestion.id, productId })
       }
       onReprocess={() => reprocessExtraction.mutate(suggestion.id)}
+      onSplitBundle={(detachedMessageIds) =>
+        suggestion.bundleId &&
+        splitBundleExtraction.mutate({
+          bundleId: suggestion.bundleId,
+          detachedMessageIds,
+        })
+      }
+      splitBundlePending={splitBundleExtraction.isPending}
       onReview={(field, correct) => {
         reviewExtraction.mutate(
           {
@@ -1882,6 +1917,34 @@ function ProductCatalogContent({
                   color={colors.primary}
                 />
               </Pressable>
+              {(badgeCounts?.pendingProductReviewMissingPrice ?? 0) > 0 ||
+              missingPriceOnly ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: missingPriceOnly }}
+                  style={styles.disclosureAction}
+                  onPress={() => {
+                    setMissingPriceOnly((on) => !on);
+                    setSelectedSuggestionIds(new Set());
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.link,
+                      {
+                        color: missingPriceOnly
+                          ? colors.primary
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
+                    بلا سعر
+                    {(badgeCounts?.pendingProductReviewMissingPrice ?? 0) > 0
+                      ? ` (${badgeCounts?.pendingProductReviewMissingPrice})`
+                      : ""}
+                  </Text>
+                </Pressable>
+              ) : null}
               {extractionSuggestions.length > 0 &&
               extractionFilter !== "updates" &&
               extractionFilter !== "dismissed" ? (

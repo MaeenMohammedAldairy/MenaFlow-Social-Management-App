@@ -50,6 +50,33 @@ export type ProductExtractionListStatus =
   (typeof PRODUCT_EXTRACTION_LIST_STATUSES)[number];
 
 /**
+ * Whether the page is restricted by price presence.
+ *
+ * A missing price is the commonest fixable gap in the queue — the offer was
+ * read, the name is right, and only the number never made it (it sat in a
+ * photo nobody opened, or in a phrasing the reader dropped). The merchant
+ * works that backlog much faster when the queue can name it, so `price=missing`
+ * is a first-class filter beside classification and status.
+ */
+const PRICE_FILTERS = ["any", "missing", "present"] as const;
+
+export type ProductExtractionPricePresence = (typeof PRICE_FILTERS)[number];
+
+/**
+ * Does a stored `extractedData` carry a price? The extraction writes `price`
+ * as the merchant's own amount string (or `null` when none was read), so
+ * presence is a non-empty string; a finite positive number is accepted for
+ * older rows that stored the amount numerically. The list route applies the
+ * same test in SQL over the JSONB column — keep the two in step.
+ */
+export function suggestionHasPrice(extractedData: unknown): boolean {
+  if (!extractedData || typeof extractedData !== "object") return false;
+  const price = (extractedData as { price?: unknown }).price;
+  if (typeof price === "string") return price.trim().length > 0;
+  return typeof price === "number" && Number.isFinite(price) && price > 0;
+}
+
+/**
  * Statuses the review queue keeps out of sight until somebody asks for them.
  *
  * A group's version chain is history, not work: once a re-extraction supersedes
@@ -80,6 +107,8 @@ export type ProductExtractionListQuery = {
   classification: ProductExtractionClassification | null;
   /** Empty means every status. `dismissed` is never selectable. */
   statuses: ProductExtractionListStatus[];
+  /** `"any"` unless the client asked for only priced or only priceless rows. */
+  pricePresence: ProductExtractionPricePresence;
   limit: number;
   offset: number;
 };
@@ -113,6 +142,14 @@ export function parseProductExtractionListQuery(
     return { ok: false, error: "قيمة التصنيف غير صالحة." };
   }
 
+  const requestedPrice = firstValue(query.price);
+  const priceRaw =
+    requestedPrice === null ? "any" : requestedPrice.toLowerCase();
+  if (!(PRICE_FILTERS as readonly string[]).includes(priceRaw)) {
+    return { ok: false, error: "قيمة فلتر السعر غير صالحة." };
+  }
+  const pricePresence = priceRaw as ProductExtractionPricePresence;
+
   const statuses: ProductExtractionListStatus[] = [];
   for (const raw of everyValue(query.status)) {
     const status = raw.toLowerCase();
@@ -126,6 +163,7 @@ export function parseProductExtractionListQuery(
     ok: true,
     classification,
     statuses,
+    pricePresence,
     limit: clampInt(query.limit, 1, PRODUCT_EXTRACTION_LIST_MAX_LIMIT, PRODUCT_EXTRACTION_LIST_MAX_LIMIT),
     offset: clampInt(query.offset, 0, PRODUCT_EXTRACTION_LIST_MAX_OFFSET, 0),
   };
@@ -203,6 +241,12 @@ export type ProductExtractionSuggestionCounts = {
   pendingReview: number;
   /** Awaiting a decision *and* holding a product — the badge number. */
   pendingProductReview: number;
+  /**
+   * Of the pending product reviews, how many carry no extracted price. This
+   * is the fixable backlog: the offer was read but its number was not, often
+   * because it sat in a photo that had not been stored when the reading ran.
+   */
+  pendingProductReviewMissingPrice: number;
   draftCreated: number;
   possibleDuplicate: number;
   updateProposed: number;
@@ -215,6 +259,8 @@ export function summarizeProductExtractionSuggestions(
   rows: ReadonlyArray<{
     classification: string | null;
     status: string | null;
+    /** `false` when the stored extraction carries no price. Absent on old callers. */
+    hasPrice?: boolean | null;
     total: number | string | null;
   }>,
 ): ProductExtractionSuggestionCounts {
@@ -224,6 +270,7 @@ export function summarizeProductExtractionSuggestions(
     notProduct: 0,
     pendingReview: 0,
     pendingProductReview: 0,
+    pendingProductReviewMissingPrice: 0,
     draftCreated: 0,
     possibleDuplicate: 0,
     updateProposed: 0,
@@ -239,7 +286,12 @@ export function summarizeProductExtractionSuggestions(
     if (row.classification === "not_product" && row.status !== "superseded") counts.notProduct += total;
     if (row.status === "review") {
       counts.pendingReview += total;
-      if (row.classification === "product") counts.pendingProductReview += total;
+      if (row.classification === "product") {
+        counts.pendingProductReview += total;
+        if (row.hasPrice === false) {
+          counts.pendingProductReviewMissingPrice += total;
+        }
+      }
     }
     if (row.status === "draft_created") counts.draftCreated += total;
     if (row.status === "possible_duplicate" && row.classification === "product") counts.possibleDuplicate += total;

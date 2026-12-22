@@ -48,6 +48,10 @@ export async function collectStoredVisionImages(
   unread: number;
   /** Video rows represented to the model by a persisted thumbnail. */
   videoThumbnails: number;
+  /** Selected images whose read or preparation failed and were skipped. */
+  readFailures: number;
+  /** The first skipped image's failure message, when one was skipped. */
+  firstReadFailureReason: string | null;
 }> {
   const empty = {
     images: [] as AiImage[],
@@ -59,6 +63,8 @@ export async function collectStoredVisionImages(
     pending: 0,
     unread: 0,
     videoThumbnails: 0,
+    readFailures: 0,
+    firstReadFailureReason: null as string | null,
   };
   if (!visionProductExtractionEnabled()) return empty;
   const rows = await db
@@ -106,6 +112,8 @@ export async function collectStoredVisionImages(
   const sourceIds: string[] = [];
   const mediaIds: string[] = [];
   let videoThumbnails = 0;
+  let readFailures = 0;
+  let firstReadFailureReason: string | null = null;
   for (const entry of selectVisionMediaEntries(storedRows)) {
     const row = entry.row;
     if (!row.messageId) continue;
@@ -124,14 +132,19 @@ export async function collectStoredVisionImages(
       mediaIds.push(row.id);
       if (entry.kind === "video_thumbnail") videoThumbnails += 1;
     } catch (error) {
+      readFailures += 1;
+      const reason =
+        error instanceof Error
+          ? error.message
+          : "PRODUCT_VISION_MEDIA_FAILED";
+      if (firstReadFailureReason === null) {
+        firstReadFailureReason = reason.slice(0, 160);
+      }
       logger.warn(
         {
           workspaceId,
           mediaId: row.id,
-          reason:
-            error instanceof Error
-              ? error.message
-              : "PRODUCT_VISION_MEDIA_FAILED",
+          reason,
         },
         "Skipping image for product extraction",
       );
@@ -154,6 +167,8 @@ export async function collectStoredVisionImages(
     // stays `partial` instead of claiming the whole video was read.
     unread: unreadStored + videoThumbnails,
     videoThumbnails,
+    readFailures,
+    firstReadFailureReason,
   };
 }
 

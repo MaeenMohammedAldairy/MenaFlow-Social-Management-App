@@ -391,6 +391,13 @@ export function reasonCodeFromLastError(lastError: string | null | undefined): E
     return "FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE";
   }
   if (lastError.startsWith("PRODUCT_EXTRACTION_")) return "FAILED_MODEL_RESPONSE";
+  // Stored photos existed but every vision read failed, and the retry ladder
+  // is spent. Terminal like a download that gave up — the repair is the same
+  // (fix the read path, then re-run) — while `last_error` keeps the failure
+  // kind so a storage outage never masquerades as a model refusal.
+  if (lastError.startsWith("PRODUCT_VISION_MEDIA_READ_FAILED")) {
+    return "FAILED_MEDIA_UNRECOVERABLE";
+  }
   // A provider that refused the request is not a database that refused a write.
   // Twelve extraction jobs in the live workspace were labelled `FAILED_PERSISTENCE`
   // for exactly this reason, and the label sent somebody looking at SQL while the
