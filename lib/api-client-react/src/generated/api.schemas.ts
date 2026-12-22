@@ -2744,6 +2744,8 @@ export interface WhatsAppDisconnectResult {
   disconnected: boolean;
   alreadyDisconnected?: boolean;
   evolutionInstanceDeleted?: boolean;
+  /** True when the workspace is disconnected but the WhatsApp provider did not confirm removing the linked device. The server retries; the device may stay listed on the phone until then. */
+  providerUnlinkPending?: boolean;
 }
 
 export type PushTokenInputPlatform = typeof PushTokenInputPlatform[keyof typeof PushTokenInputPlatform];

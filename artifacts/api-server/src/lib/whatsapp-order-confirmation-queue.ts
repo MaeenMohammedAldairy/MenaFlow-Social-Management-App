@@ -20,6 +20,7 @@ import {
   WHATSAPP_CONFIRMATION_LEASE_MS,
   isOrderConfirmationDeliverable,
 } from "./order-confirmation-policy";
+import { mayReactivateWhatsAppConnection } from "./whatsapp-connection-reactivation.ts";
 import {
   isWhatsAppCustomerOptedOut,
   withWhatsAppAutomationConsent,
@@ -150,7 +151,8 @@ async function processWhatsAppOrderConfirmation(
       ),
     )
     .limit(1);
-  if (!connection) {
+  // An unlinked row's instance name may carry another account's session now.
+  if (!connection || !(await mayReactivateWhatsAppConnection(connection))) {
     await markConfirmation(order.id, order.workspaceId, {
       status: "manual_followup",
       error: "WHATSAPP_CONNECTION_NOT_FOUND",

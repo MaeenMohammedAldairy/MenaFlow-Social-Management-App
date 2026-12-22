@@ -76,11 +76,13 @@ services:
     # variables below from `.env` without injecting MenaFlow's DB, encryption,
     # Clerk, Meta, AI, or owner-console secrets into this third-party container.
     environment:
-      # Evolution keeps its own store (instances, session keys, message cache) in
-      # SQLite on the mounted volume. It is a replaceable bridge; its data is not
-      # MenaFlow's record of truth, and it must not share the application schema.
-      DATABASE_PROVIDER: sqlite
-      DATABASE_CONNECTION_URI: file:/evolution/instances/evolution.db
+      # Evolution keeps its own store (instances, session keys, message cache) and
+      # supports only PostgreSQL or MySQL: with any other provider its startup
+      # migration exits and the container restarts forever. It is a replaceable
+      # bridge; its data is not MenaFlow's record of truth, so give it a database
+      # of its own, never the application's.
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: ${EVOLUTION_DATABASE_URL:?EVOLUTION_DATABASE_URL is required (a PostgreSQL database used only by Evolution)}
       CACHE_REDIS_ENABLED: "false"
       AUTHENTICATION_API_KEY: ${WHATSAPP_EVOLUTION_API_KEY:?WHATSAPP_EVOLUTION_API_KEY is required}
       SERVER_URL: ${EVOLUTION_PUBLIC_URL:-http://localhost:8082}

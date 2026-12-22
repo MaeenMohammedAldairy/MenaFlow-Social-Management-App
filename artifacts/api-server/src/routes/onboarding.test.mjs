@@ -27,7 +27,7 @@ async function loadOnboarding(deps) {
         post: (path, ...fns) => __t.routes.push({ method: "POST", path, handler: fns.at(-1) }),
       });
     `,
-    "drizzle-orm": `export const eq = () => ({});`,
+    "drizzle-orm": `export const and = () => ({}), eq = () => ({}), isNull = () => ({});`,
     "@workspace/api-zod": `
       export const GetOnboardingStatusResponse = { parse: (v) => v };
       export const UpdateOnboardingProgressResponse = { parse: (v) => v };
@@ -82,6 +82,9 @@ async function loadOnboarding(deps) {
       export const requireWorkspace = (_q, _s, n) => n();
       export const requestWorkspaceId = () => "ws-1";
       export const requestWorkspaceUserId = () => "user-1";
+    `,
+    "../lib/whatsapp-connection-reactivation.ts": `
+      export const mayReactivateWhatsAppConnection = async () => globalThis.__onbOwnsSession ?? true;
     `,
     "../lib/logger.ts": `export const logger = { info() {}, warn() {}, error() {} };`,
   };
@@ -180,4 +183,17 @@ test("onboarding progress validates input, handles missing row (409), and comple
   );
   assert.equal(res.statusCode, 200);
   assert.equal(open.updates[0]?.status, "connected");
+});
+
+test("a number linked in another account does not complete this workspace's setup", async (t) => {
+  globalThis.__onbOwnsSession = false;
+  t.after(() => delete globalThis.__onbOwnsSession);
+  const { get, updates } = await loadOnboarding({
+    wa: { instanceName: "inst-1", status: "disconnected" },
+    waState: async () => "open",
+  });
+  const res = mockRes();
+  await get("POST", "/onboarding/social-accounts/complete")({}, res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.deepEqual(updates, []);
 });

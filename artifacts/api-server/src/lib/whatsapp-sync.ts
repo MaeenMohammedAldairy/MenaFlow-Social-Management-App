@@ -98,6 +98,7 @@ import {
 } from "../lib/inbound-webhook-diagnostics";
 import { recordInboundWebhookAttempt } from "../lib/inbound-delivery-log";
 import { isActiveWhatsAppConnectionStatus } from "../lib/whatsapp-phone-ownership.ts";
+import { mayReactivateWhatsAppConnection } from "../lib/whatsapp-connection-reactivation.ts";
 import { processWhatsAppOrderIntake } from "../lib/whatsapp-order-intake";
 import {
   resolveWhatsAppAlbumSource,
@@ -1102,7 +1103,9 @@ export async function syncGroupHistory(
       ),
     )
     .limit(1);
-  if (!connection) {
+  // An unlinked row's instance name may carry another account's session now;
+  // its history is not this workspace's to read.
+  if (!connection || !(await mayReactivateWhatsAppConnection(connection))) {
     return { imported: 0, skipped: 0, failed: 0, status: "cancelled" };
   }
   const syncState = await ensureSyncState(
@@ -2194,12 +2197,17 @@ export async function processWhatsAppAutoReplyQueue(
         )
         .limit(1),
     ]);
-    if (!connection || !message) {
+    // An unlinked row's instance name may carry another account's session now,
+    // so a reply still waiting in the queue must not go out through it.
+    const ownsSession = connection
+      ? await mayReactivateWhatsAppConnection(connection)
+      : false;
+    if (!connection || !ownsSession || !message) {
       await db
         .update(menaWhatsAppAutoReplyEvents)
         .set({
           status: "failed",
-          errorCode: !connection
+          errorCode: !ownsSession
             ? "WHATSAPP_CONNECTION_NOT_FOUND"
             : "WHATSAPP_DIRECT_MESSAGE_NOT_FOUND",
           leaseExpiresAt: null,

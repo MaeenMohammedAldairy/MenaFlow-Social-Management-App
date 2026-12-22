@@ -16,6 +16,7 @@ import { metaConnectionAccessToken } from "../lib/meta-connection-token.ts";
 import { asRecord } from "../lib/value-utils.ts";
 import { getMetaGraphVersion } from "../lib/meta-graph-config";
 import { EvolutionApiError, evolutionConnectionState } from "../lib/whatsapp-evolution";
+import { mayReactivateWhatsAppConnection } from "../lib/whatsapp-connection-reactivation.ts";
 import { evolutionErrorResponse } from "./whatsapp-route-errors";
 import { buildFacebookPerformance } from "../lib/facebook-performance";
 import { logger } from "../lib/logger.ts";
@@ -464,7 +465,10 @@ async function whatsappDetails(workspaceId: string) {
 
   let providerState: string;
   try {
-    providerState = await evolutionConnectionState(connection.instanceName);
+    // An unlinked row must not report whoever holds the number now.
+    providerState = (await mayReactivateWhatsAppConnection(connection))
+      ? await evolutionConnectionState(connection.instanceName)
+      : "close";
   } catch (error) {
     if (error instanceof EvolutionApiError && error.statusCode === 404) {
       providerState = "missing";

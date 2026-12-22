@@ -18,6 +18,8 @@ export type WhatsAppPairingInput = {
   pairingCode?: string;
   qrCodeBase64?: string;
   showQrCode?: boolean;
+  /** A pairing is open on the server, even while its code is hidden. */
+  pairingStarted?: boolean;
 };
 
 export function useWhatsAppPairingPoll({
