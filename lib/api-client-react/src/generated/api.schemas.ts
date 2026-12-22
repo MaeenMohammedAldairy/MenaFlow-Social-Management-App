@@ -4230,6 +4230,13 @@ export interface ProductExtractionSuggestion {
      * @nullable
      */
   groupKey?: string | null;
+  /**
+     * The accepted content bundle behind this reading, when the group was confirmed as one. Null when no accepted bundle covers these messages, in which case there is nothing to split. Splitting goes through the bundle-member overrides, which re-extract both halves.
+     * @nullable
+     */
+  bundleId?: string | null;
+  /** The messages the accepted bundle currently covers, after explicit detachments. Empty when `bundleId` is null. */
+  bundleMemberIds?: string[];
   /** Ordinal inside the group's answer, 1-based. A group of three products is three rows sharing one `groupKey` and `version`. */
   itemIndex?: number;
   /** What happened to the group's photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card's values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems. */

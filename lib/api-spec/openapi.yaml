@@ -10173,6 +10173,20 @@ components:
             Identity of the message group this reading covers (an accepted bundle,
             an album, or one message), so a client can show that two cards are
             versions of the same reading rather than two products.
+        bundleId:
+          type: [string, "null"]
+          description: >-
+            The accepted content bundle behind this reading, when the group was
+            confirmed as one. Null when no accepted bundle covers these
+            messages, in which case there is nothing to split. Splitting goes
+            through the bundle-member overrides, which re-extract both halves.
+        bundleMemberIds:
+          type: array
+          items:
+            type: string
+          description: >-
+            The messages the accepted bundle currently covers, after explicit
+            detachments. Empty when `bundleId` is null.
         itemIndex:
           type: integer
           description: >-

@@ -45,6 +45,7 @@ import {
   setProductPostText as generatedSetProductPostText,
   setSupplierPreferredPriceLabel as generatedSetSupplierPreferredPriceLabel,
   updateCatalogProduct as generatedUpdateCatalogProduct,
+  updateWhatsAppBundleMembers as generatedUpdateWhatsAppBundleMembers,
   uploadProductMedia as generatedUploadProductMedia,
   verifyCatalogProduct as generatedVerifyCatalogProduct,
   type CatalogProduct as GeneratedCatalogProduct,
@@ -58,6 +59,7 @@ import {
   type ProductChangeProposal,
   type SocialAccountStatus,
   type SocialConnectionsResponse,
+  type WhatsAppBundleMembersResult,
   type ProductChangeRecord,
   type ProductExtractionListResponse,
   type ProductExtractionMetrics,
@@ -484,6 +486,23 @@ export async function reprocessProductExtraction(
   suggestionId: string,
 ): Promise<ProductExtractionReprocessResponse> {
   return generatedReprocessProductExtraction(suggestionId);
+}
+
+/**
+ * Detach photos from an accepted bundle through the bundle-member overrides
+ * the sources workspace already uses. The server re-extracts both halves, so
+ * the review card only owes the merchant the selection.
+ */
+export async function splitWhatsAppBundleMembers(
+  bundleId: string,
+  detachedMessageIds: readonly string[],
+): Promise<WhatsAppBundleMembersResult> {
+  return generatedUpdateWhatsAppBundleMembers(bundleId, {
+    updates: detachedMessageIds.map((messageId) => ({
+      messageId,
+      included: false,
+    })),
+  });
 }
 
 export async function proposeProductUpdate(

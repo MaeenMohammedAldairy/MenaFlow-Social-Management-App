@@ -560,6 +560,8 @@ export function ProductExtractionCard({
   onProposeUpdate,
   onMergeIntoProduct,
   onReprocess,
+  onSplitBundle,
+  splitBundlePending = false,
   onReview,
   onEditProduct,
 }: {
@@ -586,6 +588,12 @@ export function ProductExtractionCard({
   /** One-tap fill-only merge into the matched product (strict plan Phase 5). */
   onMergeIntoProduct?: (productId: string) => void;
   onReprocess: () => void;
+  /**
+   * Detach the given photos from the accepted bundle behind this reading.
+   * The server re-extracts both halves; the card only collects the choice.
+   */
+  onSplitBundle?: (detachedMessageIds: string[]) => void;
+  splitBundlePending?: boolean;
   onReview: (field: ProductExtractionReviewInputField, correct: boolean) => void;
   onEditProduct: (product: CatalogProduct) => void;
 }) {
@@ -604,6 +612,9 @@ export function ProductExtractionCard({
     variant?: string;
   }>({});
   const [expandedSourceIds, setExpandedSourceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [detachedBundleIds, setDetachedBundleIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const extractedAvailabilityLabel =
@@ -699,6 +710,29 @@ export function ProductExtractionCard({
   const textSources = suggestion.sources.filter(
     (source) => source.text.trim().length > 0,
   );
+  // The accepted bundle's photo-bearing members on this card, in bundle
+  // order. Only these can be detached: the overrides require stored media.
+  const bundleMemberSources = (suggestion.bundleMemberIds ?? [])
+    .map((messageId) =>
+      suggestion.sources.find((source) => source.id === messageId),
+    )
+    .filter(
+      (source): source is NonNullable<typeof source> =>
+        Boolean(source) && (source?.mediaPreviews.length ?? 0) > 0,
+    );
+  const canSplitBundle =
+    Boolean(onSplitBundle) &&
+    Boolean(suggestion.bundleId) &&
+    suggestion.classification === "product" &&
+    suggestion.status === "review" &&
+    bundleMemberSources.length > 1;
+  const toggleBundleMember = (messageId: string) =>
+    setDetachedBundleIds((current) => {
+      const next = new Set(current);
+      if (next.has(messageId)) next.delete(messageId);
+      else next.add(messageId);
+      return next;
+    });
   const primaryGroupName = suggestion.sources.find((s) => s.groupName)?.groupName ?? null;
   const matchCandidates = (suggestion.matchCandidates ?? []).filter(
     (candidate) => candidate.productId !== "unmatched" && candidate.product,
@@ -831,6 +865,99 @@ export function ProductExtractionCard({
             ),
           )}
         </ScrollView>
+      ) : null}
+
+      {canSplitBundle ? (
+        <View
+          style={[
+            styles.calloutBanner,
+            { backgroundColor: colors.accent, borderColor: colors.border },
+          ]}
+          accessibilityLabel="فصل الصور المختلطة"
+        >
+          <View style={{ flex: 1, gap: 8 }}>
+            <Text
+              style={[styles.compactBannerText, { color: colors.foreground }]}
+            >
+              تبدو بعض الصور من منتج آخر؟ حدّد الصور التي لا تنتمي لهذا المنتج
+              ثم افصلها — سيُعاد استخراج كل جزء على حدة.
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.galleryScrollContent}
+            >
+              {bundleMemberSources.map((source) => {
+                const detached = detachedBundleIds.has(source.id);
+                const preview = source.mediaPreviews[0];
+                return (
+                  <Pressable
+                    key={source.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: detached }}
+                    accessibilityLabel={
+                      detached
+                        ? "صورة محددة للفصل"
+                        : "صورة ستبقى مع هذا المنتج"
+                    }
+                    onPress={() => toggleBundleMember(source.id)}
+                    style={{ opacity: detached ? 0.45 : 1, gap: 4 }}
+                  >
+                    <ProductMediaThumbnail
+                      uri={preview.url}
+                      label={
+                        detached
+                          ? "صورة محددة للفصل عن هذا المنتج"
+                          : "صورة ضمن هذا المنتج"
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.evidence,
+                        {
+                          color: detached
+                            ? colors.warning
+                            : colors.mutedForeground,
+                        },
+                      ]}
+                    >
+                      {detached ? "ستُفصل" : "ضمن المنتج"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{
+                disabled:
+                  detachedBundleIds.size === 0 ||
+                  detachedBundleIds.size >= bundleMemberSources.length ||
+                  splitBundlePending,
+              }}
+              disabled={
+                detachedBundleIds.size === 0 ||
+                detachedBundleIds.size >= bundleMemberSources.length ||
+                splitBundlePending
+              }
+              onPress={() =>
+                onSplitBundle?.([...detachedBundleIds])
+              }
+              style={{ opacity:
+                detachedBundleIds.size === 0 ||
+                detachedBundleIds.size >= bundleMemberSources.length ||
+                splitBundlePending
+                  ? 0.5
+                  : 1 }}
+            >
+              <Text style={[styles.link, { color: colors.primary }]}>
+                {splitBundlePending
+                  ? "جارٍ الفصل…"
+                  : `فصل الصور المحددة${detachedBundleIds.size > 0 ? ` (${detachedBundleIds.size})` : ""}`}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
       ) : null}
 
       {blockingReasons.length ? (

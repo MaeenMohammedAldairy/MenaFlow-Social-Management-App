@@ -116,6 +116,7 @@ import {
   proposeProductUpdate,
   mergeProductExtraction,
   reprocessProductExtraction,
+  splitWhatsAppBundleMembers,
   restoreProductExtraction,
   decideProductChangeProposal,
   getProductChangeProposals,
@@ -944,6 +945,29 @@ function ProductCatalogContent({
     onError: (cause) =>
       setError(formatUserErrorMessage(cause, "تعذرت إعادة الاقتراح للمراجعة.")),
   });
+  // Detaching photos from the accepted bundle behind a card. The server
+  // re-extracts both halves (the same reopen the sources workspace relies
+  // on), so success only has to refresh the queue.
+  const splitBundleExtraction = useMutation({
+    mutationFn: (input: { bundleId: string; detachedMessageIds: string[] }) =>
+      splitWhatsAppBundleMembers(input.bundleId, input.detachedMessageIds),
+    onSuccess: async () => {
+      showAppNotice({
+        title: "تم فصل الصور",
+        message:
+          "سيُعاد استخراج كل جزء على حدة، وستظهر النتائج الجديدة في قائمة المراجعة.",
+        tone: "success",
+      });
+      await refresh();
+    },
+    onMutate: () => setError(""),
+    onError: (cause) =>
+      showAppNotice({
+        title: "تعذر فصل الصور",
+        message: formatUserErrorMessage(cause, "تعذر فصل صور الحزمة."),
+        tone: "error",
+      }),
+  });
   const [proposalFilter, setProposalFilter] = useState<
     "all" | ProductChangeProposal["status"]
   >("proposed");
@@ -1507,6 +1531,14 @@ function ProductCatalogContent({
         mergeExtraction.mutate({ suggestionId: suggestion.id, productId })
       }
       onReprocess={() => reprocessExtraction.mutate(suggestion.id)}
+      onSplitBundle={(detachedMessageIds) =>
+        suggestion.bundleId &&
+        splitBundleExtraction.mutate({
+          bundleId: suggestion.bundleId,
+          detachedMessageIds,
+        })
+      }
+      splitBundlePending={splitBundleExtraction.isPending}
       onReview={(field, correct) => {
         reviewExtraction.mutate(
           {
