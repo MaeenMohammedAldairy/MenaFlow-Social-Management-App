@@ -7374,6 +7374,19 @@ components:
             (merchant disconnect or provider-confirmed close). Null while
             linked, and null until the backing column exists — clients must
             treat null as "unknown", never as a state of its own.
+        needsReauth:
+          type: boolean
+          description: >-
+            WhatsApp. True when the row still reports connected but no
+            inbound event has been processed beyond the silence threshold —
+            the session is alive in name only and the merchant should
+            re-link. False/absent otherwise.
+        silentSince:
+          type: ["string", "null"]
+          format: date-time
+          description: >-
+            WhatsApp. When the last inbound event was processed, present
+            only while needsReauth is true; otherwise null.
         authorizationStatus:
           type: string
           enum: [ready, needs_reauthorization]

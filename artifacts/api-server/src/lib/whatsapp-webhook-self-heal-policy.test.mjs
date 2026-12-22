@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  computeWhatsAppSilenceReauth,
   DEFAULT_SELF_HEAL_RECONFIGURE_COOLDOWN_MS,
+  DEFAULT_SELF_HEAL_SILENCE_MS,
   planWhatsAppWebhookRepair,
 } from "./whatsapp-webhook-self-heal-policy.ts";
 
@@ -236,4 +238,50 @@ test("recovery on one instance does not mask another silent instance", () => {
   assert.equal(result.needsReconnect, true);
   assert.deepEqual(result.silentInstanceNames, ["menaflow-silent"]);
   assert.ok(result.reasons.includes("SILENCE_DETECTED"));
+});
+
+test("silence reauth flags a connected row silent beyond the threshold", () => {
+  const now = Date.parse("2026-12-22T22:30:00Z");
+  const result = computeWhatsAppSilenceReauth({
+    nowMs: now,
+    lastProcessedAtMs: Date.parse("2026-12-22T16:16:00Z"),
+    connectedAtMs: Date.parse("2026-12-22T01:43:00Z"),
+    rowConnected: true,
+    unlinked: false,
+    silenceThresholdMs: DEFAULT_SELF_HEAL_SILENCE_MS,
+  });
+  assert.equal(result.needsReauth, true);
+  assert.equal(result.silentSince?.toISOString(), "2026-12-22T16:16:00.000Z");
+});
+
+test("silence reauth stays quiet inside the threshold, when unlinked, and without evidence", () => {
+  const now = Date.parse("2026-12-22T18:00:00Z");
+  const base = {
+    nowMs: now,
+    lastProcessedAtMs: Date.parse("2026-12-22T16:16:00Z"),
+    connectedAtMs: Date.parse("2026-12-22T01:43:00Z"),
+    rowConnected: true,
+    unlinked: false,
+    silenceThresholdMs: DEFAULT_SELF_HEAL_SILENCE_MS,
+  };
+  assert.equal(computeWhatsAppSilenceReauth(base).needsReauth, false);
+  assert.equal(
+    computeWhatsAppSilenceReauth({ ...base, unlinked: true }).needsReauth,
+    false,
+  );
+  assert.equal(
+    computeWhatsAppSilenceReauth({ ...base, rowConnected: false }).needsReauth,
+    false,
+  );
+  // No processed event ever: connectedAt is the baseline.
+  const neverProcessed = computeWhatsAppSilenceReauth({
+    ...base,
+    nowMs: Date.parse("2026-12-23T02:00:00Z"),
+    lastProcessedAtMs: null,
+  });
+  assert.equal(neverProcessed.needsReauth, true);
+  assert.equal(
+    neverProcessed.silentSince?.toISOString(),
+    "2026-12-22T01:43:00.000Z",
+  );
 });

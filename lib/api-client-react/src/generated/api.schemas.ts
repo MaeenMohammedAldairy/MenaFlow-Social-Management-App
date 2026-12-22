@@ -1779,6 +1779,15 @@ export interface SocialAccountStatus {
      * @nullable
      */
   unlinkedAt?: string | null;
+  /**
+     * WhatsApp. True when the row still reports connected but no inbound event has been processed beyond the silence threshold — the session is alive in name only and the merchant should re-link. False/absent otherwise.
+     */
+  needsReauth?: boolean;
+  /**
+     * WhatsApp. When the last inbound event was processed, present only while needsReauth is true; otherwise null.
+     * @nullable
+     */
+  silentSince?: string | null;
   authorizationStatus?: SocialAccountStatusAuthorizationStatus;
   authorizationReason?: SocialAccountStatusAuthorizationReason;
   missingPermissions?: string[];

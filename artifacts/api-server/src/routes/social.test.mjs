@@ -21,7 +21,7 @@ async function loadSocialRoute(deps) {
       const __t = globalThis.__socialTest;
       export const pool = {}, menaMetaConnections = {}, menaMetaWebhookSubscriptions = {},
         menaWhatsAppConnections = {}, menaWhatsAppGroups = {}, menaWhatsAppGroupJids = {},
-        menaWhatsAppGroupSelections = {}, workspaceMembers = {},
+        menaWhatsAppGroupSelections = {}, menaInboundWebhookEvents = {}, workspaceMembers = {},
         menaWhatsAppLinkCandidates = {}, menaWhatsAppMessageMedia = {},
         menaWhatsAppMessages = {}, productExtractionSuggestions = {},
         whatsappProductExtractionJobs = {};

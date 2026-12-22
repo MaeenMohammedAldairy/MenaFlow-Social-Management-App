@@ -10,6 +10,7 @@ import {
   menaWhatsAppGroups,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
+  menaInboundWebhookEvents,
   menaWhatsAppLinkCandidates,
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
@@ -49,6 +50,11 @@ import {
   stampSupersededWhatsAppConnectionUnlinks,
   stampWhatsAppConnectionUnlinkedAt,
 } from "../lib/whatsapp-connection-unlinked.ts";
+import {
+  computeWhatsAppSilenceReauth,
+  DEFAULT_SELF_HEAL_SILENCE_MS,
+  WHATSAPP_WEBHOOK_PROCESSED_EVENT,
+} from "../lib/whatsapp-webhook-self-heal-policy.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 
 import { connectedWhatsAppForWorkspace } from "./whatsapp-groups";
@@ -357,6 +363,61 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
     }
   }
 
+  // Silence verdict for the card: still labelled connected, but no accepted
+  // inbound event beyond the worker's silence threshold. Computed read-side
+  // from the same evidence the self-heal worker repairs on; a failed read
+  // degrades to "not measured" rather than claiming a reauth.
+  const waUnlinkedAt = waConnection
+    ? await getWhatsAppConnectionUnlinkedAt(workspaceId)
+    : null;
+  let waNeedsReauth = false;
+  let waSilentSince: Date | null = null;
+  const waEffectivelyConnected =
+    waConnection?.status === "connected" || whatsappState === "connected";
+  if (waConnection && waEffectivelyConnected && !waUnlinkedAt) {
+    try {
+      const [lastProcessed] = await db
+        .select({
+          lastAt: sql<Date | null>`max(${menaInboundWebhookEvents.createdAt})`,
+        })
+        .from(menaInboundWebhookEvents)
+        .where(
+          and(
+            eq(menaInboundWebhookEvents.platform, "whatsapp"),
+            eq(
+              menaInboundWebhookEvents.event,
+              WHATSAPP_WEBHOOK_PROCESSED_EVENT,
+            ),
+            eq(menaInboundWebhookEvents.instanceName, waConnection.instanceName),
+          ),
+        );
+      const envThreshold = Number(process.env.WHATSAPP_SELF_HEAL_SILENCE_MS);
+      const verdict = computeWhatsAppSilenceReauth({
+        nowMs: Date.now(),
+        lastProcessedAtMs: lastProcessed?.lastAt
+          ? new Date(lastProcessed.lastAt).getTime()
+          : null,
+        // The reconcile above may have just re-stamped connected_at in the
+        // DB while this object still holds the old value; mirror it.
+        connectedAtMs:
+          whatsappState === "connected" &&
+          waConnection.status !== "connected"
+            ? Date.now()
+            : waConnection.connectedAt.getTime(),
+        rowConnected: true,
+        unlinked: false,
+        silenceThresholdMs:
+          Number.isFinite(envThreshold) && envThreshold > 0
+            ? envThreshold
+            : DEFAULT_SELF_HEAL_SILENCE_MS,
+      });
+      waNeedsReauth = verdict.needsReauth;
+      waSilentSince = verdict.silentSince;
+    } catch {
+      // Unmeasured: keep the previous display rather than alarm on a bad read.
+    }
+  }
+
   res.json({
     facebook: connection
       ? {
@@ -384,9 +445,9 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
           connectionState: whatsappState ?? "unavailable",
           instanceName: waConnection.instanceName,
           phoneNumber: waConnection.phoneNumber || undefined,
-          unlinkedAt: (
-            await getWhatsAppConnectionUnlinkedAt(workspaceId)
-          )?.toISOString() ?? null,
+          unlinkedAt: waUnlinkedAt?.toISOString() ?? null,
+          needsReauth: waNeedsReauth,
+          silentSince: waSilentSince?.toISOString() ?? null,
         }
       : null,
   });
