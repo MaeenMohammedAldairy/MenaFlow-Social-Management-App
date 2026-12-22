@@ -1,13 +1,14 @@
 // Optional: local Unix-socket PostgreSQL only; never point this at production.
 //
 // D1 / B1a — M1 group trust tri-state (decision approved 2026-12-17):
-//   1. A first-seen group JID auto-registers as `discovered` with an audited
-//      trigger event — the webhook path never silently drops group events
-//      (MF-AUD-01) and never unlocks extraction by accident.
-//   2. Product extraction jobs require `verified`; a `discovered` group keeps
-//      its messages (zero data loss) but creates zero jobs (S1).
+//   1. A first-seen group JID registers as `discovered` with an audited
+//      trigger event when the directory reconciles or the identity helper
+//      runs — never unlocking extraction by accident.
+//   2. Live webhook ingestion is selection-gated: an unselected group's
+//      messages are not persisted at all (S1). Product extraction jobs
+//      additionally require `verified`.
 //   3. Saving a group selection is the merchant's explicit verification act;
-//      the deferred inventory is then processed by the existing backfill.
+//      from then on live messages persist and extraction unlocks.
 //   4. The grandfathering UPDATE in the migration is stable across re-runs.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -91,7 +92,7 @@ async function setupIsolatedSchema() {
 }
 
 test(
-  "B1a: first-seen group auto-registers as discovered, audited, idempotent — and only verified groups create extraction jobs",
+  "B1a: first-seen group registers as discovered, audited, idempotent — and only verified, selected groups ingest and create extraction jobs",
   pgTestOptions({ timeout: 60_000 }),
   async () => {
     const { admin, pool } = await setupIsolatedSchema();
@@ -226,9 +227,11 @@ test(
       const messages = await pool.query(
         `SELECT id, group_id, message_status FROM mena_whatsapp_messages`,
       );
-      assert.equal(messages.rows.length, 1, "S1: the message is retained");
-      assert.equal(messages.rows[0].group_id, ensured.groupId);
-      assert.equal(messages.rows[0].message_status, "received");
+      assert.equal(
+        messages.rows.length,
+        0,
+        "S1: an unselected group's live message is not persisted",
+      );
 
       const jobs = await pool.query(
         `SELECT count(*)::int AS n FROM mena_whatsapp_product_extraction_jobs`,
@@ -274,17 +277,16 @@ test(
       assert.equal(verifyEvent.rows[0].to_status, "verified");
       assert.equal(verifyEvent.rows[0].changed_by, "user:owner");
 
-      // The existing selection backfill is the deferred-inventory processor:
-      // the pre-verification message now gets its extraction job.
+      // No deferred inventory can exist for the pre-selection message: live
+      // ingestion was gated, so nothing was stored to backfill.
       const backfillJobs = await pool.query(
         `SELECT id, status FROM mena_whatsapp_product_extraction_jobs ORDER BY created_at`,
       );
       assert.equal(
         backfillJobs.rows.length,
-        1,
-        "deferred inventory is processed",
+        0,
+        "no deferred inventory: pre-selection live messages were never stored",
       );
-      assert.match(backfillJobs.rows[0].id, /^selection-backfill:/);
 
       // ---- 5. Enqueue gate opens for verified groups --------------------
       await processAcceptedWhatsAppWebhookEvent({
@@ -306,13 +308,17 @@ test(
       );
       assert.equal(
         jobsAfter.rows[0].n,
-        2,
-        "verified group: new message enqueues and backfill job stays",
+        1,
+        "verified group: new message enqueues exactly one job",
       );
       const messagesAfter = await pool.query(
         `SELECT count(*)::int AS n FROM mena_whatsapp_messages`,
       );
-      assert.equal(messagesAfter.rows[0].n, 2, "zero data loss either way");
+      assert.equal(
+        messagesAfter.rows[0].n,
+        1,
+        "only the post-selection message is stored",
+      );
     } finally {
       mockDb.restore();
       await rm(syncBundleDir, { recursive: true, force: true });
