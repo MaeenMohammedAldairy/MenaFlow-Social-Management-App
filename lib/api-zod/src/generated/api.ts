@@ -678,7 +678,8 @@ export const DeleteWhatsAppConnectionQueryParams = zod.object({
 export const DeleteWhatsAppConnectionResponse = zod.object({
   "disconnected": zod.boolean(),
   "alreadyDisconnected": zod.boolean().optional(),
-  "evolutionInstanceDeleted": zod.boolean().optional()
+  "evolutionInstanceDeleted": zod.boolean().optional(),
+  "providerUnlinkPending": zod.boolean().optional().describe('True when the workspace is disconnected but the WhatsApp provider did not confirm removing the linked device. The server retries; the device may stay listed on the phone until then.')
 })
 
 

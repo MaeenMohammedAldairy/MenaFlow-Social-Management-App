@@ -584,7 +584,9 @@ test("the refusal code is read off an ApiError-shaped failure, nothing else", ()
   // Composed with the copy map, a shaped failure yields its sentence.
   assert.match(
     bundleOverrideErrorMessageAr(
-      bundleOverrideCodeFromError({ data: { code: "MOVE_WITH_TEXT_NOT_ALLOWED" } }),
+      bundleOverrideCodeFromError({
+        data: { code: "MOVE_WITH_TEXT_NOT_ALLOWED" },
+      }),
     ),
     /نصًّا/,
   );

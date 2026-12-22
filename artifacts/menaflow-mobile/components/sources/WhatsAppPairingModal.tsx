@@ -27,7 +27,11 @@ export type WhatsAppInputState = {
   pairingCode?: string;
   qrCodeBase64?: string;
   showQrCode?: boolean;
+  pairingStarted?: boolean;
 };
+
+const PAIRING_CODE_VISIBLE_SECONDS = 40;
+const MAX_AUTOMATIC_CODE_REFRESHES = 2;
 
 interface WhatsAppPairingModalProps {
   input: WhatsAppInputState | null;
@@ -79,13 +83,19 @@ export function WhatsAppPairingModal({
     return () => clearTimeout(timer);
   }, [copiedCode]);
 
-  // WhatsApp numeric pairing codes live only briefly (about a minute), and
-  // merchants usually discover the expiry only after WhatsApp rejects the
-  // code. Track when the displayed code was issued so the modal can show a
-  // countdown and automatically request a fresh code once, when it expires.
+  // The provider replaces the numeric code 45 seconds after creating it, and
+  // the old one stops working at that moment. Preparing the response uses up a
+  // few of those seconds, so the countdown stops short of the full window:
+  // a code shown as valid must still be accepted by WhatsApp. Track when the
+  // displayed code was issued so the modal can show a countdown and request a
+  // fresh code when it expires. That stops after a few codes: each request
+  // replaces the provider session, and a modal left open would do it forever.
   const [codeIssuedAt, setCodeIssuedAt] = useState<number | null>(null);
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
   const autoRefreshedForCode = React.useRef<string | null>(null);
+  const [automaticRefreshes, setAutomaticRefreshes] = useState(0);
+  const automaticRefreshAllowed =
+    automaticRefreshes < MAX_AUTOMATIC_CODE_REFRESHES;
 
   useEffect(() => {
     if (input?.pairingCode) {
@@ -93,6 +103,7 @@ export function WhatsAppPairingModal({
       setCountdownNow(Date.now());
     } else {
       setCodeIssuedAt(null);
+      setAutomaticRefreshes(0);
     }
   }, [input?.pairingCode]);
 
@@ -106,7 +117,8 @@ export function WhatsAppPairingModal({
     codeIssuedAt && input?.pairingCode
       ? Math.max(
           0,
-          60 - Math.floor((countdownNow - codeIssuedAt) / 1000),
+          PAIRING_CODE_VISIBLE_SECONDS -
+            Math.floor((countdownNow - codeIssuedAt) / 1000),
         )
       : null;
 
@@ -120,6 +132,7 @@ export function WhatsAppPairingModal({
   useEffect(() => {
     if (codeRemainingSeconds !== 0 || !input?.pairingCode) return;
     const code = input.pairingCode;
+    if (!automaticRefreshAllowed) return;
     if (autoRefreshedForCode.current === code) return;
     // Grace window before auto-refreshing: the merchant may already have
     // entered the code successfully in WhatsApp while the confirmation poll
@@ -132,11 +145,12 @@ export function WhatsAppPairingModal({
       if (autoRefreshedForCode.current === code) return;
       autoRefreshedForCode.current = code;
       if (!latestSubmitRef.current.busy) {
+        setAutomaticRefreshes((count) => count + 1);
         latestSubmitRef.current.onSubmit(true);
       }
     }, 12_000);
     return () => clearTimeout(timer);
-  }, [codeRemainingSeconds, input?.pairingCode]);
+  }, [automaticRefreshAllowed, codeRemainingSeconds, input?.pairingCode]);
 
   if (!input) return null;
 
@@ -327,7 +341,9 @@ export function WhatsAppPairingModal({
                   >
                     {codeRemainingSeconds > 0
                       ? `الرمز صالح لمدة ${codeRemainingSeconds} ثانية تقريبًا — الصقه الآن.`
-                      : "انتهت صلاحية الرمز — نتحقق من تأكيد الربط، وسيُطلب رمز جديد تلقائيًا إن لزم."}
+                      : automaticRefreshAllowed
+                        ? "انتهت صلاحية الرمز — نتحقق من تأكيد الربط، وسيُطلب رمز جديد تلقائيًا إن لزم."
+                        : "انتهت صلاحية الرمز. اطلب رمزًا جديدًا عندما تكون جاهزًا لإدخاله في واتساب."}
                   </Text>
                 ) : null}
                 <Text
@@ -414,6 +430,8 @@ export function WhatsAppPairingModal({
                       current
                         ? {
                             phoneNumber: current.phoneNumber,
+                            // Closing from here must still cancel it.
+                            pairingStarted: current.pairingStarted,
                           }
                         : current,
                     );
@@ -459,7 +477,10 @@ export function WhatsAppPairingModal({
                   }
                   accessibilityState={{ disabled: busy, busy }}
                   disabled={busy}
-                  onPress={() => onSubmit(true)}
+                  onPress={() => {
+                    setAutomaticRefreshes(0);
+                    onSubmit(true);
+                  }}
                   testID="whatsapp-pairing-code-submit"
                   style={[styles.pairingRefresh, { opacity: busy ? 0.6 : 1 }]}
                 >
@@ -570,9 +591,9 @@ export function WhatsAppPairingModal({
                       { color: colors.accentForeground },
                     ]}
                   >
-                    يمكن ربط الرقم نفسه في عدة مساحات عمل. إذا كان مربوطًا
-                    بمساحة أخرى في MenaFlow، سترتبط هذه المساحة تلقائيًا بنفس
-                    الجلسة دون الحاجة لرمز جديد.
+                    يمكن ربط الرقم نفسه في عدة مساحات عمل. إذا كان مربوطًا بمساحة
+                    أخرى في MenaFlow، سترتبط هذه المساحة تلقائيًا بنفس الجلسة دون
+                    الحاجة لرمز جديد.
                   </Text>
                 </View>
               </>

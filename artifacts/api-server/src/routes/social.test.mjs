@@ -16,7 +16,7 @@ async function loadSocialRoute(deps) {
         delete: (path, ...fns) => __t.routes.push({ method: "DELETE", path, middlewares: fns.slice(0, -1), handler: fns.at(-1) }),
       });
     `,
-    "drizzle-orm": `const op = () => ({}); export const and = op, eq = op, inArray = op, sql = op;`,
+    "drizzle-orm": `const op = () => ({}); export const and = op, eq = op, inArray = op, ne = op, sql = op;`,
     "@workspace/db": `
       const __t = globalThis.__socialTest;
       export const pool = {}, menaMetaConnections = {}, menaMetaWebhookSubscriptions = {},
@@ -64,8 +64,10 @@ async function loadSocialRoute(deps) {
     "../lib/whatsapp-phone-ownership.ts": `
       export const ACTIVE_WHATSAPP_CONNECTION_STATUSES = ["connected"];
       export const canJoinSharedWhatsAppInstance = () => false, decideWhatsAppPhoneOwnership = () => ({}),
-        isActiveWhatsAppConnectionStatus = () => true, normalizeWhatsAppPhoneDigits = (p) => p;
+        isActiveWhatsAppConnectionStatus = () => true, normalizeWhatsAppPhoneDigits = (p) => p,
+        whatsappPhoneLockKey = (digits) => digits;
     `,
+    "../lib/whatsapp-connection-reactivation.ts": `export const mayReactivateWhatsAppConnection = async () => true;`,
     "../lib/logger.ts": `export const logger = { info() {}, warn() {}, error() {} };`,
     "../lib/whatsapp-group-selection-save.ts": `export const saveWhatsAppGroupSelections = async () => ({});`,
   };

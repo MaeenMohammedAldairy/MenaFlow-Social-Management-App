@@ -221,7 +221,10 @@ test(
               input.stored > 0 && input.used === 0 && input.readFailures > 0
                 ? {
                     kind: "UNKNOWN",
-                    reason: String(input.firstReadFailureReason ?? "").slice(0, 160),
+                    reason: String(input.firstReadFailureReason ?? "").slice(
+                      0,
+                      160,
+                    ),
                   }
                 : null,
           },

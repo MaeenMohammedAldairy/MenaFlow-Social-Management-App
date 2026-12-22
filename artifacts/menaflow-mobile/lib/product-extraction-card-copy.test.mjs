@@ -187,7 +187,10 @@ test("a missing price explains itself, and points at unread photos when they exi
   );
   // No price and everything was read: it was never written.
   assert.equal(
-    missingPriceHint({ priceLabel: null, vision_images: { used: 3, unread: 0 } }),
+    missingPriceHint({
+      priceLabel: null,
+      vision_images: { used: 3, unread: 0 },
+    }),
     "السعر غير مستخرج من هذه الرسالة.",
   );
   assert.equal(

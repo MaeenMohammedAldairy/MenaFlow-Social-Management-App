@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { Router } from "express";
 import {
   GetOnboardingStatusResponse,
@@ -27,6 +27,7 @@ import {
   requestWorkspaceId,
   requestWorkspaceUserId,
 } from "../lib/workspace-context";
+import { mayReactivateWhatsAppConnection } from "../lib/whatsapp-connection-reactivation.ts";
 import { logger } from "../lib/logger.ts";
 
 const router = Router();
@@ -143,10 +144,14 @@ router.post(
           .limit(1);
         if (whatsappConnection) {
           let whatsappState: string;
+          // A session under this name counts only if it is still this
+          // workspace's; the number may have been linked elsewhere since.
+          const ownsSession =
+            await mayReactivateWhatsAppConnection(whatsappConnection);
           try {
-            whatsappState = await evolutionConnectionState(
-              whatsappConnection.instanceName,
-            );
+            whatsappState = ownsSession
+              ? await evolutionConnectionState(whatsappConnection.instanceName)
+              : "close";
           } catch (error) {
             if (
               error instanceof EvolutionApiError &&
@@ -178,7 +183,14 @@ router.post(
             await db
               .update(menaWhatsAppConnections)
               .set({ status: "connected", connectedAt: now })
-              .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+              .where(
+                and(
+                  eq(menaWhatsAppConnections.workspaceId, workspaceId),
+                  // A disconnect that landed since the read wins.
+                  eq(menaWhatsAppConnections.status, whatsappConnection.status),
+                  isNull(menaWhatsAppConnections.unlinkedAt),
+                ),
+              );
           }
           eligibleConnections = {
             ...eligibleConnections,

@@ -30,6 +30,7 @@ import {
   whatsappWebhookUrl,
 } from "./whatsapp-evolution.ts";
 import { isInboundWebhookRejection } from "./inbound-webhook-diagnostics.ts";
+import { finishPendingWhatsAppUnlinks } from "./whatsapp-pending-unlink.ts";
 import {
   sweepOrphanWhatsAppInstances,
   type OrphanSweepResult,
@@ -422,8 +423,13 @@ async function withSelfHealLock<T>(
 export async function runWhatsAppWebhookSelfHeal(
   now: Date = new Date(),
 ): Promise<void> {
-  const outcome = await withSelfHealLock(() =>
-      executeSelfHealCycle({
+  const outcome = await withSelfHealLock(async () => {
+      try {
+        await finishPendingWhatsAppUnlinks(now);
+      } catch (error) {
+        logger.warn({ error }, "WHATSAPP_PENDING_UNLINK_RUN_FAILED");
+      }
+      return executeSelfHealCycle({
         now,
         probeHealth: () => probeWhatsAppInboundHealth(now),
         validateConfig: validateWhatsAppWebhookConfiguration,
@@ -449,8 +455,8 @@ export async function runWhatsAppWebhookSelfHeal(
           DEFAULT_SELF_HEAL_VERIFY_WINDOW_MS,
         ),
         logger,
-      }),
-  );
+      });
+  });
   if (!outcome.acquired) {
     logger.debug({}, "WHATSAPP_SELF_HEAL_LOCK_BUSY");
   }

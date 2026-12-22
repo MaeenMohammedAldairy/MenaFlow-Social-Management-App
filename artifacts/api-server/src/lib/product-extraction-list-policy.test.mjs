@@ -311,8 +311,18 @@ test("the summary counts only pending product reviews that carry no price", () =
   const counts = summarizeProductExtractionSuggestions([
     { classification: "product", status: "review", hasPrice: true, total: 4 },
     { classification: "product", status: "review", hasPrice: false, total: 3 },
-    { classification: "product", status: "draft_created", hasPrice: false, total: 2 },
-    { classification: "not_product", status: "review", hasPrice: false, total: 5 },
+    {
+      classification: "product",
+      status: "draft_created",
+      hasPrice: false,
+      total: 2,
+    },
+    {
+      classification: "not_product",
+      status: "review",
+      hasPrice: false,
+      total: 5,
+    },
     // A caller that predates the hasPrice dimension must not invent a gap.
     { classification: "product", status: "review", total: 1 },
   ]);

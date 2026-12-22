@@ -87,7 +87,10 @@ test("derived category fills the gap when the ad states no category phrase", () 
     "إلكترونيات وهواتف",
   );
   assert.equal(
-    deriveCategoryFromText({ name: "منتج مجهول تماما", text: "وصف عام بلا دلالة" }),
+    deriveCategoryFromText({
+      name: "منتج مجهول تماما",
+      text: "وصف عام بلا دلالة",
+    }),
     null,
   );
 });

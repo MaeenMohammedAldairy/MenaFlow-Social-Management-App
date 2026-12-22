@@ -8705,6 +8705,12 @@ components:
           type: boolean
         evolutionInstanceDeleted:
           type: boolean
+        providerUnlinkPending:
+          type: boolean
+          description: >-
+            True when the workspace is disconnected but the WhatsApp provider
+            did not confirm removing the linked device. The server retries;
+            the device may stay listed on the phone until then.
       required: [disconnected]
     PushTokenInput:
       type: object

@@ -39,6 +39,7 @@ async function loadSocialRouter() {
       export const and = (...a) => a;
       export const eq = (a, b) => [a, b];
       export const inArray = (a, b) => [a, b];
+      export const ne = (a, b) => [a, b];
       export const sql = (strings, ...vals) => ({ strings, vals });
     `,
     "@workspace/db": `
@@ -161,6 +162,7 @@ async function loadSocialRouter() {
       export const canConnectChannel = async () => ({ allowed: true });
       export const notifyQuotaApproaching = async () => {};
     `,
+    "../lib/whatsapp-connection-reactivation.ts": `export const mayReactivateWhatsAppConnection = async () => true;`,
     "../lib/logger.ts": `export const logger = { debug() {}, info() {}, warn() {}, error() {} };`,
     "../lib/whatsapp-group-selection-save.ts": `export const saveWhatsAppGroupSelections = async () => new Map();`,
   };
