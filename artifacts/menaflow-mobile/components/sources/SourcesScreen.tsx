@@ -958,7 +958,11 @@ function SourcesContent({
   };
 
   const cancelWhatsAppPairing = async () => {
-    if (!whatsappInput?.pairingCode) {
+    // A QR-only pairing (no numeric code) is still a live server-side
+    // pairing session: closing the modal must cancel it on the server too,
+    // otherwise the connection row stays `connecting` and the Evolution
+    // pairing session keeps running after the user walks away.
+    if (!whatsappInput?.pairingCode && !whatsappInput?.qrCodeBase64) {
       setWhatsappInput(null);
       return;
     }
@@ -971,11 +975,9 @@ function SourcesContent({
       await deleteWhatsAppConnection({ cancelPairing: true });
       await invalidateConnectionQueries();
       setWhatsappInput(null);
-    } catch (error) {
+    } catch {
       setWhatsappError(
-        error instanceof Error && error.message.includes("تم تأكيد")
-          ? error.message
-          : "تعذر إلغاء محاولة الربط. تحقق من الاتصال وحاول مرة أخرى.",
+        "تعذر إلغاء محاولة الربط. تحقق من الاتصال وحاول مرة أخرى.",
       );
     } finally {
       whatsappConnectInFlight.current = false;

@@ -64,12 +64,6 @@ test("evolutionErrorResponse maps EvolutionApiError statuses and unexpected erro
     return res;
   };
 
-  const connected = capture(
-    new FakeEvolutionApiError(409, "WHATSAPP_CONNECTED_DURING_CODE_REFRESH"),
-  );
-  assert.equal(connected.statusCode, 409);
-  assert.match(connected.body.error, /تأكيد اتصال/);
-
   for (const code of [404, 409, 422, 502, 503, 504]) {
     const res = capture(new FakeEvolutionApiError(code, "upstream"));
     assert.equal(res.statusCode, code);

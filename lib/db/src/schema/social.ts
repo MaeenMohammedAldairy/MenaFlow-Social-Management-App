@@ -145,6 +145,10 @@ export const menaWhatsAppConnections = pgTable(
     // Multiple workspaces may share one WhatsApp number: they all point to the
     // same phone-derived Evolution instance. The partial unique index that used
     // to enforce single ownership was dropped in the shared-instance migration.
+    check(
+      "mena_whatsapp_connections_status_check",
+      sql`${table.status} IN ('connecting', 'connected', 'disconnected', 'failed')`,
+    ),
   ],
 );
 
