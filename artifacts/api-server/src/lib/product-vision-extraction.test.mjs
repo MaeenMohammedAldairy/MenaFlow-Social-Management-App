@@ -9,8 +9,10 @@ import {
   MAX_VISION_IMAGES,
   prepareVisionImage,
   selectVisionMedia,
+  totalVisionReadFailure,
   visionMediaStorageLocator,
   visionProductExtractionEnabled,
+  visionReadFailureKind,
 } from "./product-vision-extraction.ts";
 
 function mediaRow(overrides = {}) {
@@ -596,5 +598,51 @@ test("selectVisionMedia never sends the same photo fingerprint twice in one anal
   assert.deepEqual(
     selectVisionMedia(rows).map((row) => row.id),
     ["first", "distinct", "unfingerprinted-1", "unfingerprinted-2"],
+  );
+});
+
+test("vision read failures are kinded by subsystem, not by transport text", () => {
+  assert.equal(
+    visionReadFailureKind("SUPABASE_STORAGE_CONFIGURATION_REQUIRED"),
+    "CONFIGURATION",
+  );
+  assert.equal(
+    visionReadFailureKind("SUPABASE_STORAGE_READ_HTTP_503"),
+    "READ_HTTP_503",
+  );
+  assert.equal(visionReadFailureKind("fetch failed"), "NETWORK");
+  assert.equal(visionReadFailureKind("AI_IMAGE_TOO_LARGE"), "PREPARE");
+  assert.equal(
+    visionReadFailureKind("PRODUCT_VISION_MEDIA_UNAVAILABLE"),
+    "UNAVAILABLE",
+  );
+  assert.equal(visionReadFailureKind("something entirely else"), "UNKNOWN");
+  assert.equal(visionReadFailureKind(null), "UNKNOWN");
+});
+
+test("only a total read failure counts: stored photos, none read, every read failed", () => {
+  assert.deepEqual(
+    totalVisionReadFailure({
+      stored: 9,
+      used: 0,
+      readFailures: 9,
+      firstReadFailureReason: "SUPABASE_STORAGE_READ_HTTP_401",
+    }),
+    { kind: "READ_HTTP_401", reason: "SUPABASE_STORAGE_READ_HTTP_401" },
+  );
+  // Some images read: partial, already reported on the suggestion.
+  assert.equal(
+    totalVisionReadFailure({ stored: 9, used: 4, readFailures: 5 }),
+    null,
+  );
+  // Nothing was stored: there was nothing to fail.
+  assert.equal(
+    totalVisionReadFailure({ stored: 0, used: 0, readFailures: 0 }),
+    null,
+  );
+  // Selected but skipped without a counted failure: not a read outage.
+  assert.equal(
+    totalVisionReadFailure({ stored: 3, used: 0, readFailures: 0 }),
+    null,
   );
 });

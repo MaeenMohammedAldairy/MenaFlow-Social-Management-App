@@ -196,6 +196,66 @@ export function selectVisionMedia(
 }
 
 /**
+ * The coarse subsystem behind one failed vision read, safe to store on a job
+ * record. Raw transport errors carry status codes, socket text and driver
+ * phrasing nobody should have to parse at 3 a.m.; what operations need is
+ * which layer failed — configuration, the storage gateway, the network to
+ * it, or preparing the bytes once they arrived.
+ */
+export function visionReadFailureKind(
+  reason: string | null | undefined,
+): string {
+  const text = (reason ?? "").trim();
+  if (text.includes("SUPABASE_STORAGE_CONFIGURATION")) return "CONFIGURATION";
+  const http = /SUPABASE_STORAGE_READ_HTTP_(\d{3})/.exec(text);
+  if (http) return `READ_HTTP_${http[1]}`;
+  if (text === "PRODUCT_VISION_MEDIA_UNAVAILABLE") return "UNAVAILABLE";
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|aborted/i.test(text)) {
+    return "NETWORK";
+  }
+  if (
+    text.startsWith("AI_IMAGE_") ||
+    text === "MEDIA_OBJECT_TOO_LARGE" ||
+    /sharp|unsupported image|input file/i.test(text)
+  ) {
+    return "PREPARE";
+  }
+  return "UNKNOWN";
+}
+
+export type VisionReadFailure = {
+  kind: string;
+  /** The first failure's own message, bounded — evidence, not a log line. */
+  reason: string;
+};
+
+/**
+ * Stored photos existed, were selected, and *every* read failed.
+ *
+ * That state must never be filed as «nothing readable»: the photos are in
+ * storage and the failure is ours (storage gateway, network, preparation),
+ * so the job retries instead of completing silently — a photo-only group
+ * used to end as NEEDS_TEXT with no suggestion and no trace that its photos
+ * were ever seen. Partial failure (some images read) is not this: the
+ * suggestion already reports the unread count.
+ */
+export function totalVisionReadFailure(input: {
+  stored: number;
+  used: number;
+  readFailures: number;
+  firstReadFailureReason?: string | null;
+}): VisionReadFailure | null {
+  if (input.stored <= 0 || input.used > 0 || input.readFailures <= 0) {
+    return null;
+  }
+  const reason = (input.firstReadFailureReason ?? "").slice(0, 160);
+  return { kind: visionReadFailureKind(reason), reason };
+}
+
+/** The extraction event recorded when stored photos could not be read at all. */
+export const VISION_READ_FAILED_EVENT = "EXTRACTION_VISION_READ_FAILED";
+
+/**
  * Reads one selected object. `readStoredObject` is injected by the caller
  * (Supabase Storage in production, the local disk in development) so this
  * module stays free of database and storage imports and remains unit testable.

@@ -159,7 +159,11 @@ import {
 import type { ProductAvailability } from "./product-validation.ts";
 import { normalizedProductName } from "./product-utils.ts";
 import { shouldAutoCreateProductDraft } from "./product-draft-policy.ts";
-import { visionProductExtractionEnabled } from "./product-vision-extraction.ts";
+import {
+  VISION_READ_FAILED_EVENT,
+  totalVisionReadFailure,
+  visionProductExtractionEnabled,
+} from "./product-vision-extraction.ts";
 import { logger } from "./logger.ts";
 import { isMissingSchemaError } from "./schema-readiness.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
@@ -1773,7 +1777,30 @@ export async function processProductExtractionJob(
   });
   const aiSources =
     foldedSources.aiSources.length > 0 ? foldedSources.aiSources : sources;
+  // Stored photos that were selected but every one failed to read. That is
+  // our failure, not the group's emptiness: the photos are in storage, so
+  // the job retries on the normal ladder instead of completing as though
+  // nothing arrived — a storage outage otherwise reads exactly like
+  // «nothing to extract» and the offer vanishes without a trace.
+  const visionReadFailure = totalVisionReadFailure(visionImages);
   if (!aiSources.some((source) => source.text) && !visionUsed) {
+    if (visionReadFailure) {
+      await recordExtractionEvent({
+        workspaceId: job.workspaceId,
+        event: VISION_READ_FAILED_EVENT,
+        jobId: job.id,
+        context: {
+          messageId: job.messageId,
+          stored: visionImages.stored,
+          readFailures: visionImages.readFailures,
+          failureKind: visionReadFailure.kind,
+          failureReason: visionReadFailure.reason,
+        },
+      });
+      throw new Error(
+        `PRODUCT_VISION_MEDIA_READ_FAILED:${visionReadFailure.kind}`,
+      );
+    }
     // Nothing readable: not a failure, but the merchant has to be told the
     // group carried no text and no picture anyone could open.
     await updateJob(job, {
@@ -1805,6 +1832,23 @@ export async function processProductExtractionJob(
     // model had written.
     await recordRejectedExtractionResponses(job, error);
     throw error;
+  }
+  if (visionReadFailure) {
+    // The text carried this extraction, but every photo failed to read. The
+    // suggestion says so in its unread count; the event says why, so a
+    // storage outage is diagnosable from the job record instead of logs.
+    await recordExtractionEvent({
+      workspaceId: job.workspaceId,
+      event: VISION_READ_FAILED_EVENT,
+      jobId: job.id,
+      context: {
+        messageId: job.messageId,
+        stored: visionImages.stored,
+        readFailures: visionImages.readFailures,
+        failureKind: visionReadFailure.kind,
+        failureReason: visionReadFailure.reason,
+      },
+    });
   }
   // Re-attach any unseen sibling photos of a confirmed album onto the candidate
   // that claimed their sampled album photos so all album photos stay with the
