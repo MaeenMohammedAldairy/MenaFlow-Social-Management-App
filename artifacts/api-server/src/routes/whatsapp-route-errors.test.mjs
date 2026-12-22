@@ -71,6 +71,13 @@ test("evolutionErrorResponse maps EvolutionApiError statuses and unexpected erro
     assert.ok(res.body.error.length > 0);
   }
 
+  // The provider refusing our key must not look like an expired merchant login.
+  for (const code of [401, 403]) {
+    const res = capture(new FakeEvolutionApiError(code, "upstream"));
+    assert.equal(res.statusCode, 503);
+    assert.match(res.body.error, /الدعم/);
+  }
+
   const unexpected = capture(new Error("boom"));
   assert.equal(unexpected.statusCode, 500);
   assert.doesNotMatch(unexpected.body.error, /boom/);

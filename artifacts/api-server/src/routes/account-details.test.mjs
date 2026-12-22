@@ -143,6 +143,7 @@ async function withAccountDetailsRoute(run) {
     "../lib/facebook-performance": `
       export const buildFacebookPerformance = () => ({ posts: [] });
     `,
+    "../lib/whatsapp-connection-reactivation.ts": `export const mayReactivateWhatsAppConnection = async () => true;`,
     "../lib/logger.ts": `
       export const logger = { error() {}, warn() {}, info() {} };
     `,

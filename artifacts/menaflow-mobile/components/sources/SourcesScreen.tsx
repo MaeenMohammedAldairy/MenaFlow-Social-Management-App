@@ -899,6 +899,10 @@ function SourcesContent({
         phoneNumber: parsedPhoneNumber.number,
         refreshCode,
       });
+      // Linking after a disconnect switches group syncing back on.
+      void queryClient.invalidateQueries({
+        queryKey: whatsappSyncStatusQueryKey,
+      });
 
       // Shared-instance fast path: the Evolution instance was already open
       // (another workspace paired the same number), so this workspace is
@@ -929,6 +933,7 @@ function SourcesContent({
         pairingCode: pairing.pairingCode,
         qrCodeBase64: pairing.qrCodeBase64,
         showQrCode: !pairing.pairingCode && Boolean(pairing.qrCodeBase64),
+        pairingStarted: true,
       });
       setWhatsappPollingRestart((current) => current + 1);
     } catch (err: unknown) {
@@ -996,11 +1001,12 @@ function SourcesContent({
   };
 
   const cancelWhatsAppPairing = async () => {
-    // A QR-only pairing (no numeric code) is still a live server-side
-    // pairing session: closing the modal must cancel it on the server too,
-    // otherwise the connection row stays `connecting` and the Evolution
-    // pairing session keeps running after the user walks away.
-    if (!whatsappInput?.pairingCode && !whatsappInput?.qrCodeBase64) {
+    // A pairing without a numeric code on screen (QR only, or the merchant
+    // went back to edit the number) is still live on the server: closing the
+    // modal must cancel it there too, otherwise the connection row stays
+    // `connecting` and the Evolution pairing session keeps running after the
+    // user walks away.
+    if (!whatsappInput?.pairingStarted) {
       whatsappPairingSessionRef.current += 1;
       setWhatsappInput(null);
       return;
@@ -1104,8 +1110,9 @@ function SourcesContent({
           ? {
               ...current,
               status: "success",
-              message:
-                result.evolutionInstanceDeleted === false
+              message: result.providerUnlinkPending
+                ? "تم فصل واتساب من مساحة العمل، لكن خدمة واتساب لم تؤكد إزالة الجهاز بعد. سنعيد المحاولة تلقائيًا، ويمكنك إزالته الآن من هاتفك: واتساب ← الأجهزة المرتبطة."
+                : result.evolutionInstanceDeleted === false
                   ? "أُزيل ربط واتساب المحفوظ لهذا الحساب. لم تُحذف الرسائل أو البيانات المحفوظة."
                   : "تم فصل واتساب من مساحة العمل. لم تُحذف الرسائل أو البيانات المحفوظة.",
             }

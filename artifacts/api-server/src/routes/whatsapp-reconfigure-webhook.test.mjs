@@ -336,6 +336,7 @@ test("repairWhatsAppInbound records reconfigureFailures when configureWhatsAppWe
       export const evolutionRequest = async () => ({});
     `,
     "./inbound-webhook-diagnostics.ts": `export const isInboundWebhookRejection = () => false;`,
+    "./whatsapp-pending-unlink.ts": `export const finishPendingWhatsAppUnlinks = async () => 0;`,
     "./whatsapp-orphan-instance-sweep.ts": `export const sweepOrphanWhatsAppInstances = async () => { throw new Error("unexpected sweep"); };`,
   };
 

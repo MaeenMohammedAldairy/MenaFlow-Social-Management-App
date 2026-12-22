@@ -3,28 +3,13 @@ import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 
 /**
- * The `unlinked_at` lifecycle stamp on `mena_whatsapp_connections`.
+ * Marks history rows superseded by a new link of the same phone number.
  *
- * Why this exists: the sources screen could only say "متصل" (connected) or
- * "جارٍ الإصلاح" (repairing). A connection the merchant had deliberately
- * unlinked therefore showed as permanently broken-and-being-repaired,
- * because nothing on the row distinguished "the merchant disconnected this"
- * from "the connection broke". `unlinked_at` is that distinction: stamped
- * when a disconnect is deliberate (the DELETE path) or provider-confirmed
- * (the reconcile sees the provider report `disconnected`), cleared when the
- * provider reports `connected` again.
- *
- * Why raw SQL behind a probe instead of a Drizzle column: the migration
- * (20261222014000_whatsapp_connection_unlinked_at.sql) is written and
- * verified locally but applies to the live project only with the release
- * that carries this batch (owner decision 2026-12-21). Declaring the column
- * in the Drizzle schema now would put `unlinked_at` into every full-row
- * select on this table and break them with 42703 until the migration lands.
- * So — following the `link_automation` precedent in
- * whatsapp-group-selection-save.ts — access goes through
- * information_schema-probed raw SQL and no-ops while the column is absent.
- * When the migration applies live, declare the column in
- * lib/db/src/schema/social.ts and this helper can retire.
+ * `unlinked_at` means "only an explicit connect may bring this row back" (see
+ * whatsapp-connection-reactivation.ts). The routes write it together with the
+ * status they change; this module only covers OTHER workspaces' rows. It stays
+ * raw SQL behind a probe because it also reads the generated `phone_digits`
+ * column and must no-op against a database missing either.
  */
 
 let columnPresent: boolean | null = null;
@@ -57,61 +42,17 @@ async function unlinkedAtColumnPresent(): Promise<boolean> {
   return columnPresent;
 }
 
-/** When this workspace's WhatsApp connection was last unlinked, if recorded. */
-export async function getWhatsAppConnectionUnlinkedAt(
-  workspaceId: string,
-): Promise<Date | null> {
-  if (!(await unlinkedAtColumnPresent())) return null;
-  try {
-    const result = await db.execute(sql`
-      SELECT unlinked_at AS "unlinkedAt"
-      FROM mena_whatsapp_connections
-      WHERE workspace_id = ${workspaceId}
-      LIMIT 1
-    `);
-    const rows =
-      (result as unknown as { rows?: Array<{ unlinkedAt?: unknown }> }).rows ??
-      [];
-    const value = rows[0]?.unlinkedAt;
-    if (value instanceof Date) return value;
-    if (typeof value === "string" && value) {
-      const parsed = new Date(value);
-      return Number.isNaN(parsed.getTime()) ? null : parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/** Record a deliberate/provider-confirmed unlink at `at`. No-op pre-migration. */
-export async function stampWhatsAppConnectionUnlinkedAt(
-  workspaceId: string,
-  at: Date = new Date(),
-): Promise<void> {
-  if (!(await unlinkedAtColumnPresent())) return;
-  try {
-    await db.execute(sql`
-      UPDATE mena_whatsapp_connections
-      SET unlinked_at = ${at}
-      WHERE workspace_id = ${workspaceId}
-    `);
-  } catch {
-    // The stamp is display metadata; failing it must not fail the disconnect.
-  }
-}
-
 /**
  * Stamp superseded history rows for one phone number.
  *
  * Re-linking the same number (typically from a new workspace, or after the
  * old row died disconnected) left every older row as a permanent
- * `disconnected` row with no `unlinked_at`, so the connections table read as
- * N simultaneous sessions for one number. Only rows already not active
- * (`disconnected`/`failed`) in OTHER workspaces are stamped — a workspace
- * legitimately sharing the number with an active row keeps its state, and
- * the stamp clears by itself if that workspace reconnects. Display metadata
- * only: failures are swallowed like the helpers above.
+ * `disconnected` row with no `unlinked_at`, free to follow the new session.
+ * Only rows already not active (`disconnected`/`failed`) in OTHER workspaces
+ * are stamped — a workspace legitimately sharing the number with an active
+ * row keeps its state, and the stamp clears when that workspace connects
+ * again. Best effort: reactivation checks ownership on its own, so a failure
+ * here must not fail the pairing.
  */
 export async function stampSupersededWhatsAppConnectionUnlinks(input: {
   phoneDigits: string;
@@ -130,22 +71,6 @@ export async function stampSupersededWhatsAppConnectionUnlinks(input: {
         AND unlinked_at IS NULL
     `);
   } catch {
-    // See stampWhatsAppConnectionUnlinkedAt.
-  }
-}
-
-/** Clear the unlink stamp (the connection is live again). No-op pre-migration. */
-export async function clearWhatsAppConnectionUnlinkedAt(
-  workspaceId: string,
-): Promise<void> {
-  if (!(await unlinkedAtColumnPresent())) return;
-  try {
-    await db.execute(sql`
-      UPDATE mena_whatsapp_connections
-      SET unlinked_at = NULL
-      WHERE workspace_id = ${workspaceId}
-    `);
-  } catch {
-    // See stampWhatsAppConnectionUnlinkedAt.
+    // Best effort, see above.
   }
 }

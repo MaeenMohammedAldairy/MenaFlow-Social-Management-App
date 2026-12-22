@@ -17,6 +17,7 @@ import {
   type WhatsAppDirectAttachmentView,
 } from "../lib/whatsapp-direct-media.ts";
 import { sendWhatsAppAutoReply } from "../lib/whatsapp-auto-reply";
+import { mayReactivateWhatsAppConnection } from "../lib/whatsapp-connection-reactivation.ts";
 import {
   decryptWhatsAppDirectMessageValue,
   isWhatsAppDirectPhoneJid,
@@ -482,6 +483,14 @@ router.post(
     const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مرتبط بهذه المساحة." });
+      return;
+    }
+    // The instance name derives from the phone number, so after an unlink the
+    // same name may carry another account's session. Never send through it.
+    if (!(await mayReactivateWhatsAppConnection(connection))) {
+      res.status(409).json({
+        error: "واتساب غير متصل بهذه المساحة. اربط الرقم من جديد ثم أرسل الرد.",
+      });
       return;
     }
 

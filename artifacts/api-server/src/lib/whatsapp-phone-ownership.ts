@@ -117,3 +117,8 @@ export function canJoinSharedWhatsAppInstance(input: {
     input.callerOwnedWorkspaceIds.has(workspaceId),
   );
 }
+
+/** Advisory-lock key serializing everything that decides who holds a number. */
+export function whatsappPhoneLockKey(digits: string): string {
+  return `menaflow:whatsapp-phone:${digits}`;
+}
