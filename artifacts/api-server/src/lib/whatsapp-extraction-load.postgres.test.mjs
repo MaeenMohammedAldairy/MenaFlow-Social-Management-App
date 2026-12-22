@@ -74,6 +74,11 @@ test(
         menaProductMatchCandidates: unusedTable(
           "mena_product_match_candidates",
         ),
+        menaProductSupplierGroupMemberships: unusedTable(
+          "mena_product_supplier_group_memberships",
+        ),
+        menaProductSupplierOffers: unusedTable("mena_product_supplier_offers"),
+        menaProductSuppliers: unusedTable("mena_product_suppliers"),
         menaWhatsAppContentAssociations: unusedTable(
           "mena_whatsapp_content_associations",
         ),
