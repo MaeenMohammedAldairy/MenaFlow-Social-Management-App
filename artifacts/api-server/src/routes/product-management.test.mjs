@@ -19,7 +19,7 @@ async function loadProductManagement(deps) {
     "drizzle-orm": `const op = () => ({}); export const and = op, desc = op, eq = op, ne = op, or = op, sql = op;`,
     "@workspace/db": `
       const __t = globalThis.__pmMgmtTest;
-      export const menaInventoryMovements = {}, posts = {}, productPosts = {}, products = {};
+      export const menaInventoryMovements = {}, menaProductSuppliers = {}, posts = {}, productPosts = {}, products = {};
       export const db = {
         select: () => ({
           from: () => ({

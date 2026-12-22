@@ -37,8 +37,12 @@ test(
       "menaWhatsAppMessageMedia",
       "menaWhatsAppMessages",
       "menaWhatsAppContentAssociations",
+      "menaWhatsAppSenders",
       "menaProductExtractionEvents",
       "menaProductMatchCandidates",
+      "menaProductSuppliers",
+      "menaProductSupplierGroupMemberships",
+      "menaProductSupplierOffers",
       "productExtractionSources",
       "productExtractionSuggestions",
       "products",
@@ -203,11 +207,15 @@ test(
       mocks.push(
         mock.module("./product-vision-extraction.ts", {
           namedExports: {
+            MAX_VISION_SOURCE_BYTES: 12 * 1024 * 1024,
             visionProductExtractionEnabled: () => false,
+            visionMediaStorageLocator: () => null,
             extractProductCandidatesFromImages: async () => null,
             prepareVisionImage: async () => null,
             readStoredVisionMedia: async () => null,
+            readStoredVisionMediaEntry: async () => null,
             selectVisionMedia: () => [],
+            selectVisionMediaEntries: () => [],
           },
         }),
       );

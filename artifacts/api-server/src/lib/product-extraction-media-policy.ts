@@ -247,11 +247,7 @@ export function decideWhatsAppMediaGate(
  * had nothing to say» from «we never opened the photos».
  */
 export type ProductExtractionMediaState =
-  | "not_applicable"
-  | "included"
-  | "partial"
-  | "pending"
-  | "lost";
+  "not_applicable" | "included" | "partial" | "pending" | "lost";
 
 export function decideWhatsAppExtractionMediaState(input: {
   /** Media rows the group carries, of any status. */
@@ -268,11 +264,18 @@ export function decideWhatsAppExtractionMediaState(input: {
   folded?: number;
   /** Rows still downloading, which is the only state worth waiting for. */
   pending?: number;
+  /**
+   * Stored media that was not fully read — including a video represented only
+   * by a thumbnail. Counted explicitly so `used` can include that thumbnail
+   * without letting the group claim a complete read of the video itself.
+   */
+  unread?: number;
 }): ProductExtractionMediaState {
   if (input.sent === 0) return "not_applicable";
   if (input.stored === 0) {
     return (input.pending ?? 0) > 0 ? "pending" : "lost";
   }
+  if ((input.unread ?? 0) > 0) return "partial";
   // Attached or inferred siblings are not images the model actually read.
   if (input.stored < input.sent || input.used < input.stored) return "partial";
   return "included";
@@ -390,7 +393,9 @@ export function describeWhatsAppAlbumCompletion(
   if (input.albumMemberDeleted) return "sealed_member_deleted";
   // A live download is never sealed: the photos may still arrive.
   if (input.mediaPending) return "awaiting_media";
-  return input.idleMs >= input.sealAfterMs ? "sealed_partial" : "awaiting_media";
+  return input.idleMs >= input.sealAfterMs
+    ? "sealed_partial"
+    : "awaiting_media";
 }
 
 /**

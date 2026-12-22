@@ -141,6 +141,12 @@ export type AiProviderAvailability = {
    * different model than the one the operator asked for.
    */
   ignoreCooldowns?: boolean;
+  /**
+   * When true and `preferredProvider` is set, the other provider stays in the
+   * plan behind it: a transient failure of the preferred one (429/503/
+   * network) falls through within the same call instead of failing it.
+   */
+  allowProviderFallback?: boolean;
 };
 
 /**
@@ -178,8 +184,13 @@ export function planAiProviders(input: AiProviderAvailability): AiProviderPlan {
     if (usable(preferred)) order.push(preferred);
     // A forced provider keeps the other one as a safety net only when the
     // forced one is unusable right now; the caller asked for quality, not for
-    // a different model behind its back.
-    if (order.length === 0 && usable(other)) order.push(other);
+    // a different model behind its back. Callers that explicitly allow the
+    // fallback (extraction's alternate-provider retry) keep the other
+    // provider behind the preferred one, so a transient failure of the
+    // preferred provider falls through in the same call.
+    if ((order.length === 0 || input.allowProviderFallback) && usable(other)) {
+      order.push(other);
+    }
     return { order, skipped };
   }
 

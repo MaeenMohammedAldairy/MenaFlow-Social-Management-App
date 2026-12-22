@@ -1,6 +1,12 @@
 import { and, eq, inArray } from "drizzle-orm";
 
-import { db, menaWhatsAppMessageMedia, products } from "@workspace/db";
+import {
+  db,
+  menaProductSupplierOffers,
+  menaProductSuppliers,
+  menaWhatsAppMessageMedia,
+  products,
+} from "@workspace/db";
 
 import {
   PublicMediaUrlError,
@@ -10,7 +16,10 @@ import {
 
 import { productMediaInfo } from "../lib/product-utils.ts";
 import { formatProductPrice } from "../lib/product-price-format.ts";
-import { productMarginLabel, productMarginPercent } from "../lib/product-margin.ts";
+import {
+  productMarginLabel,
+  productMarginPercent,
+} from "../lib/product-margin.ts";
 import { productPostText } from "../lib/product-post-text.ts";
 import {
   missingProductFieldMessages,
@@ -121,6 +130,65 @@ export async function productMediaPreviews(
   });
 }
 
+/** The workspace supplier behind a product, as the catalog shows it. */
+export async function productSupplierSummary(
+  workspaceId: string,
+  supplierId: string | null | undefined,
+) {
+  if (!supplierId) return null;
+  const [supplier] = await db
+    .select({
+      id: menaProductSuppliers.id,
+      displayName: menaProductSuppliers.displayName,
+      preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
+      role: menaProductSuppliers.role,
+      trust: menaProductSuppliers.trust,
+      productMessageCount: menaProductSuppliers.productMessageCount,
+      lastSeenAt: menaProductSuppliers.lastSeenAt,
+    })
+    .from(menaProductSuppliers)
+    .where(
+      and(
+        eq(menaProductSuppliers.workspaceId, workspaceId),
+        eq(menaProductSuppliers.id, supplierId),
+      ),
+    )
+    .limit(1);
+  return supplier ?? null;
+}
+
+/** The offer a product currently prefers, with its provenance. */
+export async function preferredOfferSummary(
+  workspaceId: string,
+  offerId: string | null | undefined,
+) {
+  if (!offerId) return null;
+  const [offer] = await db
+    .select({
+      id: menaProductSupplierOffers.id,
+      supplierId: menaProductSupplierOffers.supplierId,
+      productId: menaProductSupplierOffers.productId,
+      suggestionId: menaProductSupplierOffers.suggestionId,
+      label: menaProductSupplierOffers.label,
+      price: menaProductSupplierOffers.price,
+      currency: menaProductSupplierOffers.currency,
+      rawPriceText: menaProductSupplierOffers.rawPriceText,
+      status: menaProductSupplierOffers.status,
+      confidence: menaProductSupplierOffers.confidence,
+      observedAt: menaProductSupplierOffers.observedAt,
+      expiresAt: menaProductSupplierOffers.expiresAt,
+    })
+    .from(menaProductSupplierOffers)
+    .where(
+      and(
+        eq(menaProductSupplierOffers.workspaceId, workspaceId),
+        eq(menaProductSupplierOffers.id, offerId),
+      ),
+    )
+    .limit(1);
+  return offer ?? null;
+}
+
 export async function catalogProductResponse(
   product: typeof products.$inferSelect,
   workspaceId: string,
@@ -156,7 +224,8 @@ export async function catalogProductResponse(
     missingFieldMessages: missingProductFieldMessages(missingFields),
     /** Missing fields that stop publication. */
     publicationBlockers,
-    publicationBlockerMessages: missingProductFieldMessages(publicationBlockers),
+    publicationBlockerMessages:
+      missingProductFieldMessages(publicationBlockers),
     publicationBlocked: publicationBlockers.length > 0,
     /** Worth completing, but not enforced. */
     advisoryFields: productAdvisoryFields(fields),
@@ -174,5 +243,12 @@ export async function catalogProductResponse(
      * own, so what the merchant previews is what gets published.
      */
     publicationText: productPostText(product),
+    /** Who supplies this product, when extraction or the editor recorded one. */
+    supplier: await productSupplierSummary(workspaceId, product.supplierId),
+    /** The supplier offer this product's price came from, when one is linked. */
+    preferredOffer: await preferredOfferSummary(
+      workspaceId,
+      product.preferredOfferId,
+    ),
   };
 }

@@ -652,7 +652,7 @@ test(
 
 test(
   "B1b: rejection and re-open freeze work — they never touch a product card",
-  { timeout: 180_000 },
+  pgTestOptions({ timeout: 180_000 }),
   async () => {
     // S8 completes with this promise: the 234 cards the photo-silence audit
     // counted are the merchant's review queue. A group's trust transition is

@@ -149,6 +149,8 @@ import type {
   SocialAccountDetails,
   SocialConnectionsResponse,
   SubscriptionOverview,
+  SupplierPreferredPriceLabelInput,
+  SupplierPreferredPriceLabelResponse,
   TestWhatsAppAutoReply200,
   TriggerWhatsAppSyncBody,
   UnregisterPushTokenParams,
@@ -5980,6 +5982,83 @@ export const useExtractScannedPostProduct = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getExtractScannedPostProductMutationOptions(options), queryClient);
+    }
+
+export const getSetSupplierPreferredPriceLabelUrl = (supplierId: string,) => {
+
+
+
+
+  return `/api/social/products/suppliers/${supplierId}/preferred-price-label`
+}
+
+/**
+ * Stores the merchant's preferred price label on the workspace supplier row, so every product and future offer from that supplier resolves the same price. A null or blank label clears the preference.
+ * @summary Remember which supplier price label the catalog should prefer
+ */
+export const setSupplierPreferredPriceLabel = async (supplierId: string,
+    supplierPreferredPriceLabelInput: SupplierPreferredPriceLabelInput, options?: Parameters<typeof customFetch>[1]): Promise<SupplierPreferredPriceLabelResponse> => {
+
+  return customFetch<SupplierPreferredPriceLabelResponse>(getSetSupplierPreferredPriceLabelUrl(supplierId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(supplierPreferredPriceLabelInput)
+  }
+);}
+
+
+
+
+
+export const getSetSupplierPreferredPriceLabelMutationKey = () => ['setSupplierPreferredPriceLabel'] as const;
+
+export const getSetSupplierPreferredPriceLabelMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, TError,SetSupplierPreferredPriceLabelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, TError,SetSupplierPreferredPriceLabelMutationVariables, TContext> => {
+
+const mutationKey = getSetSupplierPreferredPriceLabelMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, SetSupplierPreferredPriceLabelMutationVariables> = (props) => {
+          const {supplierId,data} = props ?? {};
+
+          return  setSupplierPreferredPriceLabel(supplierId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSupplierPreferredPriceLabelMutationResult = NonNullable<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>>
+    export type SetSupplierPreferredPriceLabelMutationBody = BodyType<SupplierPreferredPriceLabelInput>
+    export type SetSupplierPreferredPriceLabelMutationError = ErrorType<ApiError>
+    export type SetSupplierPreferredPriceLabelMutationVariables = {supplierId: string;data: BodyType<SupplierPreferredPriceLabelInput>}
+
+    /**
+ * Stores the merchant's preferred price label on the workspace supplier row, so every product and future offer from that supplier resolves the same price. A null or blank label clears the preference.
+ * @summary Remember which supplier price label the catalog should prefer
+ */
+export const useSetSupplierPreferredPriceLabel = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, TError,SetSupplierPreferredPriceLabelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>,
+        TError,
+        SetSupplierPreferredPriceLabelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetSupplierPreferredPriceLabelMutationOptions(options), queryClient);
     }
 
 export const getVerifyCatalogProductUrl = (id: string,) => {

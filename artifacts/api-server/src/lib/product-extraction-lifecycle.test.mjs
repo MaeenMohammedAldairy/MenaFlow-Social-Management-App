@@ -286,7 +286,10 @@ test("manual requests are queued and the worker waits for incomplete provider al
   assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
   const request = read("./whatsapp-product-group-request.ts");
   assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);
-  assert.match(source, /requestWhatsAppProductGroupsReview\(/);
+  // The queueing half moved to its own module when the worker crossed the
+  // line ceiling; the manual-request call is guarded there now.
+  const queue = read("./whatsapp-product-queue.ts");
+  assert.match(queue, /requestWhatsAppProductGroupsReview\(/);
 });
 
 test("a deleted album member seals the job instead of parking it on a photo that cannot arrive", () => {
@@ -411,7 +414,10 @@ test("a bundle read walks only its own component, not the whole group", () => {
 });
 
 test("a source read has a tiebreaker, so the same bundle is numbered the same way twice", () => {
-  const source = read("./whatsapp-product-extraction.ts");
+  const source =
+    read("./whatsapp-product-extraction.ts") +
+    "\n" +
+    read("./whatsapp-product-queue.ts");
   // C11: messages of one album share a timestamp, and PostgreSQL may return ties
   // in any order. The reading is what a version number is supposed to describe,
   // so an order that can change between reads makes «the same bundle» a lie.

@@ -1,6 +1,6 @@
 import { SUGGESTION_CONTEXT_PROJECTION } from "../lib/whatsapp-association-context.ts";
 import { storedPhotoEvidence, bundleConflict } from "../lib/whatsapp-bundle-quality.ts";
-import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, like, ne, notInArray, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -684,6 +684,9 @@ router.get(
         eq(menaWhatsAppMessages.workspaceId, workspaceId),
         eq(menaWhatsAppMessages.instanceName, connection.instanceName),
         inArray(menaWhatsAppMessages.groupId, messageGroupIds),
+        // Deleted-message tombstones occupy the remote id so a late upsert
+        // cannot resurrect the message; they are bookkeeping, never list rows.
+        ne(menaWhatsAppMessages.messageType, "deletedTombstone"),
       ];
       if (from) messagePredicates.push(sql`${effectiveTimestamp} >= ${String(from)}::timestamptz`);
       if (until) messagePredicates.push(sql`${effectiveTimestamp} < ${String(until)}::timestamptz`);

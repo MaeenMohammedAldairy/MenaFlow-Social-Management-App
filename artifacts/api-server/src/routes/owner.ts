@@ -16,6 +16,7 @@ import {
   like,
   lt,
   lte,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -70,13 +71,13 @@ import { logger } from "../lib/logger";
  * Every read route answers aggregate numbers and identifiers only: no customer
  * messages, no phone numbers, no encrypted bodies.
  *
- * The single write is `POST /workspaces/:id/subscription` (manual plan
- * activation). Merchants pay by transfer, so the operator has to flip the plan
- * by hand; doing that in a SQL editor left no record of who acted or why. The
- * route writes the subscription and its `mena_operator_audit_events` row in one
- * transaction, requires a payment reference, and never touches usage counters.
- * Nothing else here writes: a leaked read session still cannot change a
- * workspace.
+ * The writes are `POST /workspaces/:id/subscription` (manual plan activation)
+ * and `POST /extraction/jobs/:id/requeue` (putting a dead extraction job back
+ * in its queue). Merchants pay by transfer, so the operator has to flip the
+ * plan by hand; doing that in a SQL editor left no record of who acted or why.
+ * Both write their business row and `mena_operator_audit_events` row in one
+ * transaction. The subscription route requires a payment reference and never
+ * touches usage counters; the requeue refuses a job a worker is running.
  */
 const router: IRouter = Router();
 
@@ -680,6 +681,138 @@ router.get("/auto-replies", async (req, res) => {
       recentFailures: metaRecent,
     },
   });
+});
+
+/**
+ * Extraction jobs across workspaces, newest first. The operator's view of
+ * the queue that merchants never see: which jobs are stuck, dead-lettered, or
+ * waiting on media — and the requeue action below for the dead ones.
+ */
+router.get("/extraction/jobs", async (req, res) => {
+  try {
+    const limit = clampOwnerLimit(req.query["limit"]);
+    const status =
+      typeof req.query["status"] === "string"
+        ? req.query["status"].trim().slice(0, 32)
+        : "";
+    const jobs = await db
+      .select({
+        id: whatsappProductExtractionJobs.id,
+        workspaceId: whatsappProductExtractionJobs.workspaceId,
+        messageId: whatsappProductExtractionJobs.messageId,
+        status: whatsappProductExtractionJobs.status,
+        stage: whatsappProductExtractionJobs.stage,
+        attempts: whatsappProductExtractionJobs.attempts,
+        reasonCode: whatsappProductExtractionJobs.reasonCode,
+        lastError: whatsappProductExtractionJobs.lastError,
+        deadLetterAt: whatsappProductExtractionJobs.deadLetterAt,
+        nextRunAt: whatsappProductExtractionJobs.nextRunAt,
+        lastAttemptAt: whatsappProductExtractionJobs.lastAttemptAt,
+        createdAt: whatsappProductExtractionJobs.createdAt,
+        updatedAt: whatsappProductExtractionJobs.updatedAt,
+      })
+      .from(whatsappProductExtractionJobs)
+      .where(
+        status
+          ? eq(whatsappProductExtractionJobs.status, status as never)
+          : undefined,
+      )
+      .orderBy(desc(whatsappProductExtractionJobs.createdAt))
+      .limit(limit + 1);
+    const hasMore = jobs.length > limit;
+    res.json({
+      jobs: hasMore ? jobs.slice(0, limit) : jobs,
+      hasMore,
+    });
+  } catch (error) {
+    logger.error({ error }, "OWNER_EXTRACTION_JOBS_FAILED");
+    res.status(500).json({ error: "فشل تحميل وظائف الاستخراج." });
+  }
+});
+
+/**
+ * Puts a dead-lettered (or failed) extraction job back in the queue with its
+ * attempts reset — the operator's manual version of the merchant pressing
+ * «استخراج المنتجات» again. A job a worker is actively running is refused:
+ * its outcome belongs to that claim, and resetting it mid-flight would let
+ * two workers save suggestions for the same message.
+ *
+ * The reset and its audit row commit together, so a requeue the operator did
+ * cannot vanish from the record while the job silently retries.
+ */
+router.post("/extraction/jobs/:id/requeue", async (req, res) => {
+  try {
+    const jobId = req.params["id"] ?? "";
+    if (!jobId || jobId.length > 200) {
+      res.status(400).json({ error: "معرّف الوظيفة غير صالح." });
+      return;
+    }
+    const actor = formatOwnerActor(
+      String(res.locals["ownerMode"] ?? "unknown"),
+      typeof res.locals["ownerUserId"] === "string"
+        ? res.locals["ownerUserId"]
+        : null,
+    );
+    const now = new Date();
+    const outcome = await db.transaction(async (transaction) => {
+      const [before] = await transaction
+        .select()
+        .from(whatsappProductExtractionJobs)
+        .where(eq(whatsappProductExtractionJobs.id, jobId))
+        .for("update")
+        .limit(1);
+      if (!before) return { kind: "missing" as const };
+      if (before.status === "processing") {
+        return { kind: "processing" as const, status: before.status };
+      }
+      const [after] = await transaction
+        .update(whatsappProductExtractionJobs)
+        .set({
+          status: "pending",
+          stage: "received",
+          attempts: 0,
+          lastError: null,
+          deadLetterAt: null,
+          claimToken: null,
+          nextRunAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(whatsappProductExtractionJobs.id, jobId),
+            ne(whatsappProductExtractionJobs.status, "processing"),
+          ),
+        )
+        .returning();
+      if (!after) return { kind: "processing" as const, status: before.status };
+      await transaction.insert(menaOperatorAuditEvents).values({
+        id: `audit:${before.workspaceId}:${randomUUID()}`,
+        actor,
+        action: "extraction.job_requeue",
+        workspaceId: before.workspaceId,
+        before,
+        after,
+        reference: null,
+        createdAt: now,
+      });
+      return { kind: "ok" as const, job: after };
+    });
+    if (outcome.kind === "missing") {
+      res.status(404).json({ error: "لم يتم العثور على الوظيفة." });
+      return;
+    }
+    if (outcome.kind === "processing") {
+      res.status(409).json({
+        error: "الوظيفة قيد المعالجة حاليًا ولا يمكن إعادة جدولةها.",
+        code: "EXTRACTION_JOB_PROCESSING",
+      });
+      return;
+    }
+    res.json({ job: outcome.job });
+  } catch (error) {
+    logger.error({ error }, "OWNER_EXTRACTION_JOB_REQUEUE_FAILED");
+    res.status(500).json({ error: "فشلت إعادة جدولة الوظيفة." });
+  }
 });
 
 router.get("/workers", async (_req, res) => {

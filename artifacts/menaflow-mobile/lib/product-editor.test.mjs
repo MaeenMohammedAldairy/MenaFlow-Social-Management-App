@@ -245,6 +245,18 @@ test("live readiness mirrors the publish gate and lists missing blockers", () =>
   );
   assert.deepEqual(incomplete.advisory, ["وصف المنتج"]);
 
+  // A unit cost above the selling price warns live without blocking the save.
+  const belowCost = draftReadiness(
+    { ...base, price: "4500", costPrice: "8000" },
+    { verifiedAt: null, currentStatus: "draft" },
+  );
+  assert.ok(belowCost.advisory.includes("تكلفة الوحدة أعلى من سعر البيع"));
+  const aboveWater = draftReadiness(base, {
+    verifiedAt: null,
+    currentStatus: "draft",
+  });
+  assert.ok(!aboveWater.advisory.includes("تكلفة الوحدة أعلى من سعر البيع"));
+
   const activeUnverified = draftReadiness(base, {
     verifiedAt: null,
     currentStatus: "draft",

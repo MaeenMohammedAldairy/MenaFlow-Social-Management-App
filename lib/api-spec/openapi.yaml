@@ -2657,6 +2657,66 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/products/suppliers/{supplierId}/preferred-price-label:
+    put:
+      operationId: setSupplierPreferredPriceLabel
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: Remember which supplier price label the catalog should prefer
+      description: >-
+        Stores the merchant's preferred price label on the workspace supplier
+        row, so every product and future offer from that supplier resolves the
+        same price. A null or blank label clears the preference.
+      parameters:
+        - name: supplierId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupplierPreferredPriceLabelInput"
+      responses:
+        "200":
+          description: The supplier's stored preferred price label
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupplierPreferredPriceLabelResponse"
+        "400":
+          description: Invalid supplier identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Only an owner or admin may change supplier preferences
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such supplier in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "422":
+          description: Preferred price label is too long
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/products/{id}/verify:
     post:
       operationId: verifyCatalogProduct
@@ -6242,6 +6302,202 @@ components:
           type: string
           format: date-time
           nullable: true
+    ProductSupplierSummary:
+      type: object
+      description: >-
+        A workspace-level supplier identity resolved from WhatsApp senders.
+        `preferredPriceLabel` is the merchant's server-side answer to which of
+        this supplier's prices the catalog should show.
+      required: [id, displayName, preferredPriceLabel, role, trust, productMessageCount, lastSeenAt]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: [string, "null"]
+        preferredPriceLabel:
+          type: [string, "null"]
+        role:
+          type: string
+          enum: [supplier, buyer, unknown]
+        trust:
+          type: string
+          enum: [trusted, normal, muted]
+        productMessageCount:
+          type: integer
+        lastSeenAt:
+          type: [string, "null"]
+          format: date-time
+    ProductSupplierOfferSummary:
+      type: object
+      description: The supplier offer a product currently prefers, with its observed price and provenance.
+      required: [id, supplierId, productId, suggestionId, label, price, currency, rawPriceText, status, confidence, observedAt, expiresAt]
+      properties:
+        id:
+          type: string
+        supplierId:
+          type: string
+        productId:
+          type: [string, "null"]
+        suggestionId:
+          type: [string, "null"]
+        label:
+          type: [string, "null"]
+        price:
+          type: [string, "null"]
+          description: Decimal as a string.
+        currency:
+          type: [string, "null"]
+        rawPriceText:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [active, superseded, expired]
+        confidence:
+          type: [string, "null"]
+          description: Decimal as a string, 0-1.
+        observedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+    ProductSupplierOffer:
+      type: object
+      description: >-
+        One observed supplier offer. `effectiveStatus` is computed by the
+        server at read time, so an active offer past its expiry reads as
+        expired without a background sweep having to rewrite the row.
+      required: [id, ownerId, workspaceId, supplierId, productId, suggestionId, label, price, currency, rawPriceText, status, confidence, observedAt, expiresAt, createdAt, updatedAt, effectiveStatus, supplier]
+      properties:
+        id:
+          type: string
+        ownerId:
+          type: string
+        workspaceId:
+          type: string
+        supplierId:
+          type: string
+        productId:
+          type: [string, "null"]
+        suggestionId:
+          type: [string, "null"]
+        label:
+          type: [string, "null"]
+        price:
+          type: [string, "null"]
+          description: Decimal as a string.
+        currency:
+          type: [string, "null"]
+        rawPriceText:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [active, superseded, expired]
+        effectiveStatus:
+          type: string
+          enum: [active, superseded, expired]
+        confidence:
+          type: [string, "null"]
+          description: Decimal as a string, 0-1.
+        observedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        supplier:
+          allOf:
+            - $ref: "#/components/schemas/ProductSupplierSummary"
+          nullable: true
+    ProductMatchCandidateProduct:
+      type: object
+      description: A trimmed catalog product attached to a ranked match candidate.
+      required: [id, name, sku, status, description, price, currency, availability, category, supplierId]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        sku:
+          type: [string, "null"]
+        status:
+          type: string
+          enum: [draft, active, archived]
+        description:
+          type: string
+        price:
+          type: [string, "null"]
+        currency:
+          type: [string, "null"]
+        availability:
+          type: string
+          enum: [unknown, in_stock, out_of_stock, preorder]
+        category:
+          type: [string, "null"]
+        supplierId:
+          type: [string, "null"]
+    ProductMatchCandidate:
+      type: object
+      description: >-
+        One ranked candidate the server considered for a suggestion. Identity
+        signals create a candidate; supporting signals such as category,
+        supplier, and price only raise its score. The `unmatched` row is the
+        explicit no-candidate outcome.
+      required: [id, workspaceId, suggestionId, productId, strategy, score, reasons, signals, createdAt, product]
+      properties:
+        id:
+          type: string
+        workspaceId:
+          type: string
+        suggestionId:
+          type: string
+          format: uuid
+        productId:
+          type: string
+          description: Catalog product id, or `unmatched` on the no-candidate row.
+        strategy:
+          type: string
+        score:
+          type: string
+          description: Decimal as a string, 0-1.
+        reasons:
+          type: array
+          items:
+            type: string
+        signals:
+          type: array
+          items:
+            type: string
+            enum: [exact_sku, exact_name, alias_match, category_match, supplier_match, price_match, fuzzy_match]
+        createdAt:
+          type: string
+          format: date-time
+        product:
+          allOf:
+            - $ref: "#/components/schemas/ProductMatchCandidateProduct"
+          nullable: true
+    SupplierPreferredPriceLabelInput:
+      type: object
+      additionalProperties: false
+      properties:
+        preferredPriceLabel:
+          type: [string, "null"]
+          maxLength: 120
+          description: Null or blank clears the stored preference.
+    SupplierPreferredPriceLabelResponse:
+      type: object
+      required: [supplierId, preferredPriceLabel]
+      properties:
+        supplierId:
+          type: string
+        preferredPriceLabel:
+          type: [string, "null"]
     CatalogProduct:
       type: object
       description: >-
@@ -6254,6 +6510,9 @@ components:
         - sku
         - name
         - normalizedName
+        - category
+        - supplierId
+        - preferredOfferId
         - sourceTrust
         - lastExtractionSuggestionId
         - updatedBy
@@ -6282,6 +6541,8 @@ components:
         - publicationBlocked
         - advisoryFields
         - priceLabel
+        - supplier
+        - preferredOffer
         - marginLabel
         - marginPercent
         - publicationText
@@ -6302,6 +6563,15 @@ components:
           type: string
           nullable: true
           description: Match key used to spot duplicates
+        category:
+          type: [string, "null"]
+          description: Merchant-facing product category, when one was extracted or entered.
+        supplierId:
+          type: [string, "null"]
+          description: Workspace supplier this product is stocked from, when known.
+        preferredOfferId:
+          type: [string, "null"]
+          description: Supplier offer this product's price came from, when linked.
         sourceTrust:
           type: string
           enum: [merchant, customer, unknown]
@@ -6448,6 +6718,16 @@ components:
             by single-product reads.
           items:
             $ref: "#/components/schemas/ProductPublicationHistory"
+        supplier:
+          allOf:
+            - $ref: "#/components/schemas/ProductSupplierSummary"
+          nullable: true
+          description: Resolved supplier summary for this product, when known.
+        preferredOffer:
+          allOf:
+            - $ref: "#/components/schemas/ProductSupplierOfferSummary"
+          nullable: true
+          description: The supplier offer attached to this product, when one is linked.
     CatalogProductListResponse:
       type: object
       required: [products]
@@ -9823,6 +10103,12 @@ components:
                   type: integer
                 pending:
                   type: integer
+                unread:
+                  type: integer
+                  description: Stored images or used video thumbnails that were not represented in the model call.
+                videoThumbnails:
+                  type: integer
+                  description: Stored video thumbnails represented in the model call.
             createdProductIds:
               type: array
               description: >-
@@ -9890,6 +10176,34 @@ components:
         productId:
           type: [string, "null"]
           format: uuid
+        category:
+          type: [string, "null"]
+          description: Grounded category read from the source messages, when one was quoted.
+        intent:
+          type: string
+          enum: [offer, inquiry, complaint, chat, unknown]
+          description: Deterministic intent derived alongside the extraction.
+        supplierId:
+          type: [string, "null"]
+          description: Workspace supplier resolved from the primary message sender, when known.
+        complete:
+          type: boolean
+          description: Whether the extraction met the calibrated completeness licence when stored or last reviewed.
+        supplier:
+          allOf:
+            - $ref: "#/components/schemas/ProductSupplierSummary"
+          nullable: true
+          description: Summary of the supplier resolved for this suggestion, when known.
+        matchCandidates:
+          type: array
+          description: Every ranked match candidate considered for this suggestion, strongest first.
+          items:
+            $ref: "#/components/schemas/ProductMatchCandidate"
+        supplierOffers:
+          type: array
+          description: Supplier offers observed for this suggestion or its created products.
+          items:
+            $ref: "#/components/schemas/ProductSupplierOffer"
         possibleDuplicateProducts:
           type: array
           description: Only present when `status` is `possible_duplicate`.
@@ -10216,6 +10530,16 @@ components:
             Unit cost, decimal string. Null clears it. Refused when there is no
             price, because a cost with nothing to subtract it from can never
             produce a margin.
+        category:
+          type: [string, "null"]
+          maxLength: 120
+          description: >-
+            Product category. Omit to leave it unchanged; null or blank clears it.
+        supplierId:
+          type: [string, "null"]
+          maxLength: 120
+          description: >-
+            Workspace supplier id. Omit to leave it unchanged; null or blank clears it.
         availability:
           type: string
           enum: [unknown, in_stock, out_of_stock, preorder]

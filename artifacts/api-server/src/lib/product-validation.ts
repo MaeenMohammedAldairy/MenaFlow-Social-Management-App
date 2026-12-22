@@ -17,6 +17,12 @@ export type ProductInput = {
    * field must not silently drop a cost the merchant never touched.
    */
   costPrice?: string | null;
+  /**
+   * Literal category phrase and workspace supplier. Absent means "leave it
+   * alone" on update (the costPrice convention); null clears it.
+   */
+  category?: string | null;
+  supplierId?: string | null;
   availability: ProductAvailability;
   status: ProductStatus;
   mediaUrls: string[];
@@ -41,11 +47,14 @@ export type PublishedPostExtraction = {
   };
 };
 
-export function publishedPostProductDraft(post: {
-  title: string;
-  body: string;
-  mediaUrls: string[];
-}, extraction?: PublishedPostExtraction): ProductInput | null {
+export function publishedPostProductDraft(
+  post: {
+    title: string;
+    body: string;
+    mediaUrls: string[];
+  },
+  extraction?: PublishedPostExtraction,
+): ProductInput | null {
   if (!post.title.trim() && !post.body.trim()) return null;
   const data = extraction?.data;
   const hasPriceAndCurrency = Boolean(data?.price && data.currency);
@@ -54,8 +63,8 @@ export function publishedPostProductDraft(post: {
     name: data?.name ?? "",
     aliases: data?.aliases ?? [],
     description: data?.description ?? "",
-    price: hasPriceAndCurrency ? data?.price ?? null : null,
-    currency: hasPriceAndCurrency ? data?.currency ?? null : null,
+    price: hasPriceAndCurrency ? (data?.price ?? null) : null,
+    currency: hasPriceAndCurrency ? (data?.currency ?? null) : null,
     availability: data?.availability ?? "unknown",
     status: extraction?.complete ? "active" : "draft",
     mediaUrls: post.mediaUrls,
@@ -83,6 +92,12 @@ export function parseProductInput(value: unknown): ProductInput | null {
     (input.currency !== undefined &&
       input.currency !== null &&
       typeof input.currency !== "string") ||
+    (input.category !== undefined &&
+      input.category !== null &&
+      typeof input.category !== "string") ||
+    (input.supplierId !== undefined &&
+      input.supplierId !== null &&
+      typeof input.supplierId !== "string") ||
     (input.price !== undefined &&
       input.price !== null &&
       input.price !== "" &&
@@ -116,6 +131,18 @@ export function parseProductInput(value: unknown): ProductInput | null {
     typeof currencyValue === "string" && currencyValue.trim()
       ? currencyValue.trim().toUpperCase()
       : null;
+  const category =
+    input.category === undefined
+      ? undefined
+      : typeof input.category === "string" && input.category.trim()
+        ? input.category.trim()
+        : null;
+  const supplierId =
+    input.supplierId === undefined
+      ? undefined
+      : typeof input.supplierId === "string" && input.supplierId.trim()
+        ? input.supplierId.trim()
+        : null;
   const availability = input.availability;
   const status = input.status;
   const inventoryTracked = input.inventoryTracked;
@@ -137,10 +164,15 @@ export function parseProductInput(value: unknown): ProductInput | null {
     description.length > 3000 ||
     (price !== null && !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(price)) ||
     (currency !== null && !/^[A-Z]{3}$/.test(currency)) ||
+    (category !== undefined && category !== null && category.length > 120) ||
+    (supplierId !== undefined &&
+      supplierId !== null &&
+      supplierId.length > 120) ||
     (price !== null && currency === null) ||
     (costValue !== undefined &&
       costValue !== null &&
-      (typeof costValue !== "string" && typeof costValue !== "number")) ||
+      typeof costValue !== "string" &&
+      typeof costValue !== "number") ||
     (costPrice !== undefined &&
       costPrice !== null &&
       !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(costPrice)) ||
@@ -149,8 +181,7 @@ export function parseProductInput(value: unknown): ProductInput | null {
     (costPrice !== undefined && costPrice !== null && price === null) ||
     !availabilities.has(availability as ProductAvailability) ||
     !statuses.has(status as ProductStatus) ||
-    (inventoryTracked !== undefined &&
-      typeof inventoryTracked !== "boolean") ||
+    (inventoryTracked !== undefined && typeof inventoryTracked !== "boolean") ||
     (stockOnHand !== undefined &&
       (!Number.isInteger(stockOnHand) ||
         (stockOnHand as number) < 0 ||
@@ -190,6 +221,8 @@ export function parseProductInput(value: unknown): ProductInput | null {
     status: status as ProductStatus,
     mediaUrls: [...new Set(mediaUrls.map((url) => url.trim()))],
     ...(costPrice !== undefined ? { costPrice } : {}),
+    ...(category !== undefined ? { category } : {}),
+    ...(supplierId !== undefined ? { supplierId } : {}),
     ...(inventoryTracked !== undefined ? { inventoryTracked } : {}),
     ...(stockOnHand !== undefined
       ? { stockOnHand: stockOnHand as number }
@@ -244,9 +277,14 @@ export const VERIFIED_PRODUCT_FACT_FIELDS = [
   "mediaUrls",
 ] as const;
 
-type ProductFactRow = Partial<Record<(typeof VERIFIED_PRODUCT_FACT_FIELDS)[number], unknown>>;
+type ProductFactRow = Partial<
+  Record<(typeof VERIFIED_PRODUCT_FACT_FIELDS)[number], unknown>
+>;
 
-function normalizeFact(key: (typeof VERIFIED_PRODUCT_FACT_FIELDS)[number], value: unknown): unknown {
+function normalizeFact(
+  key: (typeof VERIFIED_PRODUCT_FACT_FIELDS)[number],
+  value: unknown,
+): unknown {
   if (Array.isArray(value)) return [...value];
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -254,12 +292,17 @@ function normalizeFact(key: (typeof VERIFIED_PRODUCT_FACT_FIELDS)[number], value
     if (key === "price" && trimmed !== "" && Number.isFinite(Number(trimmed))) {
       return String(Number(trimmed));
     }
-    return trimmed === "" && (key === "price" || key === "currency") ? null : trimmed;
+    return trimmed === "" && (key === "price" || key === "currency")
+      ? null
+      : trimmed;
   }
   return value ?? null;
 }
 
-export function productFactsChanged(before: ProductFactRow, after: ProductFactRow): boolean {
+export function productFactsChanged(
+  before: ProductFactRow,
+  after: ProductFactRow,
+): boolean {
   return VERIFIED_PRODUCT_FACT_FIELDS.some(
     (key) =>
       JSON.stringify(normalizeFact(key, before[key])) !==

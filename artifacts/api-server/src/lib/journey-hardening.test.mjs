@@ -33,6 +33,7 @@ import {
   resolveWebhookDlqRetentionDays,
 } from "./whatsapp-webhook-inbox-policy.ts";
 import {
+  mediaRowHasPurgeableBinary,
   resolveGroupMediaRetentionDays,
   unreferencedStoragePaths,
 } from "./whatsapp-media-retention-policy.ts";
@@ -516,5 +517,58 @@ test("Finding 12: shared content-addressed objects survive while another row ref
       new Set(["b"]),
     ),
     ["a"],
+  );
+});
+
+test("Finding 12b: retention purge sees binaries left behind on failed rows", () => {
+  // A stored row with a path is the classic purge candidate.
+  assert.equal(
+    mediaRowHasPurgeableBinary({
+      downloadStatus: "stored",
+      storagePath: "p.jpg",
+    }),
+    true,
+  );
+  // A failed row whose main path was cleared can still own a thumbnail.
+  assert.equal(
+    mediaRowHasPurgeableBinary({
+      downloadStatus: "failed",
+      storagePath: "",
+      thumbnailPath: "thumb_p.jpg",
+    }),
+    true,
+  );
+  // A failed row with a surviving main path (partial write) is purgeable too.
+  assert.equal(
+    mediaRowHasPurgeableBinary({
+      downloadStatus: "failed",
+      storagePath: "p.jpg",
+    }),
+    true,
+  );
+  // In-flight rows belong to the download worker, never the purge.
+  assert.equal(
+    mediaRowHasPurgeableBinary({
+      downloadStatus: "pending",
+      storagePath: "p.jpg",
+    }),
+    false,
+  );
+  assert.equal(
+    mediaRowHasPurgeableBinary({
+      downloadStatus: "downloading",
+      storagePath: null,
+      thumbnailPath: "thumb_p.jpg",
+    }),
+    false,
+  );
+  // Nothing stored anywhere: nothing to free.
+  assert.equal(
+    mediaRowHasPurgeableBinary({
+      downloadStatus: "failed",
+      storagePath: "",
+      thumbnailPath: null,
+    }),
+    false,
   );
 });

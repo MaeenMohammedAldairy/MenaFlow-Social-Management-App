@@ -151,19 +151,25 @@ test("a small PNG passes through and a large phone JPEG is re-encoded and bounde
 // a group, carrying its text and its images together, grounded in the visible
 // text the model reports — and no database identifier in it.
 const sent = [];
+const sentGuards = [];
 const visionAnswerQueue = [];
 const realMetered = await import("./metered-ai-provider.ts");
 mock.module("./metered-ai-provider.ts", {
   namedExports: {
-    callMeteredAiProvider: async (_workspaceId, options) => {
+    callMeteredAiProvider: async (_workspaceId, options, guard) => {
       sent.push(options);
+      sentGuards.push(guard);
       const next =
         visionAnswerQueue.length > 0 ? visionAnswerQueue.shift() : null;
-      return {
+      const result = {
         model: "vision-test-model",
         provider: next?.provider ?? "gemini",
         content: next?.content ?? visionAnswer,
       };
+      // The real wrapper runs the caller's guard before keeping the charge;
+      // a mock that skips it would let extraction pass `undefined` again (R1).
+      guard?.(result);
+      return result;
     },
     // `textAiProviderOptions` is the request shape, not a transport detail —
     // faking it here is what let a `{system, user}` object pass every assertion
@@ -497,7 +503,9 @@ test("H3: alternate-provider retry appends a concise correction hint without alt
   process.env.OPENAI_API_KEY = "test-openai-key";
   try {
     const badAnswer = JSON.parse(visionAnswer);
-    badAnswer.products[0].imageIndexes = [99];
+    // An unknown source id still rejects the whole answer (unlike a bad image
+    // index, which is repaired), so the alternate provider is consulted.
+    badAnswer.products[0].sourceMessageIds = ["99"];
     visionAnswerQueue.push(
       { provider: "gemini", content: JSON.stringify(badAnswer) },
       { provider: "openai", content: visionAnswer },
@@ -516,7 +524,6 @@ test("H3: alternate-provider retry appends a concise correction hint without alt
     const firstBody = buildOpenAiRequestBody(sent[0]);
     const retryBody = buildOpenAiRequestBody(sent[1]);
     assert.equal(firstBody.messages[0].content, retryBody.messages[0].content);
-    assert.match(JSON.stringify(retryBody.messages[1].content), /imageIndexes/);
     assert.match(
       JSON.stringify(retryBody.messages[1].content),
       /تصحيح من المحاولة السابقة/,
@@ -526,4 +533,35 @@ test("H3: alternate-provider retry appends a concise correction hint without alt
     if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevOpenAiKey;
   }
+});
+
+test("R1: extraction hands the metered wrapper a guard, so a refused answer refunds its quota unit", async () => {
+  sent.length = 0;
+  sentGuards.length = 0;
+  visionAnswerQueue.length = 0;
+  await extractWhatsAppProductCandidates("workspace-a", [groupSource()], {
+    images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
+    imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
+  });
+  assert.equal(sentGuards.length, 1);
+  assert.equal(typeof sentGuards[0], "function");
+  // The guard is the grounding check itself: an answer it refuses throws
+  // inside the wrapper, which is what releases the subscription unit.
+  const bad = JSON.parse(visionAnswer);
+  bad.products[0].sourceMessageIds = ["99"];
+  assert.throws(
+    () =>
+      sentGuards[0]({
+        provider: "gemini",
+        model: "vision-test-model",
+        content: JSON.stringify(bad),
+      }),
+    /PRODUCT_EXTRACTION_INVALID_SOURCE_GROUPING/,
+  );
+  // And a sound answer passes the guard untouched.
+  sentGuards[0]({
+    provider: "gemini",
+    model: "vision-test-model",
+    content: visionAnswer,
+  });
 });

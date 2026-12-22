@@ -15,7 +15,8 @@ import { workspaces } from "./workspaces.ts";
  * `20261214164500_plan_self_change_audit.sql`).
  *
  * Rows describe who changed a workspace's plan and how: the operator's manual
- * activation, or the workspace owner switching from the settings screen. Each
+ * activation, the workspace owner switching from the settings screen, or an
+ * operator requeueing a dead-lettered extraction job. Each
  * one is written in the same transaction as the change it describes, and
  * nothing updates or deletes them: a privileged change without a trace is the
  * failure this table exists to prevent.
@@ -57,11 +58,12 @@ export const menaOperatorAuditEvents = pgTable(
     // caller, and storing it would make the record lie about what happened.
     check(
       "mena_operator_audit_events_action_check",
-      sql`${table.action} IN ('plan.activate', 'plan.self_change')`,
+      sql`${table.action} IN ('plan.activate', 'plan.self_change', 'extraction.job_requeue')`,
     ),
   ],
 );
 
-export type OperatorAuditAction = "plan.activate" | "plan.self_change";
+export type OperatorAuditAction =
+  "plan.activate" | "plan.self_change" | "extraction.job_requeue";
 
 export type OperatorAuditEvent = typeof menaOperatorAuditEvents.$inferSelect;

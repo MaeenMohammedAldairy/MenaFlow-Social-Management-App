@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, eq, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppDirectMessageMedia,
@@ -20,6 +20,7 @@ import {
 } from "./whatsapp-media-storage.ts";
 import {
   MEDIA_RETENTION_ERROR,
+  mediaRowHasPurgeableBinary,
   resolveGroupMediaRetentionDays,
   unreferencedStoragePaths,
 } from "./whatsapp-media-retention-policy.ts";
@@ -55,22 +56,27 @@ async function deleteOneStoredFile(
 export async function deleteUnreferencedMediaObjects(
   refs: readonly StoredMediaRef[],
 ): Promise<number> {
-  const paths = refs
-    .map((ref) => ref.storagePath)
-    .filter((value): value is string => Boolean(value));
-  if (paths.length === 0) return 0;
+  const paths = new Set<string>();
+  for (const ref of refs) {
+    // A failed row can still own a thumbnail even when its main path was
+    // cleared; both objects belong to the same purge.
+    if (ref.storagePath) paths.add(ref.storagePath);
+    if (ref.thumbnailPath) paths.add(ref.thumbnailPath);
+  }
+  if (paths.size === 0) return 0;
+  const wanted = [...paths];
 
   const [groupSurvivors, directSurvivors] = await Promise.all([
     db
       .select({ storagePath: menaWhatsAppMessageMedia.storagePath })
       .from(menaWhatsAppMessageMedia)
-      .where(inArray(menaWhatsAppMessageMedia.storagePath, paths)),
+      .where(inArray(menaWhatsAppMessageMedia.storagePath, wanted)),
     db
       .select({ storagePath: menaWhatsAppDirectMessageMedia.storagePath })
       .from(menaWhatsAppDirectMessageMedia)
       .where(
         and(
-          inArray(menaWhatsAppDirectMessageMedia.storagePath, paths),
+          inArray(menaWhatsAppDirectMessageMedia.storagePath, wanted),
           ne(menaWhatsAppDirectMessageMedia.storagePath, ""),
         ),
       ),
@@ -80,16 +86,37 @@ export async function deleteUnreferencedMediaObjects(
       .map((row) => row.storagePath)
       .filter((value): value is string => Boolean(value)),
   );
-  const toDelete = unreferencedStoragePaths(paths, surviving);
-  const providerByPath = new Map(
-    refs
-      .filter((ref): ref is StoredMediaRef & { storagePath: string } => Boolean(ref.storagePath))
-      .map((ref) => [ref.storagePath, ref.storageProvider]),
-  );
+  const toDelete = unreferencedStoragePaths(wanted, surviving);
+  // Provider for every path we are about to delete, including thumbnail-only
+  // rows whose main path was already cleared when they failed.
+  const providerByPath = new Map<string, string | null>();
+  for (const ref of refs) {
+    if (ref.storagePath) providerByPath.set(ref.storagePath, ref.storageProvider);
+    if (ref.thumbnailPath) providerByPath.set(ref.thumbnailPath, ref.storageProvider);
+  }
 
   let deleted = 0;
   for (const storagePath of toDelete) {
     const provider = providerByPath.get(storagePath) ?? null;
+    // A path that IS a thumbnail object is deleted on its own; deriving
+    // thumbnail/derivative names from it would invent objects that never
+    // existed. Main objects get their derived pair as before.
+    const baseName = path.basename(storagePath);
+    const isThumbnailObject = baseName.startsWith("thumb_");
+    if (isThumbnailObject) {
+      try {
+        await deleteOneStoredFile(provider, storagePath);
+        deleted += 1;
+      } catch (error) {
+        logger.warn(
+          {
+            error: error instanceof Error ? error.message : "MEDIA_DELETE_FAILED",
+          },
+          "WhatsApp media retention could not delete stored object",
+        );
+      }
+      continue;
+    }
     const thumb =
       provider === "supabase"
         ? thumbnailObjectPath(storagePath)
@@ -264,8 +291,14 @@ export async function purgeExpiredWhatsAppGroupMedia(
         )
         .where(
           and(
-            eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-            ne(menaWhatsAppMessageMedia.storagePath, ""),
+            notInArray(menaWhatsAppMessageMedia.downloadStatus, [
+              "pending",
+              "downloading",
+            ]),
+            or(
+              ne(menaWhatsAppMessageMedia.storagePath, ""),
+              isNotNull(menaWhatsAppMessageMedia.thumbnailPath),
+            ),
             lt(menaWhatsAppMessages.messageTimestamp, cutoff),
           ),
         )

@@ -118,7 +118,7 @@ async function loadMediaDownloadWorker({
     hasMedia,
   };
   const stubs = {
-    "drizzle-orm": `const tagged=(op)=>(...args)=>({op,args}); const op=(...a)=>a; export const and=tagged("and"),eq=tagged("eq"),ne=tagged("ne"),isNull=op,isNotNull=op,like=op,asc=op,gt=op,lte=op,notExists=op,notLike=op,or=op,sql=op;`,
+    "drizzle-orm": `const tagged=(op)=>(...args)=>({op,args}); const op=(...a)=>a; export const and=tagged("and"),eq=tagged("eq"),ne=tagged("ne"),isNull=op,isNotNull=op,like=op,asc=op,gt=op,gte=op,lt=op,lte=op,notExists=op,notLike=op,or=op,sql=op;`,
     "@workspace/db": `
       const __wm = globalThis.__waMediaTest;
       export const db = __wm.db;
@@ -140,6 +140,23 @@ async function loadMediaDownloadWorker({
       export const mediaDownloadAttemptLimit = () => 5;
       export const mediaDownloadFailureReason = ({ errorCode }) => errorCode;
       export const messageAgeMs = () => 1000;
+      export const FAILED_MEDIA_REVIVAL_COOLDOWN_MS = 6 * 60 * 60_000;
+      export const MEDIA_UPSTREAM_EXPIRY_AGE_MS = 21 * 24 * 60 * 60 * 1000;
+      export const shouldReviveFailedMedia = () => false;
+      export const mediaDownloadRetryAt = (attempt, now = new Date()) => new Date(now.getTime() + Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, (Number.isFinite(attempt) ? attempt : 0) - 1)));
+      const __waUrgencyTime = (v) => v instanceof Date ? v.getTime() : v ? new Date(v).getTime() : null;
+      export const sortWhatsAppMediaByUrgency = (rows) => [...rows].sort((a, b) => {
+        const aSent = __waUrgencyTime(a.messageTimestamp), bSent = __waUrgencyTime(b.messageTimestamp);
+        if (aSent !== null && bSent !== null && aSent !== bSent) return aSent - bSent;
+        if (aSent !== null && bSent === null) return -1;
+        if (aSent === null && bSent !== null) return 1;
+        const aTouched = __waUrgencyTime(a.updatedAt) ?? __waUrgencyTime(a.createdAt);
+        const bTouched = __waUrgencyTime(b.updatedAt) ?? __waUrgencyTime(b.createdAt);
+        if (aTouched !== null && bTouched !== null && aTouched !== bTouched) return aTouched - bTouched;
+        if (aTouched !== null && bTouched === null) return -1;
+        if (aTouched === null && bTouched !== null) return 1;
+        return 0;
+      });
     `,
     "whatsapp-media-storage": `
       const __wm = globalThis.__waMediaTest;

@@ -25,4 +25,7 @@
 // beside the literal offer text, and per-size variants with their own prices.
 // v7 attributes transcribed image text to the attachment that was actually read.
 // v8 distinguishes regional payment options from priced product variants.
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v8";
+// v9 asks for a literal source category and a message intent (offer/inquiry/
+// complaint/chat) beside the product facts; normalization grounds the former
+// and derives the latter when the model omits or invents it.
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v9";

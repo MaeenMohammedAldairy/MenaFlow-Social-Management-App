@@ -262,3 +262,37 @@ test("503 enters standard provider cooldown while 502/504 enter a shorter cooldo
     DEFAULT_AI_PROVIDER_COOLDOWN_MS * 6,
   );
 });
+
+test("allowProviderFallback keeps the other provider behind a preferred one", () => {
+  const base = {
+    openAiKeyPresent: true,
+    geminiKeyPresent: true,
+    cooldowns: { openai: 0, gemini: 0 },
+    now: 1_000,
+  };
+  // Default: the preferred provider stands alone.
+  assert.deepEqual(
+    planAiProviders({ ...base, preferredProvider: "gemini" }).order,
+    ["gemini"],
+  );
+  // Opt-in fallback: the other provider follows within the same call, so a
+  // transient 429/503 on the preferred one falls through instead of failing.
+  assert.deepEqual(
+    planAiProviders({
+      ...base,
+      preferredProvider: "gemini",
+      allowProviderFallback: true,
+    }).order,
+    ["gemini", "openai"],
+  );
+  // A cooling preferred provider is skipped; the fallback still serves.
+  assert.deepEqual(
+    planAiProviders({
+      ...base,
+      preferredProvider: "gemini",
+      allowProviderFallback: true,
+      cooldowns: { openai: 0, gemini: 10_000 },
+    }).order,
+    ["openai"],
+  );
+});

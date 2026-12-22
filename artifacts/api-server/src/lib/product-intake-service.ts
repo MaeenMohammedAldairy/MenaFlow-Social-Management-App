@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { and, desc, eq, gte } from "drizzle-orm";
 import type { Request, RequestHandler, Response } from "express";
 import {
   db,
@@ -66,6 +67,33 @@ export async function recordProductChanges(
   );
 }
 
+/**
+ * How often the same waiting transition may be recorded for the same job.
+ *
+ * A job waiting on media or association re-enters its waiting state on every
+ * claim cycle, and each re-entry wrote an event: 70% of the live events table
+ * was `WAITING_ASSOCIATION` repetitions saying nothing new. The first entry
+ * into a wait is always recorded; repeats inside the window are the same
+ * fact, so they are coalesced. Terminal and failure events are never
+ * throttled.
+ */
+export const WAITING_EVENT_THROTTLE_MS = 6 * 60 * 60_000;
+
+/**
+ * Whether an event should be written, given when the same waiting event was
+ * last recorded for the job (`null` = never). Only WAITING_* repeats inside
+ * the window are coalesced; everything else always records.
+ */
+export function shouldRecordExtractionEvent(
+  event: string,
+  latestWaitingAtMs: number | null,
+  nowMs: number,
+): boolean {
+  if (!event.startsWith("EXTRACTION_WAITING_")) return true;
+  if (latestWaitingAtMs === null) return true;
+  return nowMs - latestWaitingAtMs >= WAITING_EVENT_THROTTLE_MS;
+}
+
 export async function recordExtractionEvent(input: {
   workspaceId: string;
   event: string;
@@ -73,6 +101,38 @@ export async function recordExtractionEvent(input: {
   suggestionId?: string | null;
   context?: Record<string, unknown>;
 }): Promise<void> {
+  if (input.jobId && input.event.startsWith("EXTRACTION_WAITING_")) {
+    try {
+      const [latest] = await db
+        .select({ createdAt: menaProductExtractionEvents.createdAt })
+        .from(menaProductExtractionEvents)
+        .where(
+          and(
+            eq(menaProductExtractionEvents.workspaceId, input.workspaceId),
+            eq(menaProductExtractionEvents.jobId, input.jobId),
+            eq(menaProductExtractionEvents.event, input.event),
+            gte(
+              menaProductExtractionEvents.createdAt,
+              new Date(Date.now() - WAITING_EVENT_THROTTLE_MS),
+            ),
+          ),
+        )
+        .orderBy(desc(menaProductExtractionEvents.createdAt))
+        .limit(1);
+      if (
+        shouldRecordExtractionEvent(
+          input.event,
+          latest ? latest.createdAt.getTime() : null,
+          Date.now(),
+        ) === false
+      ) {
+        return;
+      }
+    } catch {
+      // The throttle is bookkeeping, not a gate: a failed lookup must never
+      // lose the event itself.
+    }
+  }
   await db.insert(menaProductExtractionEvents).values({
     id: randomUUID(),
     workspaceId: input.workspaceId,

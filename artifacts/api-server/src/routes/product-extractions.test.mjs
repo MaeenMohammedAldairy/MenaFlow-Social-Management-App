@@ -36,6 +36,8 @@ const names = [
   "menaProductChangeProposals",
   "menaProductExtractionEvents",
   "menaProductMatchCandidates",
+  "menaProductSuppliers",
+  "menaProductSupplierOffers",
   "menaWhatsAppMessages",
   "productExtractionSources",
   "productExtractionSuggestions",
@@ -195,7 +197,38 @@ const stubs = {
   "extraction-quota-policy": `export const QUOTA_EXHAUSTED_REASON_PREFIX='quota'; export const estimateExtractionQuota=()=>null;`,
   subscriptions: `export const getSubscriptionOverview=async()=>{throw Error('skip quota')};`,
   "product-utils": `export const normalizedProductName=x=>x;`,
-  "product-intake-policy": `export const buildChangeDiff=()=>{};`,
+  "product-intake-policy": `
+    export const buildChangeDiff=()=>{};
+    export const computeExtractionConfidence=({data={},evidence={},senderRole="unknown",currencyDerivedFromCountry=false,vision=false,generatedSku=false}={})=>{
+      const weights=[["name",0.35],["price",0.2],["currency",0.1],["availability",0.1],["description",0.1],["aliases",0.05]];
+      let score=0;
+      for (const [field,weight] of weights) {
+        const value=data[field];
+        const present=Array.isArray(value)?value.length>0:Boolean(value);
+        if (!present) continue;
+        const ev=evidence[field];
+        score+=weight*(typeof ev==="string"&&ev.trim()?1:0.45);
+      }
+      score+=senderRole==="merchant"?0.05:senderRole==="unknown"?-0.1:-0.25;
+      if (currencyDerivedFromCountry) score-=0.1;
+      if (vision) score-=0.15;
+      if (generatedSku) score-=0.02;
+      return Math.min(1,Math.max(0,score));
+    };
+    export const isCalibratedCompleteExtraction=({data={},evidence={},modelConfidence={},serverConfidence=0,fieldReview={}}={})=>{
+      const fields=["name","description","price","currency","availability"];
+      if (!fields.every(f=>typeof data[f]==="string"?Boolean(data[f].trim()):Boolean(data[f]))) return false;
+      if (!fields.every(f=>typeof evidence[f]==="string"&&Boolean(evidence[f].trim()))) return false;
+      if (data.priceStatus!=="confirmed") return false;
+      if (data.unverifiedVariants===true) return false;
+      return fields.every(f=>{
+        if (fieldReview?.[f]===true) return true;
+        if (fieldReview?.[f]===false) return false;
+        const model=typeof modelConfidence[f]==="number"&&Number.isFinite(modelConfidence[f])?modelConfidence[f]:0;
+        return model>=0.85||(serverConfidence>=0.85&&model>=0.6);
+      });
+    };
+  `,
   "product-intake-service": `export const recordExtractionEvent=async()=>{},recordProductChanges=async()=>{},requireProductWriter=(req,res,next)=>req.get('x-writer')?next():res.status(403).json({error:'writer required'});`,
   "product-extraction-reasons": `export const extractionReasonMessage=()=>{};`,
   "product-extraction-media-policy": `export const productExtractionMediaStateMessage=(state)=>state==='partial'?'لم تُقرأ كل الصور':state==='included'?'قُرئت كل الصور':null,productExtractionAlbumCompletionMessage=(completion,counts)=>completion==='sealed_partial'?'لم يكتمل الألبوم خلال مهلة الانتظار'+(counts&&typeof counts.expected==='number'&&typeof counts.stored==='number'?\`: وصلت \${counts.stored} من \${counts.expected}\`:''):completion==='complete'?'وصلت كل صور الألبوم':null;`,
