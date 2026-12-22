@@ -110,17 +110,33 @@ export function WhatsAppPairingModal({
         )
       : null;
 
+  // Keep the latest submit/busy in a ref so the expiry grace timer below is
+  // not reset by parent re-renders (inline callbacks change identity often).
+  const latestSubmitRef = React.useRef({ onSubmit, busy });
   useEffect(() => {
-    if (
-      codeRemainingSeconds === 0 &&
-      input?.pairingCode &&
-      !busy &&
-      autoRefreshedForCode.current !== input.pairingCode
-    ) {
-      autoRefreshedForCode.current = input.pairingCode;
-      onSubmit(true);
-    }
-  }, [codeRemainingSeconds, input?.pairingCode, busy, onSubmit]);
+    latestSubmitRef.current = { onSubmit, busy };
+  });
+
+  useEffect(() => {
+    if (codeRemainingSeconds !== 0 || !input?.pairingCode) return;
+    const code = input.pairingCode;
+    if (autoRefreshedForCode.current === code) return;
+    // Grace window before auto-refreshing: the merchant may already have
+    // entered the code successfully in WhatsApp while the confirmation poll
+    // (3s interval + server state cache) has not landed yet. Refreshing at
+    // the exact expiry second raced that success path — reopening this
+    // modal over the success screen with a spurious error. Only request a
+    // fresh code if the same code is still displayed after the grace window;
+    // poll completion or cancellation clears the input and this timer.
+    const timer = setTimeout(() => {
+      if (autoRefreshedForCode.current === code) return;
+      autoRefreshedForCode.current = code;
+      if (!latestSubmitRef.current.busy) {
+        latestSubmitRef.current.onSubmit(true);
+      }
+    }, 12_000);
+    return () => clearTimeout(timer);
+  }, [codeRemainingSeconds, input?.pairingCode]);
 
   if (!input) return null;
 
@@ -311,7 +327,7 @@ export function WhatsAppPairingModal({
                   >
                     {codeRemainingSeconds > 0
                       ? `الرمز صالح لمدة ${codeRemainingSeconds} ثانية تقريبًا — الصقه الآن.`
-                      : "انتهت صلاحية الرمز — جارٍ طلب رمز جديد…"}
+                      : "انتهت صلاحية الرمز — نتحقق من تأكيد الربط، وسيُطلب رمز جديد تلقائيًا إن لزم."}
                   </Text>
                 ) : null}
                 <Text
