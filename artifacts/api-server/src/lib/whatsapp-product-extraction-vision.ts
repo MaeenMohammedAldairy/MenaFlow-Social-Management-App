@@ -74,6 +74,7 @@ export async function collectStoredVisionImages(
       storagePath: menaWhatsAppMessageMedia.storagePath,
       thumbnailPath: menaWhatsAppMessageMedia.thumbnailPath,
       mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
+      sha256: menaWhatsAppMessageMedia.sha256,
     })
     .from(menaWhatsAppMessageMedia)
     .where(

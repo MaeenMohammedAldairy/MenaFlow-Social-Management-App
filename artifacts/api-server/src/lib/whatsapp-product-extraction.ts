@@ -720,6 +720,38 @@ async function updateJob(
  */
 const PRODUCT_MEDIA_WAIT_INTERVAL_MS = 60_000;
 
+const PRODUCT_MEDIA_WAIT_INTERVALS_MS = [
+  PRODUCT_MEDIA_WAIT_INTERVAL_MS,
+  120_000,
+  300_000,
+] as const;
+
+/**
+ * Backoff for a job parked on media that has not landed yet.
+ *
+ * The first waits stay at the queue pace (60s): healthy albums settle within
+ * the first couple of checks, so a merchant sees no added delay. A wait that
+ * has already burned several minutes is almost certainly an album whose
+ * declared photos will never all arrive (or a download that gave up), so
+ * re-checking it every minute only churns the log and the claim queue.
+ * Widening to 2m then 5m cuts those no-hope checks from ~60/hour to ~12/hour
+ * while the ten-minute idle seal in the album completion evidence still ends
+ * the wait on the same schedule as before.
+ */
+export function resolveProductMediaWaitIntervalMs(elapsedWaitingMs: number): number {
+  const elapsed = Number.isFinite(elapsedWaitingMs) ? Math.max(0, elapsedWaitingMs) : 0;
+  if (elapsed < 2 * 60_000) return PRODUCT_MEDIA_WAIT_INTERVALS_MS[0];
+  if (elapsed < 6 * 60_000) return PRODUCT_MEDIA_WAIT_INTERVALS_MS[1];
+  return PRODUCT_MEDIA_WAIT_INTERVALS_MS[2];
+}
+
+function productMediaWaitIntervalForJob(job: { createdAt: Date | string }): number {
+  const createdMs = new Date(job.createdAt).getTime();
+  return resolveProductMediaWaitIntervalMs(
+    Number.isFinite(createdMs) ? Date.now() - createdMs : 0,
+  );
+}
+
 /**
  * What a product group already has stored, so a group is read once per version
  * instead of once per message.
@@ -1527,7 +1559,7 @@ export async function processProductExtractionJob(
           stage: "media",
           reasonCode: "WAITING_MEDIA",
           lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
-          nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+          nextRunAt: new Date(Date.now() + productMediaWaitIntervalForJob(job)),
           attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
         });
         return;
@@ -1586,7 +1618,7 @@ export async function processProductExtractionJob(
       stage: "media",
       reasonCode: "WAITING_MEDIA",
       lastError: mediaGate.reason,
-      nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+      nextRunAt: new Date(Date.now() + productMediaWaitIntervalForJob(job)),
       // The claim spent an attempt to answer "not yet"; give it back. The quota
       // path already refunds this way, and for the same reason: a job must not
       // exhaust its retries on something that is not its failure. Without it,

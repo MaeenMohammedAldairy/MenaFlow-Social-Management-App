@@ -349,7 +349,7 @@ test("partial-batch copy names both counts in Arabic and stays silent on full su
   assert.match(total, /تعذّر تطبيق قرار واحد/);
 });
 
-test("only direct pending siblings share the same review card; mixed albums stand alone", async () => {
+test("pending items for one source share one decision card, contested included; history stays single", async () => {
   const { groupProductReviews } =
     await import("./whatsapp-link-review-copy.ts");
   const item = { groupId: "g", sourceMessage: { id: "anchor" } };
@@ -359,9 +359,11 @@ test("only direct pending siblings share the same review card; mixed albums stan
     { ...item },
     { ...item, evidence: { note: "vision_conflict" } },
   ];
+  // Unified decision card (Phase 4): the conflict item joins its source's
+  // card as a row instead of standing alone on another page.
   assert.deepEqual(
     groupProductReviews(items, true).map((group) => group.length),
-    [2, 1, 1],
+    [3, 1],
   );
   assert.equal(groupProductReviews(items, false).length, 4);
   assert.ok(

@@ -25,6 +25,7 @@ import { resolveManualReprocessRateLimit } from "../lib/whatsapp-extraction-rate
 import {
   db,
   menaWhatsAppGroups,
+  menaWhatsAppLinkCandidates,
   menaWhatsAppMessageMedia,
   menaInventoryMovements,
   menaProductChanges,
@@ -174,6 +175,8 @@ import {
   catalogProductResponse,
 } from "./product-route-helpers";
 import { logger } from "../lib/logger.ts";
+import { registerProductExtractionMergeRoute } from "./product-extraction-merge";
+import { aiProviderCooldownSnapshot } from "../lib/metered-ai-provider";
 
 router.get(
   "/social/products/whatsapp-extractions",
@@ -2266,6 +2269,10 @@ router.post(
   },
 );
 
+// One-tap merge (Phase 5) lives in its own module to keep this router
+// under the file-size lint; the route itself is unchanged.
+registerProductExtractionMergeRoute(router);
+
 const ALLOWED_PROPOSAL_PATCH_FIELDS = new Set([
   "name",
   "description",
@@ -2700,6 +2707,31 @@ router.get(
         ),
       )
       .groupBy(productExtractionSuggestions.promptVersion);
+    // Link quality (strict plan Phase 6): how the association layer is
+    // doing next to extraction — decided in the window, plus what still
+    // waits on the merchant right now.
+    const links = await db
+      .select({
+        status: menaWhatsAppLinkCandidates.status,
+        total: sql<number>`count(*)::int`,
+      })
+      .from(menaWhatsAppLinkCandidates)
+      .where(
+        and(
+        eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
+        gte(menaWhatsAppLinkCandidates.updatedAt, since),
+        ),
+      )
+      .groupBy(menaWhatsAppLinkCandidates.status);
+    const [pendingLinksNow] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(menaWhatsAppLinkCandidates)
+      .where(
+        and(
+        eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
+        eq(menaWhatsAppLinkCandidates.status, "pending"),
+        ),
+      );
     const countEvent = (name: string) =>
       events.find((item) => item.event === name)?.total ?? 0;
     const created = suggestions
@@ -2715,6 +2747,13 @@ router.get(
       extractionFailed: countEvent("EXTRACTION_FAILED"),
       reprocessed: countEvent("EXTRACTION_REPROCESSED"),
       proposalsAccepted: countEvent("PROPOSAL_ACCEPTED"),
+      merges: countEvent("SUGGESTION_MERGED"),
+      links,
+      pendingLinksNow: pendingLinksNow?.total ?? 0,
+      // Provider isolation is only real if it is visible: a provider inside
+      // its throttle cooldown never pauses the other one, and this snapshot
+      // is where that separation shows up for the operator.
+      providers: aiProviderCooldownSnapshot(),
       conversionRate: created ? activated / created : 0,
       failureReasons: failureReasons.map((row) => ({
         ...row,

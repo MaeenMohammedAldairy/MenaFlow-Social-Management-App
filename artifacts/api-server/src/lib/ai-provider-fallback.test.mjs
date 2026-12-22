@@ -296,3 +296,54 @@ test("allowProviderFallback keeps the other provider behind a preferred one", ()
     ["openai"],
   );
 });
+
+test("circuit breaker escalates throttle cooldowns with the failure streak, capped", async () => {
+  const { providerCooldownMsForStreak, DEFAULT_AI_PROVIDER_COOLDOWN_MS } =
+    await import("./ai-provider-fallback.ts");
+  const reason = "OPENAI_HTTP_429";
+  assert.equal(
+    providerCooldownMsForStreak(reason, 0, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 1, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 2, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 3,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 3, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 9,
+  );
+  // The cap binds no matter how long the storm runs.
+  assert.equal(
+    providerCooldownMsForStreak(reason, 12, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 9,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 12, {
+      AI_PROVIDER_COOLDOWN_MAX_MS: "600000",
+    }),
+    600_000,
+  );
+});
+
+test("circuit breaker leaves credential and gateway windows un-escalated", async () => {
+  const { providerCooldownMsForStreak, providerCooldownMs } =
+    await import("./ai-provider-fallback.ts");
+  for (const reason of [
+    "OPENAI_HTTP_401",
+    "GEMINI_HTTP_403",
+    "OPENAI_HTTP_502",
+    "GEMINI_HTTP_504",
+  ]) {
+    assert.equal(
+      providerCooldownMsForStreak(reason, 6, {}),
+      providerCooldownMs(reason, {}),
+      reason,
+    );
+  }
+  assert.equal(providerCooldownMsForStreak("SOME_OTHER_ERROR", 4, {}), 0);
+});

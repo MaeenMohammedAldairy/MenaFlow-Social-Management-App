@@ -25,6 +25,7 @@ import {
   formatSenderIdentity,
   linkEvidenceChips,
   reviewPhotoSelection,
+  reviewTier,
 } from "@/lib/whatsapp-link-review-copy";
 import {
   RejectLinkButton,
@@ -117,6 +118,12 @@ export function WhatsAppProductReviewCard({
     displayName: source.senderName,
     senderKey: source.senderId || "مرسل غير معروف",
   });
+  // Contested group (strict plan Phase 4): two or more conflict-tier
+  // candidates for one source. They render as rows of ONE decision card,
+  // and conflict rows start excluded so the merchant consciously picks the
+  // right photos instead of accepting both by default.
+  const contested =
+    items.filter((item) => reviewTier(item) === "conflict").length >= 2;
   const rows = items.map((item, index) => {
     const { ids, checked, valid } = reviewPhotoSelection(
       item,
@@ -145,7 +152,9 @@ export function WhatsAppProductReviewCard({
       media,
       warning,
       chips,
-      included: selected ? Boolean(selected[item.id]) : !excluded[item.id],
+      included: selected
+        ? Boolean(selected[item.id])
+        : !excluded[item.id] && !(contested && reviewTier(item) === "conflict"),
     };
   });
   const chosen = rows.filter((row) => row.included).map((row) => row.item);
@@ -411,6 +420,11 @@ export function WhatsAppProductReviewCard({
           ]}
         >{`الاقتراحات: ${num(chosen.length)} من ${num(items.length)}`}</Text>
       </View>
+      {contested ? (
+        <Text style={[s.small, { color: c.warning }]}>
+          تعارض: أكثر من اقتراح لهذا العرض — فعّل الصور الصحيحة فقط قبل الاعتماد.
+        </Text>
+      ) : null}
       <View
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         style={[s.body, wide && s.split]}

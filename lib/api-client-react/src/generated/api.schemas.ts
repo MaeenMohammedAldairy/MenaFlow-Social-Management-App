@@ -478,6 +478,11 @@ export interface WhatsAppMessageMedia {
   downloadStatus?: string | null;
   /** @nullable */
   failureReason?: string | null;
+  /**
+     * Content fingerprint of the stored object. Lets the client recognize re-posted photos across albums. Null until the download pipeline has hashed the object.
+     * @nullable
+     */
+  sha256?: string | null;
   /** @nullable */
   accessError?: string | null;
   /** @nullable */
@@ -640,6 +645,11 @@ export interface WhatsAppMessage {
   textBody?: string | null;
   /** @nullable */
   caption?: string | null;
+  /**
+     * Content identity of this message, derived server-side from its stored-image fingerprints and normalized text. Messages sharing a key are re-posts of one offer and are grouped together by the client. Null when the message has no strong identity (no stored images and fewer than three normalized words).
+     * @nullable
+     */
+  contentKey?: string | null;
   mediaAvailable: boolean;
   /** @nullable */
   mediaGroupId?: string | null;
@@ -1081,6 +1091,26 @@ export interface CatalogProduct {
      * @nullable
      */
   costPrice: string | null;
+  /**
+     * Native الشمال price as a decimal string; null when not set.
+     * @nullable
+     */
+  priceNorth?: string | null;
+  /**
+     * Currency of `priceNorth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencyNorth?: string | null;
+  /**
+     * Native الجنوب/عدن price as a decimal string; null when not set.
+     * @nullable
+     */
+  priceSouth?: string | null;
+  /**
+     * Currency of `priceSouth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencySouth?: string | null;
   availability: CatalogProductAvailability;
   inventoryTracked: boolean;
   stockOnHand: number;
@@ -1744,6 +1774,11 @@ export interface SocialAccountStatus {
   connectionState?: SocialAccountStatusConnectionState;
   instanceName?: string;
   phoneNumber?: string;
+  /**
+     * WhatsApp. When the connection was last deliberately unlinked (merchant disconnect or provider-confirmed close). Null while linked, and null until the backing column exists — clients must treat null as "unknown", never as a state of its own.
+     * @nullable
+     */
+  unlinkedAt?: string | null;
   authorizationStatus?: SocialAccountStatusAuthorizationStatus;
   authorizationReason?: SocialAccountStatusAuthorizationReason;
   missingPermissions?: string[];
@@ -1893,6 +1928,47 @@ export interface SocialConnectionsResponse {
   facebook: SocialAccountStatus | null;
   instagram: SocialAccountStatus | null;
   whatsapp?: SocialAccountStatus | null;
+}
+
+/**
+ * Stage counts of the WhatsApp intake pipeline for one workspace, rendered as the funnel strip on the sources screen so a stalled stage is visible without opening each tool.
+ */
+export interface WhatsAppPipelineSummary {
+  /**
+     * Messages stored from the connected WhatsApp account.
+     * @minimum 0
+     */
+  messagesReceived: number;
+  /**
+     * Media items downloaded and stored.
+     * @minimum 0
+     */
+  mediaStored: number;
+  /**
+     * Media items whose download settled as failed.
+     * @minimum 0
+     */
+  mediaFailed: number;
+  /**
+     * Suggested message links awaiting the merchant's review.
+     * @minimum 0
+     */
+  pendingLinks: number;
+  /**
+     * Product extraction suggestions in review (incl. possible duplicates).
+     * @minimum 0
+     */
+  suggestionsAwaitingReview: number;
+  /**
+     * Suggestions already turned into catalog drafts.
+     * @minimum 0
+     */
+  draftsCreated: number;
+  /**
+     * Extraction jobs not yet in a terminal state.
+     * @minimum 0
+     */
+  extractionJobsOpen: number;
 }
 
 export interface MetaConnectResponse {
@@ -3348,6 +3424,26 @@ export interface ProductInput {
      */
   costPrice?: string | null;
   /**
+     * Native الشمال price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencyNorth`.
+     * @nullable
+     */
+  priceNorth?: string | null;
+  /**
+     * Currency of `priceNorth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencyNorth?: string | null;
+  /**
+     * Native الجنوب/عدن price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencySouth`.
+     * @nullable
+     */
+  priceSouth?: string | null;
+  /**
+     * Currency of `priceSouth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencySouth?: string | null;
+  /**
      * Product category. Omit to leave it unchanged; null or blank clears it.
      * @maxLength 120
      * @nullable
@@ -3509,6 +3605,7 @@ export const ProductReviewReasonCode = {
   missing_description: 'missing_description',
   customer_sender: 'customer_sender',
   generated_sku: 'generated_sku',
+  missing_category: 'missing_category',
 } as const;
 
 /**
@@ -3586,6 +3683,17 @@ export interface ProductUpdateProposalInput {
 export interface ProductUpdateProposalResponse {
   proposalId: string;
   diff: ProductChangeDiff;
+}
+
+export interface ProductExtractionMergeResponse {
+  productId: string;
+  /** Fields the merge filled on the product (fill-only; nothing overwritten). */
+  mergedFields: string[];
+  /**
+     * Source media items newly attached to the product.
+     * @minimum 0
+     */
+  mediaAttached: number;
 }
 
 export type ProductChangeDecisionInputDecision = typeof ProductChangeDecisionInputDecision[keyof typeof ProductChangeDecisionInputDecision];
@@ -3697,6 +3805,22 @@ export interface ProductChangeProposalListResponse {
   proposals: ProductChangeProposal[];
 }
 
+/**
+ * Live throttle state of one AI provider. Cooldowns are kept per provider (strict plan Phase 6): one provider cooling down never pauses the other, and a failure streak on it escalates only its own window.
+ */
+export interface AiProviderCooldownState {
+  coolingDown: boolean;
+  /** Milliseconds until the provider is attempted again. */
+  remainingMs: number;
+  /**
+     * Last failure reason recorded for this provider.
+     * @nullable
+     */
+  lastReason: string | null;
+  /** Consecutive throttle failures driving the circuit breaker. */
+  failureStreak: number;
+}
+
 export type ProductExtractionMetricsEventsItem = {
   event: string;
   total: number;
@@ -3708,6 +3832,19 @@ export type ProductExtractionMetricsSuggestionsItem = {
   /** @nullable */
   classification: string | null;
   total: number;
+};
+
+export type ProductExtractionMetricsLinksItem = {
+  status: string;
+  total: number;
+};
+
+/**
+ * Per-provider AI throttle state right now, so an operator can see that a cooling provider has isolated to itself while its fallback keeps answering.
+ */
+export type ProductExtractionMetricsProviders = {
+  openai?: AiProviderCooldownState;
+  gemini?: AiProviderCooldownState;
 };
 
 export type ProductExtractionMetricsFailureReasonsItem = {
@@ -3741,6 +3878,14 @@ export interface ProductExtractionMetrics {
   extractionFailed: number;
   reprocessed: number;
   proposalsAccepted: number;
+  /** Suggestions folded into a matched product by the one-tap merge. */
+  merges?: number;
+  /** Link candidates updated in the window, by status. */
+  links?: ProductExtractionMetricsLinksItem[];
+  /** Link candidates still awaiting review right now. */
+  pendingLinksNow?: number;
+  /** Per-provider AI throttle state right now, so an operator can see that a cooling provider has isolated to itself while its fallback keeps answering. */
+  providers?: ProductExtractionMetricsProviders;
   /** Products activated over product suggestions read, 0-1. */
   conversionRate: number;
   /** Settled jobs of the window grouped by why they ended, newest first by count. A failure count without its reasons is a number nobody can act on, and every terminal job has to name one. */

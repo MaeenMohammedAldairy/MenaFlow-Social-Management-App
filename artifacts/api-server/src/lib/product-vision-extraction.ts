@@ -68,6 +68,12 @@ export type StoredVisionMediaRow = {
   storagePath: string;
   thumbnailPath?: string | null;
   mediaIndex: number;
+  /**
+   * Content fingerprint of the stored object, when the download pipeline
+   * has computed it. Used to never pay to send the same photo twice in one
+   * analysis (strict plan Phase 3). Absent on legacy rows.
+   */
+  sha256?: string | null;
 };
 
 /**
@@ -163,7 +169,7 @@ export function selectVisionMediaEntries(
 export function selectVisionMedia(
   rows: readonly StoredVisionMediaRow[],
 ): StoredVisionMediaRow[] {
-  return rows
+  const sorted = rows
     .filter((row) => row.downloadStatus === "stored")
     .filter((row) => row.mediaType === "image")
     .filter((row) => visionMediaStorageLocator(row) !== null)
@@ -172,7 +178,20 @@ export function selectVisionMedia(
         row.sizeBytes === null ||
         (row.sizeBytes > 0 && row.sizeBytes <= MAX_VISION_SOURCE_BYTES),
     )
-    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id))
+    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id));
+  // Never pay twice for the same photo in one analysis: a re-posted album
+  // (or one album listing the same image twice) would otherwise send
+  // byte-identical images under different source labels. Rows without a
+  // fingerprint cannot be proven identical, so they are always kept.
+  const seenSha256 = new Set<string>();
+  return sorted
+    .filter((row) => {
+      const sha = row.sha256?.trim().toLowerCase();
+      if (!sha) return true;
+      if (seenSha256.has(sha)) return false;
+      seenSha256.add(sha);
+      return true;
+    })
     .slice(0, MAX_VISION_IMAGES);
 }
 

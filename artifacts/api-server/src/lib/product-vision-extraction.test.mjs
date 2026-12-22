@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import sharp from "sharp";
 
@@ -564,4 +565,36 @@ test("R1: extraction hands the metered wrapper a guard, so a refused answer refu
     model: "vision-test-model",
     content: visionAnswer,
   });
+});
+
+// Drift guard (audit M14, 2026-12-21): production runs vision extraction ON
+// while both env templates shipped `false`, so a clean redeploy from a
+// template would silently disable a core capability. The templates are the
+// deployment contract — they must agree with the code default the audit
+// established, or this test fails loudly instead of the feature dying quietly.
+test("env templates keep vision extraction enabled like production", () => {
+  const root = new URL("../../../../", import.meta.url);
+  for (const name of [".env.example", ".env.production.example"]) {
+    const text = readFileSync(new URL(name, root), "utf8");
+    assert.match(
+      text,
+      /^PRODUCT_VISION_EXTRACTION_ENABLED=true$/m,
+      `${name} must enable vision extraction (production parity)`,
+    );
+  }
+});
+
+test("selectVisionMedia never sends the same photo fingerprint twice in one analysis", () => {
+  const sha = "a".repeat(64);
+  const rows = [
+    mediaRow({ id: "first", mediaIndex: 0, sha256: sha }),
+    mediaRow({ id: "repost", mediaIndex: 1, sha256: sha.toUpperCase() }),
+    mediaRow({ id: "distinct", mediaIndex: 2, sha256: "b".repeat(64) }),
+    mediaRow({ id: "unfingerprinted-1", mediaIndex: 3, sha256: null }),
+    mediaRow({ id: "unfingerprinted-2", mediaIndex: 4, sha256: null }),
+  ];
+  assert.deepEqual(
+    selectVisionMedia(rows).map((row) => row.id),
+    ["first", "distinct", "unfingerprinted-1", "unfingerprinted-2"],
+  );
 });

@@ -30,6 +30,7 @@ process.env.PRODUCT_EXTRACTION_MANUAL_REPROCESS_LIMIT = "1000";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const names = [
   "menaWhatsAppGroups",
+  "menaWhatsAppLinkCandidates",
   "menaWhatsAppMessageMedia",
   "menaInventoryMovements",
   "menaProductChanges",
@@ -233,6 +234,7 @@ const stubs = {
   "product-extraction-reasons": `export const extractionReasonMessage=()=>{};`,
   "product-extraction-media-policy": `export const productExtractionMediaStateMessage=(state)=>state==='partial'?'لم تُقرأ كل الصور':state==='included'?'قُرئت كل الصور':null,productExtractionAlbumCompletionMessage=(completion,counts)=>completion==='sealed_partial'?'لم يكتمل الألبوم خلال مهلة الانتظار'+(counts&&typeof counts.expected==='number'&&typeof counts.stored==='number'?\`: وصلت \${counts.stored} من \${counts.expected}\`:''):completion==='complete'?'وصلت كل صور الألبوم':null;`,
   "product-route-helpers": `export const mediaUrls=()=>{},mediaRequestOrigin=()=>{},productMediaUrl=()=>{},catalogProductResponse=async x=>x;`,
+  "metered-ai-provider": `export const aiProviderCooldownSnapshot=()=>({openai:{coolingDown:false,remainingMs:0,lastReason:null,failureStreak:0},gemini:{coolingDown:false,remainingMs:0,lastReason:null,failureStreak:0}});`,
   logger: `const x=globalThis.__productRouteFixture; export const logger={warn(){},error(e){x.errors.push(String(e&&e.stack||e))},info(){}};`,
 };
 

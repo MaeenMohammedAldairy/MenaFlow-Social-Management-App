@@ -118,7 +118,10 @@ test(
         ],
       });
       assert.equal(extended.get("g@wa"), true);
-      assert.equal(extended.get("new@wa"), false);
+      // Phase 5 owner decision: a group first appearing in a legacy save
+      // (no explicit auto list) defaults to automatic extraction ON; the
+      // toggle exists to turn it back off.
+      assert.equal(extended.get("new@wa"), true);
       await pool.query(
         "ALTER TABLE mena_whatsapp_group_selections ADD CONSTRAINT fail_insert CHECK (group_jid <> 'bad@wa')",
       );

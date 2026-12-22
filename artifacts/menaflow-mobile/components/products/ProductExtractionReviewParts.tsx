@@ -557,6 +557,7 @@ export function ProductExtractionCard({
   onDismiss,
   onRestore,
   onProposeUpdate,
+  onMergeIntoProduct,
   onReprocess,
   onReview,
   onEditProduct,
@@ -581,6 +582,8 @@ export function ProductExtractionCard({
   onDismiss: () => void;
   onRestore: () => void;
   onProposeUpdate: (productId?: string) => void;
+  /** One-tap fill-only merge into the matched product (strict plan Phase 5). */
+  onMergeIntoProduct?: (productId: string) => void;
   onReprocess: () => void;
   onReview: (field: ProductExtractionReviewInputField, correct: boolean) => void;
   onEditProduct: (product: CatalogProduct) => void;
@@ -1262,6 +1265,10 @@ export function ProductExtractionCard({
                   )}
                   <ActionButton label="تحديث هذا المنتج" icon="refresh-cw" secondary compact
                     disabled={actionPending} onPress={() => onProposeUpdate(duplicate.id)} />
+                  {onMergeIntoProduct ? (
+                    <ActionButton label="دمج في هذا المنتج" icon="git-merge" secondary compact
+                      disabled={actionPending} onPress={() => onMergeIntoProduct(duplicate.id)} />
+                  ) : null}
                 </View>
               );
             })
@@ -1393,14 +1400,26 @@ export function ProductExtractionCard({
       !suggestion.possibleDuplicateProducts?.some((item) => item.id === suggestion.matchedProductId) &&
       suggestion.classification === "product" &&
       suggestion.status !== "accepted_update" ? (
-        <ActionButton
-          label="اقتراح تحديث المنتج المطابق"
-          icon="refresh-cw"
-          secondary
-          compact
-          disabled={actionPending}
-          onPress={() => onProposeUpdate(suggestion.matchedProductId ?? undefined)}
-        />
+        <>
+          <ActionButton
+            label="اقتراح تحديث المنتج المطابق"
+            icon="refresh-cw"
+            secondary
+            compact
+            disabled={actionPending}
+            onPress={() => onProposeUpdate(suggestion.matchedProductId ?? undefined)}
+          />
+          {onMergeIntoProduct && suggestion.matchedProductId ? (
+            <ActionButton
+              label="دمج في المنتج المطابق"
+              icon="git-merge"
+              secondary
+              compact
+              disabled={actionPending}
+              onPress={() => onMergeIntoProduct(suggestion.matchedProductId as string)}
+            />
+          ) : null}
+        </>
       ) : null}
 
       {suggestion.status !== "draft_created" && suggestion.status !== "dismissed" ? (

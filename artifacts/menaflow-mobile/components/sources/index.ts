@@ -13,6 +13,7 @@ export {
   WhatsAppSyncStatusPanel,
   type WhatsAppSyncSettingKey,
 } from "./WhatsAppSyncStatusPanel";
+export { WhatsAppPipelineFunnel } from "./WhatsAppPipelineFunnel";
 export {
   WhatsAppConnectionSheet,
   type WhatsAppConnectionCheckResult,

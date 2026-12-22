@@ -14,6 +14,7 @@ import {
   type ExtractionQuickAnswers,
 } from "@/components/products/ProductExtractionReviewParts";
 import { ProductExtractionQueueStrip } from "@/components/products/ProductExtractionQueueStrip";
+import { ProductQualityPanel } from "@/components/products/ProductQualityPanel";
 import { DropdownField, Field } from "@/components/products/ProductFormFields";
 import {
   CatalogTabs,
@@ -113,6 +114,7 @@ import {
   reviewProductExtraction,
   setSupplierPreferredPriceLabel,
   proposeProductUpdate,
+  mergeProductExtraction,
   reprocessProductExtraction,
   restoreProductExtraction,
   decideProductChangeProposal,
@@ -887,6 +889,25 @@ function ProductCatalogContent({
     onError: (cause) =>
       setError(formatUserErrorMessage(cause, "تعذر إنشاء مقترح التحديث.")),
   });
+  // One-tap fill-only merge (strict plan Phase 5): the server writes only
+  // what the matched product lacks and attaches the suggestion's media.
+  const mergeExtraction = useMutation({
+    mutationFn: (input: { suggestionId: string; productId: string }) =>
+      mergeProductExtraction(input.suggestionId, input.productId),
+    onSuccess: async (result) => {
+      showAppNotice({
+        title: "تم الدمج في المنتج",
+        message:
+          result.mergedFields.length || result.mediaAttached
+            ? `أُضيف: ${result.mergedFields.join("، ") || "بدون حقول جديدة"}${result.mediaAttached ? ` · ${result.mediaAttached} وسائط` : ""}. القيم الموجودة لم تتغير.`
+            : "المنتج يحتوي كل الحقول أصلًا — لم يُغيَّر شيء.",
+        tone: "success",
+      });
+      await refresh();
+    },
+    onError: (cause) =>
+      setError(formatUserErrorMessage(cause, "تعذر دمج الاقتراح في المنتج.")),
+  });
   const reprocessIsActive = (cause: unknown) =>
     cause instanceof ApiError &&
     cause.status === 409 &&
@@ -1428,6 +1449,7 @@ function ProductCatalogContent({
         dismissExtraction.isPending ||
         reviewExtraction.isPending ||
         proposeUpdate.isPending ||
+        mergeExtraction.isPending ||
         reprocessExtraction.isPending ||
         batchReprocessPending ||
         bulkApprovingReady ||
@@ -1477,6 +1499,9 @@ function ProductCatalogContent({
           suggestionId: suggestion.id,
           productId,
         })
+      }
+      onMergeIntoProduct={(productId) =>
+        mergeExtraction.mutate({ suggestionId: suggestion.id, productId })
       }
       onReprocess={() => reprocessExtraction.mutate(suggestion.id)}
       onReview={(field, correct) => {
@@ -1889,6 +1914,7 @@ function ProductCatalogContent({
                 onOpenSources={() => router.push("/(tabs)/more/sources")}
               />
             ) : null}
+            <ProductQualityPanel />
             {reviewToolsOpen ? (
               <View style={styles.section}>
                 <ActionButton

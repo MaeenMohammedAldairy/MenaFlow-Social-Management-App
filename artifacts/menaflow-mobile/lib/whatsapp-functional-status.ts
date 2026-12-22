@@ -12,6 +12,8 @@
 export const WHATSAPP_WORKING_MESSAGE = "واتساب يعمل بشكل طبيعي";
 export const WHATSAPP_REPAIRING_MESSAGE =
   "نعمل على إصلاح اتصال واتساب تلقائيًا.";
+export const WHATSAPP_UNLINKED_MESSAGE =
+  "واتساب غير مربوط — اربطه لبدء استقبال الرسائل.";
 
 export type WhatsAppFunctionalStatus = {
   label: string;
@@ -37,11 +39,20 @@ export function whatsAppFunctionalStatus(input: {
   connected: boolean;
   inbound?: InboundSummary | null;
 }): WhatsAppFunctionalStatus {
-  const repairing =
-    input.connected &&
-    (input.inbound?.issues ?? []).some(
-      (issue) => issue?.severity === "critical",
-    );
+  // Not connected is its own honest state. The previous shape fell through to
+  // the green "متصل" label for a disconnected account, promising a working
+  // connection that did not exist; callers that only render this pill while
+  // connected are unaffected.
+  if (!input.connected) {
+    return {
+      label: "غير مربوط",
+      tone: "amber",
+      message: WHATSAPP_UNLINKED_MESSAGE,
+    };
+  }
+  const repairing = (input.inbound?.issues ?? []).some(
+    (issue) => issue?.severity === "critical",
+  );
 
   if (repairing) {
     return {

@@ -210,6 +210,12 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
     "post_text_updated_at",
     // Read by the catalog's margin column and the product editor.
     "cost_price",
+    // Native regional prices (strict plan Phase 5): the editor and catalog
+    // read/write these; a deploy ahead of the migration must pause, not 500.
+    "price_north",
+    "currency_north",
+    "price_south",
+    "currency_south",
     "category",
     "supplier_id",
     "preferred_offer_id",
@@ -371,7 +377,9 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
     "created_at",
     "updated_at",
   ],
-  mena_whatsapp_connections: ["phone_digits"],
+  // unlinked_at distinguishes a deliberate disconnect from a broken one
+  // (strict plan Phase 1); the sources screen cannot label correctly without it.
+  mena_whatsapp_connections: ["phone_digits", "unlinked_at"],
   mena_whatsapp_direct_message_media: [
     "id",
     "owner_id",

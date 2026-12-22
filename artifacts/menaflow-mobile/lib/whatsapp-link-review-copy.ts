@@ -10,7 +10,17 @@ export function reviewTier(item: {confidence?: number | null; evidence?: Record<
   return (item.confidence ?? 0) >= 0.75 ? "strong" : "review";
 }
 
-/** Group direct siblings only: transitive suggestions are not confirmed products. */
+/**
+ * Group direct siblings only: transitive suggestions are not confirmed products.
+ *
+ * Unified decision card (strict plan Phase 4): conflict-tier items for the
+ * SAME source now share the card too. Previously a contested source (the
+ * shorts text vs the carpet photos case) rendered as separate single cards,
+ * possibly on different pages, and the merchant had to remember the pairing
+ * across screens. One card presents every candidate as a row; the card
+ * defaults conflict rows to excluded when the group is contested, so the
+ * merchant picks exactly one. History (non-pending) stays single-row.
+ */
 export function groupProductReviews<T extends {
   groupId: string;
   sourceMessage: { id: string };
@@ -18,8 +28,7 @@ export function groupProductReviews<T extends {
 }>(items: readonly T[], pending: boolean): T[][] {
   const groups = new Map<string, T[]>();
   items.forEach((item, index) => {
-    const conflict = reviewTier(item) === "conflict";
-    const key = pending && !conflict
+    const key = pending
       ? JSON.stringify([item.groupId, item.sourceMessage.id])
       : `single:${index}`;
     const siblings = groups.get(key) ?? [];

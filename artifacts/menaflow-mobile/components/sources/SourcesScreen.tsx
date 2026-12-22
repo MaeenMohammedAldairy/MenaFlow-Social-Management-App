@@ -17,6 +17,8 @@ import {
   getOnboardingStatus,
   getOnboardingStatusQueryKey,
   getSocialConnections,
+  getSocialWhatsappPipelineSummary,
+  getGetSocialWhatsappPipelineSummaryQueryKey,
   type WhatsAppGroupMessagesResponse,
   type WhatsAppMessage,
   type WhatsAppSyncStatusResponse,
@@ -140,6 +142,7 @@ import {
   WhatsAppGroupWorkspaceModal,
   WhatsAppGroupsManagerModal,
   WhatsAppPairingModal,
+  WhatsAppPipelineFunnel,
   WhatsAppSyncStatusPanel,
   type GroupMessagesFilter,
   type MessageRange,
@@ -1191,6 +1194,18 @@ function SourcesContent({
       if (runningAny && groupMessagesOpen) return 5_000;
       return runningAny ? 15_000 : 60_000;
     },
+  });
+  // Funnel stage counts (strict plan Phase 4): same cadence logic as the
+  // sync status — fast while analysis is running, leisurely otherwise.
+  const pipelineSummaryQuery = useQuery({
+    queryKey: getGetSocialWhatsappPipelineSummaryQueryKey(),
+    queryFn: getSocialWhatsappPipelineSummary,
+    enabled: isFocused && scopeReady && Boolean(connections?.whatsapp),
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) =>
+      (query.state.data?.extractionJobsOpen ?? 0) > 0 ? 15_000 : 60_000,
   });
   useEffect(() => {
     const groups = syncStatusQuery.data?.groups;
@@ -3001,51 +3016,56 @@ function SourcesContent({
             />
           </Panel>
         ) : connections?.whatsapp && isConnected("whatsapp") ? (
-          <WhatsAppSyncStatusPanel
-            accountName={
-              connections.whatsapp.accountName ||
-              connections.whatsapp.phoneNumber ||
-              undefined
-            }
-            onScrollTo={scrollToSection}
-            status={syncStatusQuery.data}
-            lastUpdated={syncStatusQuery.dataUpdatedAt}
-            connectionUnknown={connectionsQuery.isError}
-            groups={allSyncGroups}
-            hasGroups={hasSyncGroups}
-            loading={syncStatusQuery.isLoading}
-            hasError={syncStatusQuery.isError}
-            autoSyncSaving={autoSyncSaving}
-            syncing={syncInProgress}
-            syncNotice={syncNotice}
-            syncPreviousMessages={syncPreviousMessages}
-            onSyncPreviousMessagesChange={(enabled) => {
-              setSyncNotice(null);
-              setSyncPreviousMessages(enabled);
-            }}
-            historyMessageLimit={historyMessageLimit}
-            onHistoryMessageLimitChange={(value) => {
-              setSyncNotice(null);
-              setHistoryMessageLimit(value);
-            }}
-            onUpdateSetting={(setting, enabled) =>
-              void updateSyncSetting(setting, enabled)
-            }
-            onManageGroups={openWhatsAppSetup}
-            pendingLinkReviewCount={pendingLinkReviewCount}
-            onOpenLinkReviews={(groupId) => openUnifiedLinkReviews(groupId)}
-            onOpenConnectionSheet={() => {
-              setConnectionChecked(false);
-              setWhatsappConnectionSheetOpen(true);
-            }}
-            onRefresh={() => void refreshSources()}
-            onOpenGroupMessages={(groupJid, groupName, initialFilter) =>
-              void openGroupMessages(groupJid, groupName, initialFilter)
-            }
-            onRunSync={(groupJid) => void runWhatsAppSync(groupJid)}
-            onRepairWebhook={() => void repairWhatsAppWebhook()}
-            repairingWebhook={repairingWebhook}
-          />
+          <>
+            <WhatsAppSyncStatusPanel
+              accountName={
+                connections.whatsapp.accountName ||
+                connections.whatsapp.phoneNumber ||
+                undefined
+              }
+              onScrollTo={scrollToSection}
+              status={syncStatusQuery.data}
+              lastUpdated={syncStatusQuery.dataUpdatedAt}
+              connectionUnknown={connectionsQuery.isError}
+              groups={allSyncGroups}
+              hasGroups={hasSyncGroups}
+              loading={syncStatusQuery.isLoading}
+              hasError={syncStatusQuery.isError}
+              autoSyncSaving={autoSyncSaving}
+              syncing={syncInProgress}
+              syncNotice={syncNotice}
+              syncPreviousMessages={syncPreviousMessages}
+              onSyncPreviousMessagesChange={(enabled) => {
+                setSyncNotice(null);
+                setSyncPreviousMessages(enabled);
+              }}
+              historyMessageLimit={historyMessageLimit}
+              onHistoryMessageLimitChange={(value) => {
+                setSyncNotice(null);
+                setHistoryMessageLimit(value);
+              }}
+              onUpdateSetting={(setting, enabled) =>
+                void updateSyncSetting(setting, enabled)
+              }
+              onManageGroups={openWhatsAppSetup}
+              pendingLinkReviewCount={pendingLinkReviewCount}
+              onOpenLinkReviews={(groupId) => openUnifiedLinkReviews(groupId)}
+              onOpenConnectionSheet={() => {
+                setConnectionChecked(false);
+                setWhatsappConnectionSheetOpen(true);
+              }}
+              onRefresh={() => void refreshSources()}
+              onOpenGroupMessages={(groupJid, groupName, initialFilter) =>
+                void openGroupMessages(groupJid, groupName, initialFilter)
+              }
+              onRunSync={(groupJid) => void runWhatsAppSync(groupJid)}
+              onRepairWebhook={() => void repairWhatsAppWebhook()}
+              repairingWebhook={repairingWebhook}
+            />
+            {pipelineSummaryQuery.data ? (
+              <WhatsAppPipelineFunnel summary={pipelineSummaryQuery.data} />
+            ) : null}
+          </>
         ) : (
           <Panel style={styles.syncEmptyPanel}>
             <View style={styles.disconnectedTop}>

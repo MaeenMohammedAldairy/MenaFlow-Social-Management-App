@@ -538,6 +538,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/pipeline-summary:
+    get:
+      operationId: getSocialWhatsappPipelineSummary
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: WhatsApp pipeline stage counts for the workspace (funnel strip)
+      responses:
+        "200":
+          description: Stage counts of the WhatsApp intake pipeline
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppPipelineSummary"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/meta/connect:
     post:
       operationId: postMetaConnect
@@ -3383,6 +3403,64 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/products/whatsapp-extractions/{suggestionId}/merge:
+    post:
+      operationId: mergeProductExtraction
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: Merge a duplicate suggestion into its matching catalog product
+      description: >-
+        One-tap fill-only merge: writes fields the product does not have yet
+        (empty description/category/price/availability, new aliases) and
+        appends the suggestion's source media. Never overwrites an existing
+        merchant value — corrections belong in the proposal flow. The
+        suggestion closes as accepted_update with the merge in its evidence.
+      parameters:
+        - $ref: "#/components/parameters/ProductSuggestionId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductUpdateProposalInput"
+      responses:
+        "200":
+          description: Merged, with what was filled in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductExtractionMergeResponse"
+        "400":
+          description: Invalid suggestion identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such suggestion or product in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Suggestion is no longer mergeable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "422":
+          description: No matching product to merge into
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/products/extraction-metrics:
     get:
       operationId: getProductExtractionMetrics
@@ -5996,6 +6074,13 @@ components:
         failureReason:
           type: string
           nullable: true
+        sha256:
+          type: string
+          nullable: true
+          description: >-
+            Content fingerprint of the stored object. Lets the client
+            recognize re-posted photos across albums. Null until the
+            download pipeline has hashed the object.
         accessError:
           type: string
           nullable: true
@@ -6136,6 +6221,15 @@ components:
         caption:
           type: string
           nullable: true
+        contentKey:
+          type: string
+          nullable: true
+          description: >-
+            Content identity of this message, derived server-side from its
+            stored-image fingerprints and normalized text. Messages sharing
+            a key are re-posts of one offer and are grouped together by the
+            client. Null when the message has no strong identity (no stored
+            images and fewer than three normalized words).
         mediaAvailable:
           type: boolean
         mediaGroupId:
@@ -6605,6 +6699,22 @@ components:
             Unit cost in the same currency as `price`, as a decimal string.
             Null means the merchant has not costed the product yet — distinct
             from a free product, and never treated as zero.
+        priceNorth:
+          type: string
+          nullable: true
+          description: Native الشمال price as a decimal string; null when not set.
+        currencyNorth:
+          type: string
+          nullable: true
+          description: Currency of `priceNorth` (ISO 4217 alpha-3).
+        priceSouth:
+          type: string
+          nullable: true
+          description: Native الجنوب/عدن price as a decimal string; null when not set.
+        currencySouth:
+          type: string
+          nullable: true
+          description: Currency of `priceSouth` (ISO 4217 alpha-3).
         availability:
           type: string
           enum: [unknown, in_stock, out_of_stock, preorder]
@@ -7256,6 +7366,14 @@ components:
           type: string
         phoneNumber:
           type: string
+        unlinkedAt:
+          type: ["string", "null"]
+          format: date-time
+          description: >-
+            WhatsApp. When the connection was last deliberately unlinked
+            (merchant disconnect or provider-confirmed close). Null while
+            linked, and null until the backing column exists — clients must
+            treat null as "unknown", never as a state of its own.
         authorizationStatus:
           type: string
           enum: [ready, needs_reauthorization]
@@ -7529,6 +7647,49 @@ components:
             - $ref: "#/components/schemas/SocialAccountStatus"
             - type: "null"
       required: [facebook, instagram]
+    WhatsAppPipelineSummary:
+      type: object
+      description: >-
+        Stage counts of the WhatsApp intake pipeline for one workspace,
+        rendered as the funnel strip on the sources screen so a stalled
+        stage is visible without opening each tool.
+      required:
+        - messagesReceived
+        - mediaStored
+        - mediaFailed
+        - pendingLinks
+        - suggestionsAwaitingReview
+        - draftsCreated
+        - extractionJobsOpen
+      properties:
+        messagesReceived:
+          type: integer
+          minimum: 0
+          description: Messages stored from the connected WhatsApp account.
+        mediaStored:
+          type: integer
+          minimum: 0
+          description: Media items downloaded and stored.
+        mediaFailed:
+          type: integer
+          minimum: 0
+          description: Media items whose download settled as failed.
+        pendingLinks:
+          type: integer
+          minimum: 0
+          description: Suggested message links awaiting the merchant's review.
+        suggestionsAwaitingReview:
+          type: integer
+          minimum: 0
+          description: Product extraction suggestions in review (incl. possible duplicates).
+        draftsCreated:
+          type: integer
+          minimum: 0
+          description: Suggestions already turned into catalog drafts.
+        extractionJobsOpen:
+          type: integer
+          minimum: 0
+          description: Extraction jobs not yet in a terminal state.
     MetaConnectResponse:
       type: object
       properties:
@@ -9485,6 +9646,7 @@ components:
             - missing_description
             - customer_sender
             - generated_sku
+            - missing_category
         message:
           type: string
           description: The sentence to show, written by the server.
@@ -9583,6 +9745,21 @@ components:
           type: string
         diff:
           $ref: "#/components/schemas/ProductChangeDiff"
+    ProductExtractionMergeResponse:
+      type: object
+      required: [productId, mergedFields, mediaAttached]
+      properties:
+        productId:
+          type: string
+        mergedFields:
+          type: array
+          items:
+            type: string
+          description: Fields the merge filled on the product (fill-only; nothing overwritten).
+        mediaAttached:
+          type: integer
+          minimum: 0
+          description: Source media items newly attached to the product.
     ProductChangeDecisionInput:
       type: object
       required: [decision]
@@ -9711,6 +9888,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProductChangeProposal"
+    AiProviderCooldownState:
+      type: object
+      description: >-
+        Live throttle state of one AI provider. Cooldowns are kept per
+        provider (strict plan Phase 6): one provider cooling down never
+        pauses the other, and a failure streak on it escalates only its own
+        window.
+      required: [coolingDown, remainingMs, lastReason, failureStreak]
+      properties:
+        coolingDown:
+          type: boolean
+        remainingMs:
+          type: integer
+          description: Milliseconds until the provider is attempted again.
+        lastReason:
+          type: [string, "null"]
+          description: Last failure reason recorded for this provider.
+        failureStreak:
+          type: integer
+          description: Consecutive throttle failures driving the circuit breaker.
     ProductExtractionMetrics:
       type: object
       required:
@@ -9755,6 +9952,34 @@ components:
           type: integer
         proposalsAccepted:
           type: integer
+        merges:
+          type: integer
+          description: Suggestions folded into a matched product by the one-tap merge.
+        links:
+          type: array
+          description: Link candidates updated in the window, by status.
+          items:
+            type: object
+            required: [status, total]
+            properties:
+              status:
+                type: string
+              total:
+                type: integer
+        pendingLinksNow:
+          type: integer
+          description: Link candidates still awaiting review right now.
+        providers:
+          type: object
+          description: >-
+            Per-provider AI throttle state right now, so an operator can see
+            that a cooling provider has isolated to itself while its
+            fallback keeps answering.
+          properties:
+            openai:
+              $ref: "#/components/schemas/AiProviderCooldownState"
+            gemini:
+              $ref: "#/components/schemas/AiProviderCooldownState"
         conversionRate:
           type: number
           description: Products activated over product suggestions read, 0-1.
@@ -10530,6 +10755,23 @@ components:
             Unit cost, decimal string. Null clears it. Refused when there is no
             price, because a cost with nothing to subtract it from can never
             produce a margin.
+        priceNorth:
+          type: [string, "null"]
+          description: >-
+            Native الشمال price, decimal string. Omit to leave unchanged;
+            null clears. Must travel with `currencyNorth`.
+        currencyNorth:
+          type: [string, "null"]
+          description: Currency of `priceNorth` (ISO 4217 alpha-3).
+        priceSouth:
+          type: [string, "null"]
+          description: >-
+            Native الجنوب/عدن price, decimal string. Omit to leave unchanged;
+            null clears. Must travel with `currencySouth`.
+        currencySouth:
+          type: [string, "null"]
+          description: Currency of `priceSouth` (ISO 4217 alpha-3).
+
         category:
           type: [string, "null"]
           maxLength: 120

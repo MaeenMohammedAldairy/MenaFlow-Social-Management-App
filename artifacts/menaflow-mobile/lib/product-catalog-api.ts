@@ -36,6 +36,7 @@ import {
   listProductChangeProposals,
   listProductChanges,
   proposeProductUpdate as generatedProposeProductUpdate,
+  mergeProductExtraction as generatedMergeProductExtraction,
   publishCatalogProducts as generatedPublishCatalogProducts,
   reprocessProductExtraction as generatedReprocessProductExtraction,
   restoreProductExtractionSuggestion,
@@ -77,6 +78,7 @@ import {
   type ProductPublicationRetryResponse,
   type ProductPublicationSnapshot,
   type ProductUpdateProposalResponse,
+  type ProductExtractionMergeResponse,
   type ScannedPostExtraction,
   type ScannedPostExtractionInput,
 } from "@workspace/api-client-react";
@@ -165,6 +167,10 @@ export type ProductInput = Omit<
   // the stored cost alone. Re-typed below for the same reason as the stock
   // fields, whose defaults a product save must not reset either.
   | "costPrice"
+  | "priceNorth"
+  | "currencyNorth"
+  | "priceSouth"
+  | "currencySouth"
   | "category"
   | "supplierId"
   // Server-resolved supplier provenance is read-only on the wire: a product
@@ -188,6 +194,11 @@ export type ProductInput = Omit<
   | "lowStockThreshold"
 > & {
   costPrice?: string | null;
+  priceNorth?: string | null;
+  currencyNorth?: string | null;
+  priceSouth?: string | null;
+  currencySouth?: string | null;
+
   category?: string | null;
   supplierId?: string | null;
   inventoryTracked?: boolean;
@@ -479,6 +490,16 @@ export async function proposeProductUpdate(
   productId?: string,
 ): Promise<ProductUpdateProposalResponse> {
   return generatedProposeProductUpdate(
+    suggestionId,
+    productId ? { productId } : {},
+  );
+}
+
+export async function mergeProductExtraction(
+  suggestionId: string,
+  productId?: string,
+): Promise<ProductExtractionMergeResponse> {
+  return generatedMergeProductExtraction(
     suggestionId,
     productId ? { productId } : {},
   );

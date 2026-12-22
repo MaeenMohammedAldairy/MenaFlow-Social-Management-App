@@ -835,3 +835,80 @@ test("M4-1: isOfferDetail rejects formatted phone numbers, zero/malformed amount
     );
   }
 });
+
+test("content occurrences auto-join: a re-posted offer does not spawn a competing suggestion", async () => {
+  const { computeWhatsAppContentKey } =
+    await import("./whatsapp-content-identity.ts");
+  const offerText = "قاعدة ثلاجة عمودين بسعر 4000 ريال";
+  const textKey = computeWhatsAppContentKey({ text: offerText });
+  const photoKeyA = computeWhatsAppContentKey({
+    imageSha256s: ["a".repeat(64)],
+  });
+  const photo = (id, seconds, groupId, key) =>
+    offerPart(id, seconds, {
+      ...albumPhoto,
+      mediaGroupId: groupId,
+      contentKey: key,
+      imageSha256s: [key === photoKeyA ? "a".repeat(64) : "b".repeat(64)],
+    });
+  const repostedOffer = offerPart("offer2", 3600, {
+    textBody: offerText,
+    contentKey: textKey,
+  });
+  const first = offerPart("offer", 0, {
+    textBody: offerText,
+    contentKey: textKey,
+  });
+
+  const proposals = findWhatsAppProductBundleSuggestions([
+    first,
+    photo("photo1", 30, "album-a", photoKeyA),
+    repostedOffer,
+    photo("photo2", 3630, "album-b", photoKeyA),
+  ]);
+  const firstItems = proposals.get("offer") ?? [];
+  assert.ok(
+    firstItems.some((s) => s.candidateMessageId === "photo1"),
+    "the anchor offer must keep its suggestion",
+  );
+  const annotated = firstItems.find((s) => s.candidateMessageId === "photo1");
+  assert.equal(annotated.evidence.sourceOccurrences, 2);
+  assert.equal(annotated.evidence.candidateOccurrences, 2);
+  const repostItems = proposals.get("offer2") ?? [];
+  assert.equal(
+    repostItems.some((s) => s.candidateMessageId === "photo2"),
+    false,
+    "the re-post must not compete with the anchor for the same photos",
+  );
+});
+
+test("content occurrences: same words with genuinely new photos stay reviewable", async () => {
+  const { computeWhatsAppContentKey } =
+    await import("./whatsapp-content-identity.ts");
+  const offerText = "قاعدة ثلاجة عمودين بسعر 4000 ريال";
+  const textKey = computeWhatsAppContentKey({ text: offerText });
+  const photoKeyA = computeWhatsAppContentKey({
+    imageSha256s: ["a".repeat(64)],
+  });
+  const photoKeyB = computeWhatsAppContentKey({
+    imageSha256s: ["b".repeat(64)],
+  });
+  const photo = (id, seconds, groupId, key, sha) =>
+    offerPart(id, seconds, {
+      ...albumPhoto,
+      mediaGroupId: groupId,
+      contentKey: key,
+      imageSha256s: [sha],
+    });
+  const proposals = findWhatsAppProductBundleSuggestions([
+    offerPart("offer", 0, { textBody: offerText, contentKey: textKey }),
+    photo("photo1", 30, "album-a", photoKeyA, "a".repeat(64)),
+    offerPart("offer2", 3600, { textBody: offerText, contentKey: textKey }),
+    photo("photo2", 3630, "album-b", photoKeyB, "b".repeat(64)),
+  ]);
+  const repostItems = proposals.get("offer2") ?? [];
+  assert.ok(
+    repostItems.some((s) => s.candidateMessageId === "photo2"),
+    "new photos under a repeated caption are new content and must be kept",
+  );
+});

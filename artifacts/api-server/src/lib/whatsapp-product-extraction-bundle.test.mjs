@@ -2716,3 +2716,20 @@ test("not_required media never stalls waiting_media and skipped album video coun
   assert.notEqual(job().status, "waiting_media");
   assert.equal(suggestions()[0].extractedData.album_completion, "unknown");
 });
+
+test("album media wait backs off from 1m to 2m to 5m as the wait ages", async () => {
+  const { resolveProductMediaWaitIntervalMs } =
+    await import("./whatsapp-product-extraction.ts");
+  const minute = 60_000;
+  assert.equal(resolveProductMediaWaitIntervalMs(0), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(minute), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(2 * minute - 1), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(2 * minute), 2 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(5 * minute), 2 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(6 * minute), 5 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(60 * minute), 5 * minute);
+  // A job whose clock read wrong still gets the queue-pace interval, never a
+  // negative or infinite wait.
+  assert.equal(resolveProductMediaWaitIntervalMs(-1), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(Number.NaN), minute);
+});

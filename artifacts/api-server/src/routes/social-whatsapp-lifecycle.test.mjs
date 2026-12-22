@@ -85,6 +85,11 @@ async function loadSocialRouter() {
         phoneNumber: "phone_number",
       };
       export const menaWhatsAppGroups = {};
+      export const menaWhatsAppLinkCandidates = {};
+      export const menaWhatsAppMessageMedia = {};
+      export const menaWhatsAppMessages = {};
+      export const productExtractionSuggestions = {};
+      export const whatsappProductExtractionJobs = {};
       export const menaWhatsAppGroupJids = {};
       export const menaWhatsAppGroupSelections = {};
       export const workspaceMembers = {
