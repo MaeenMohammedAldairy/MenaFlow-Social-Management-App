@@ -58,7 +58,13 @@ import {
 } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
 import { randomUUID } from "expo-crypto";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAuth } from "@clerk/expo";
 import {
   getCountries,
@@ -307,6 +313,18 @@ function SourcesContent({
   const [whatsappInput, setWhatsappInput] =
     useState<WhatsAppPairingInput | null>(null);
   const whatsappConnectInFlight = useRef(false);
+  // Bumped whenever the pairing poll settles the flow (connected) or the user
+  // cancels, so a late-resolving submit — e.g. the modal's code-expiry
+  // auto-refresh racing a successful pairing — cannot resurrect the modal
+  // over the success screen or surface a spurious error there.
+  const whatsappPairingSessionRef = useRef(0);
+  const setWhatsAppPairingInputFromPoll = useCallback(
+    (action: Parameters<typeof setWhatsappInput>[0]) => {
+      whatsappPairingSessionRef.current += 1;
+      setWhatsappInput(action);
+    },
+    [],
+  );
   const [whatsappPhoneCountry, setWhatsappPhoneCountry] = useState<CountryCode>(
     deviceCountry ?? "SA",
   );
@@ -323,7 +341,7 @@ function SourcesContent({
     pollingRestart: whatsappPollingRestart,
     userId,
     includeWhatsApp,
-    setInput: setWhatsappInput,
+    setInput: setWhatsAppPairingInputFromPoll,
     setTimedOut: setWhatsappPairingTimedOut,
     setError: setWhatsappError,
     setSetupInitialized: setWhatsappSetupInitialized,
@@ -843,6 +861,7 @@ function SourcesContent({
     )
       return;
 
+    const sessionAtStart = whatsappPairingSessionRef.current;
     const parsedPhoneNumber = parseWhatsAppPhoneNumber(
       whatsappInput.phoneNumber,
       whatsappPhoneCountry,
@@ -891,6 +910,16 @@ function SourcesContent({
         return;
       }
 
+      if (whatsappPairingSessionRef.current !== sessionAtStart) {
+        // The poll already completed the pairing (or the user cancelled)
+        // while this request was in flight; do not reopen the modal with a
+        // fresh code over the settled outcome.
+        await queryClient.invalidateQueries({
+          queryKey: getGetSocialConnectionsQueryKey(),
+        });
+        return;
+      }
+
       setWhatsappInput({
         phoneNumber: pairing.phoneNumber,
         instanceName: pairing.instanceName,
@@ -900,6 +929,12 @@ function SourcesContent({
       });
       setWhatsappPollingRestart((current) => current + 1);
     } catch (err: unknown) {
+      if (whatsappPairingSessionRef.current !== sessionAtStart) {
+        // Pairing already settled (connected/cancelled) while this request
+        // was in flight; its late error (e.g. "already linked" from a
+        // code-expiry auto-refresh) must not surface over the outcome.
+        return;
+      }
       const status =
         err && typeof err === "object" && "status" in err
           ? err.status
@@ -963,10 +998,13 @@ function SourcesContent({
     // otherwise the connection row stays `connecting` and the Evolution
     // pairing session keeps running after the user walks away.
     if (!whatsappInput?.pairingCode && !whatsappInput?.qrCodeBase64) {
+      whatsappPairingSessionRef.current += 1;
       setWhatsappInput(null);
       return;
     }
     if (busySources.whatsapp || whatsappConnectInFlight.current) return;
+
+    whatsappPairingSessionRef.current += 1;
 
     whatsappConnectInFlight.current = true;
     setSourceBusy("whatsapp", true);
