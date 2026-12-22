@@ -728,7 +728,16 @@ router.post(
     let pairingResponse: unknown = null;
     let pairingCode: string | null = null;
     let pairingQrBase64: string | null = null;
-    for (let attempt = 0; attempt < 3 && !pairingCode; attempt += 1) {
+    // Evolution may return only a QR image when WhatsApp withholds the
+    // numeric pairing code. The API contract promises at least one of the
+    // two, so accept either instead of failing the whole pairing — and stop
+    // retrying as soon as either one arrives, because every extra connect
+    // request rotates the code in WhatsApp and invalidates the previous one.
+    for (
+      let attempt = 0;
+      attempt < 3 && !pairingCode && !pairingQrBase64;
+      attempt += 1
+    ) {
       if (attempt > 0) {
         await new Promise((resolve) => {
           setTimeout(resolve, 1_000);
@@ -756,7 +765,7 @@ router.post(
       pairingCode = pairingCodeFrom(pairingResponse);
       pairingQrBase64 = pairingQrBase64From(pairingResponse);
     }
-    if (!pairingCode) {
+    if (!pairingCode && !pairingQrBase64) {
       const responseBody = asRecord(pairingResponse);
       logger.error(
         {
@@ -767,7 +776,7 @@ router.post(
               ? responseBody.count
               : undefined,
         },
-        "Evolution API did not return a WhatsApp pairing code",
+        "Evolution API did not return a WhatsApp pairing code or QR code",
       );
       throw new EvolutionApiError(
         422,
@@ -800,6 +809,7 @@ router.post(
       instanceName,
       phoneNumber,
       pairingCode,
+      ...(pairingQrBase64 ? { qrCodeBase64: pairingQrBase64 } : {}),
       state: "connecting",
     });
       },

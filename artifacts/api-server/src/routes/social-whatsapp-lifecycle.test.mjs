@@ -20,6 +20,8 @@ async function loadSocialRouter() {
     evolutionRequests: [],
     connectionStates: {},
     allocationAllowed: true,
+    pairingCode: "1234-5678",
+    pairingQrBase64: null,
   };
   globalThis.__socialWaTest = { routes, state };
 
@@ -146,8 +148,8 @@ async function loadSocialRouter() {
       };
     `,
     "../lib/whatsapp-pairing": `
-      export const pairingCodeFrom = () => "1234-5678";
-      export const pairingQrBase64From = () => null;
+      export const pairingCodeFrom = () => globalThis.__socialWaTest.state.pairingCode;
+      export const pairingQrBase64From = () => globalThis.__socialWaTest.state.pairingQrBase64;
     `,
     "../lib/subscriptions": `
       export const canConnectChannel = async () => ({ allowed: true });
@@ -309,6 +311,47 @@ test("POST /social/whatsapp/connect does not delete a legacy instance when chann
     false,
     "legacy Evolution instance must not be deleted when quota denies connect",
   );
+});
+
+test("POST /social/whatsapp/connect returns qrCodeBase64 alongside the pairing code", async () => {
+  const { routes, state } = await loadSocialRouter();
+  const route = findRoute(routes, "POST", "/social/whatsapp/connect");
+
+  state.pairingCode = "1234-5678";
+  state.pairingQrBase64 = "aGVsbG8td29ybGQ=";
+  state.selectQueue.push(
+    [], // existingConnection for ws-b
+    [], // phoneOwners
+  );
+
+  const res = makeRes();
+  await route.handlers.at(-1)({ body: { phoneNumber: "+967777187184" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.state, "connecting");
+  assert.equal(res.body.pairingCode, "1234-5678");
+  assert.equal(res.body.qrCodeBase64, "aGVsbG8td29ybGQ=");
+});
+
+test("POST /social/whatsapp/connect accepts a QR-only pairing response", async () => {
+  const { routes, state } = await loadSocialRouter();
+  const route = findRoute(routes, "POST", "/social/whatsapp/connect");
+
+  // WhatsApp sometimes withholds the numeric code and returns only the QR
+  // image. The contract promises at least one of the two, so a QR-only
+  // response must succeed instead of failing with 422.
+  state.pairingCode = null;
+  state.pairingQrBase64 = "aGVsbG8td29ybGQ=";
+  state.selectQueue.push(
+    [], // existingConnection for ws-b
+    [], // phoneOwners
+  );
+
+  const res = makeRes();
+  await route.handlers.at(-1)({ body: { phoneNumber: "+967777187184" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.state, "connecting");
+  assert.equal(res.body.pairingCode, null);
+  assert.equal(res.body.qrCodeBase64, "aGVsbG8td29ybGQ=");
 });
 
 test("DELETE /social/whatsapp takes phone->workspace locks and keeps a shared Evolution instance alive", async () => {

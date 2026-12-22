@@ -242,6 +242,18 @@ export function WhatsAppPairingModal({
                     </Pressable>
                   </View>
                 ) : null}
+                {input.pairingCode ? (
+                  <Text
+                    style={[
+                      styles.dialogDescription,
+                      { color: colors.warning },
+                    ]}
+                  >
+                    {
+                      "تنبيه: رمز الربط صالح لمدة قصيرة فقط. أدخل في واتساب الرقم نفسه الظاهر أدناه ثم الصق الرمز فورًا — وأي رمز جديد تطلبه لاحقًا يُبطل هذا الرمز."
+                    }
+                  </Text>
+                ) : null}
                 <Text
                   style={[
                     styles.pairingPhoneNumber,
