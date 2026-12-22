@@ -1048,6 +1048,17 @@ paths:
                 - dismissed
           style: form
           explode: true
+        - name: price
+          in: query
+          required: false
+          description: >-
+            Restrict the page by price presence. `missing` lists only
+            suggestions whose stored extraction carries no price — the
+            fixable backlog where the offer was read but its number was not.
+            Omit it (or pass `any`) for every row.
+          schema:
+            type: string
+            enum: [any, missing, present]
         - name: senderRole
           in: query
           required: false
@@ -10539,6 +10550,12 @@ components:
         pendingProductReview:
           type: integer
           description: Awaiting a decision and holding a product — the badge number
+        pendingProductReviewMissingPrice:
+          type: integer
+          description: >-
+            Of the pending product reviews, how many carry no extracted price.
+            The offer was read but its number was not, often because the price
+            sat in a photo that had not been stored when the reading ran.
         draftCreated:
           type: integer
         possibleDuplicate:
@@ -10559,6 +10576,7 @@ components:
         - notProduct
         - pendingReview
         - pendingProductReview
+        - pendingProductReviewMissingPrice
         - draftCreated
         - possibleDuplicate
         - updateProposed

@@ -356,6 +356,7 @@ export const emptyProductExtractionSuggestionCounts: ProductExtractionSuggestion
     notProduct: 0,
     pendingReview: 0,
     pendingProductReview: 0,
+    pendingProductReviewMissingPrice: 0,
     draftCreated: 0,
     possibleDuplicate: 0,
     updateProposed: 0,

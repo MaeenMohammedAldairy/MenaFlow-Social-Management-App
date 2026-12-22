@@ -702,6 +702,7 @@ export const GetWhatsAppProductExtractionsQueryParams = zod.object({
   "sourceMessageId": zod.string().min(getWhatsAppProductExtractionsQuerySourceMessageIdMin).optional().describe('Restrict suggestions to a source message or its current confirmed group and include its job status.'),
   "classification": zod.enum(['product', 'not_product']).optional().describe('Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work.'),
   "status": zod.array(zod.enum(['review', 'draft_created', 'possible_duplicate', 'update_proposed', 'accepted_update', 'rejected_update', 'superseded', 'dismissed'])).optional().describe('Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for non-dismissed statuses. Request `dismissed` explicitly to recover dismissed suggestions.'),
+  "price": zod.enum(['any', 'missing', 'present']).optional().describe('Restrict the page by price presence. `missing` lists only suggestions whose stored extraction carries no price — the fixable backlog where the offer was read but its number was not. Omit it (or pass `any`) for every row.'),
   "senderRole": zod.enum(['merchant', 'customer', 'unknown']).optional().describe('Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role.'),
   "limit": zod.coerce.number().int().min(getWhatsAppProductExtractionsQueryLimitMin).max(getWhatsAppProductExtractionsQueryLimitMax).default(getWhatsAppProductExtractionsQueryLimitDefault).describe('Page size, clamped to 1-50. Out of range values are clamped, not rejected.'),
   "offset": zod.coerce.number().int().min(getWhatsAppProductExtractionsQueryOffsetMin).max(getWhatsAppProductExtractionsQueryOffsetMax).default(getWhatsAppProductExtractionsQueryOffsetDefault).describe('Rows to skip, clamped to 0-10000.')
@@ -923,6 +924,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "notProduct": zod.number().int().describe('Suggestions the model read as not a product'),
   "pendingReview": zod.number().int().describe('Awaiting a decision, of either classification'),
   "pendingProductReview": zod.number().int().describe('Awaiting a decision and holding a product — the badge number'),
+  "pendingProductReviewMissingPrice": zod.number().int().describe('Of the pending product reviews, how many carry no extracted price. The offer was read but its number was not, often because the price sat in a photo that had not been stored when the reading ran.'),
   "draftCreated": zod.number().int(),
   "possibleDuplicate": zod.number().int(),
   "updateProposed": zod.number().int().describe('Suggestions waiting on the merchant to accept or reject a change to an existing product'),

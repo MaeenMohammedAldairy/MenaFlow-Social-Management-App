@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  missingPriceHint,
   productExtractionFactLines,
   productExtractionReprocessNotice,
   productExtractionVariants,
@@ -170,4 +171,27 @@ test("compare matching written SKU and name across sources without merging or tr
   assert.deepEqual(result.get("b"), ["a: 10000 ريال"]);
   assert.equal(result.has("d"), false);
   assert.equal(result.has("x"), false);
+});
+
+test("a missing price explains itself, and points at unread photos when they exist", () => {
+  // A price was extracted: nothing to explain.
+  assert.equal(missingPriceHint({ priceLabel: "2,750 ريال" }), null);
+  assert.equal(missingPriceHint({ price: "2750" }), null);
+  // No price, and photos went unread: the number may not have been seen yet.
+  assert.match(
+    missingPriceHint({
+      priceLabel: null,
+      vision_images: { sent: 4, stored: 4, used: 2, unread: 2 },
+    }),
+    /لم تُقرأ بعد/,
+  );
+  // No price and everything was read: it was never written.
+  assert.equal(
+    missingPriceHint({ priceLabel: null, vision_images: { used: 3, unread: 0 } }),
+    "السعر غير مستخرج من هذه الرسالة.",
+  );
+  assert.equal(
+    missingPriceHint({ price: null }),
+    "السعر غير مستخرج من هذه الرسالة.",
+  );
 });

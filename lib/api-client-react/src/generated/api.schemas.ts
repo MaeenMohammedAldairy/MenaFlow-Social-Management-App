@@ -4327,6 +4327,8 @@ export interface ProductExtractionSuggestionCounts {
   pendingReview: number;
   /** Awaiting a decision and holding a product — the badge number */
   pendingProductReview: number;
+  /** Of the pending product reviews, how many carry no extracted price. The offer was read but its number was not, often because the price sat in a photo that had not been stored when the reading ran. */
+  pendingProductReviewMissingPrice: number;
   draftCreated: number;
   possibleDuplicate: number;
   /** Suggestions waiting on the merchant to accept or reject a change to an existing product */
@@ -5126,6 +5128,8 @@ export type GetWhatsAppProductExtractionsParams = {
   classification?: GetWhatsAppProductExtractionsClassification;
   /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for non-dismissed statuses. Request `dismissed` explicitly to recover dismissed suggestions. */
   status?: GetWhatsAppProductExtractionsStatusItem[];
+  /** Restrict the page by price presence. `missing` lists only suggestions whose stored extraction carries no price — the fixable backlog where the offer was read but its number was not. Omit it (or pass `any`) for every row. */
+  price?: GetWhatsAppProductExtractionsPrice;
   /** Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role. */
   senderRole?: GetWhatsAppProductExtractionsSenderRole;
   /**
@@ -5171,6 +5175,15 @@ export const GetWhatsAppProductExtractionsSenderRole = {
   merchant: 'merchant',
   customer: 'customer',
   unknown: 'unknown',
+} as const;
+
+export type GetWhatsAppProductExtractionsPrice = typeof GetWhatsAppProductExtractionsPrice[keyof typeof GetWhatsAppProductExtractionsPrice];
+
+
+export const GetWhatsAppProductExtractionsPrice = {
+  any: 'any',
+  missing: 'missing',
+  present: 'present',
 } as const;
 
 export type GetPostsParams = {

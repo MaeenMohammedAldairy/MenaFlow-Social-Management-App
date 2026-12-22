@@ -330,6 +330,7 @@ function ProductCatalogContent({
   const [senderRoleFilter, setSenderRoleFilter] = useState<
     "all" | "merchant" | "customer" | "unknown"
   >("all");
+  const [missingPriceOnly, setMissingPriceOnly] = useState(false);
   const [selectedSuggestionIds, setSelectedSuggestionIds] = useState<
     Set<string>
   >(new Set());
@@ -344,7 +345,7 @@ function ProductCatalogContent({
     setExpandedReviewId(null);
     setReviewSelectionMode(false);
     setSelectedSuggestionIds(new Set());
-  }, [extractionFilter, senderRoleFilter]);
+  }, [extractionFilter, senderRoleFilter, missingPriceOnly]);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const saveWorkspaceCountry = useMutation({
     mutationFn: (country: CountryCode) =>
@@ -379,6 +380,7 @@ function ProductCatalogContent({
     userId ?? "local",
     extractionFilter,
     senderRoleFilter,
+    missingPriceOnly ? "missing-price" : "any-price",
     activeWorkspaceId,
   ] as const;
   const catalog = useQuery({
@@ -417,6 +419,7 @@ function ProductCatalogContent({
       getWhatsAppProductExtractions({
         ...extractionFilterDefinition.query,
         ...(senderRoleFilter !== "all" ? { senderRole: senderRoleFilter } : {}),
+        ...(missingPriceOnly ? { price: "missing" as const } : {}),
         limit: PRODUCT_EXTRACTION_PAGE_SIZE,
         offset: pageParam,
       }),
@@ -1882,6 +1885,34 @@ function ProductCatalogContent({
                   color={colors.primary}
                 />
               </Pressable>
+              {(badgeCounts?.pendingProductReviewMissingPrice ?? 0) > 0 ||
+              missingPriceOnly ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: missingPriceOnly }}
+                  style={styles.disclosureAction}
+                  onPress={() => {
+                    setMissingPriceOnly((on) => !on);
+                    setSelectedSuggestionIds(new Set());
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.link,
+                      {
+                        color: missingPriceOnly
+                          ? colors.primary
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
+                    بلا سعر
+                    {(badgeCounts?.pendingProductReviewMissingPrice ?? 0) > 0
+                      ? ` (${badgeCounts?.pendingProductReviewMissingPrice})`
+                      : ""}
+                  </Text>
+                </Pressable>
+              ) : null}
               {extractionSuggestions.length > 0 &&
               extractionFilter !== "updates" &&
               extractionFilter !== "dismissed" ? (

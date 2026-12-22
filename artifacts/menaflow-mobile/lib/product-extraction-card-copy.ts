@@ -25,6 +25,7 @@ export type ProductExtractionVisionCounts = {
   used?: number;
   folded?: number;
   pending?: number;
+  unread?: number;
 };
 
 /**
@@ -44,6 +45,36 @@ export function productExtractionVisionLine(
     return total === 1 ? "قُرئت الصورة مع النص." : `قُرئت ${total} من ${total} صور مع النص.`;
   }
   return `قُرئت ${used} من ${total} صورة — قد تنقص معلومة مكتوبة في الباقي.`;
+}
+
+/**
+ * Why the price line says «غير مستخرج», in one line under it — or `null` when
+ * a price was extracted and there is nothing to explain.
+ *
+ * The two cases lead to different fixes, so they must not read the same: a
+ * price missing while photos went unread may simply not have been seen yet,
+ * and a re-extraction after those photos land can find it; a price missing
+ * from a fully read message was never written, and only the merchant's own
+ * typing will supply it.
+ */
+export function missingPriceHint(extractedData: {
+  priceLabel?: string | null;
+  price?: string | number | null;
+  vision_images?: ProductExtractionVisionCounts | null;
+}): string | null {
+  const hasPrice =
+    (typeof extractedData.priceLabel === "string" &&
+      extractedData.priceLabel.trim().length > 0) ||
+    (typeof extractedData.price === "string" &&
+      extractedData.price.trim().length > 0) ||
+    (typeof extractedData.price === "number" &&
+      Number.isFinite(extractedData.price) &&
+      extractedData.price > 0);
+  if (hasPrice) return null;
+  if ((extractedData.vision_images?.unread ?? 0) > 0) {
+    return "السعر غير مستخرج. قد يكون في الصور التي لم تُقرأ بعد — أعد الاستخراج بعد اكتمال الصور.";
+  }
+  return "السعر غير مستخرج من هذه الرسالة.";
 }
 
 /** One size of an advertisement that lists several, as the card shows it. */

@@ -38,6 +38,7 @@ import {
 } from "@/lib/product-review-editor-price";
 import { productReviewFieldSource } from "@/lib/product-review-field-source";
 import {
+  missingPriceHint,
   productExtractionFactLines,
   productExtractionVariants,
   productExtractionVisionLine,
@@ -616,6 +617,7 @@ export function ProductExtractionCard({
   // One price format, written by the server: the same string the catalog card
   // and the published text show.
   const formattedPrice = suggestion.extractedData.priceLabel ?? null;
+  const priceHint = missingPriceHint(suggestion.extractedData);
   const variants = productExtractionVariants(suggestion.extractedData);
   const hasSizes = variants.length > 1;
   // Why this row is waiting, in the server's words. A blocking reason is an
@@ -1547,6 +1549,13 @@ export function ProductExtractionCard({
                     <Text style={[styles.evidence, { color: colors.foreground }]}>
                       {label}: {value}
                     </Text>
+                    {key === "price" && priceHint ? (
+                      <Text
+                        style={[styles.evidence, { color: colors.mutedForeground }]}
+                      >
+                        {priceHint}
+                      </Text>
+                    ) : null}
                     {key && suggestion.evidence[key] ? (
                       <Text
                         style={[styles.evidence, { color: colors.mutedForeground }]}

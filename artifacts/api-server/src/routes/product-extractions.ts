@@ -246,10 +246,16 @@ router.get(
       eq(productExtractionSuggestions.workspaceId, workspaceId),
       ne(productExtractionSuggestions.status, "dismissed"),
     );
+    // The same presence test as `suggestionHasPrice` in the list policy,
+    // applied inside SQL so the missing-price count and the `price=missing`
+    // filter cannot disagree with the rows they describe.
+    const hasPriceExpr = () =>
+      sql<boolean>`coalesce(btrim(${productExtractionSuggestions.extractedData}->>'price'), '') <> ''`;
     const countRows = await db
       .select({
         classification: productExtractionSuggestions.classification,
         status: productExtractionSuggestions.status,
+        hasPrice: hasPriceExpr(),
         total: sql<number>`count(*)::int`,
       })
       .from(productExtractionSuggestions)
@@ -257,6 +263,7 @@ router.get(
       .groupBy(
         productExtractionSuggestions.classification,
         productExtractionSuggestions.status,
+        hasPriceExpr(),
       );
     const suggestionCounts = summarizeProductExtractionSuggestions(countRows);
     const senderRoleFilter =
@@ -313,6 +320,11 @@ router.get(
       ...(senderRoleFilter
         ? [eq(productExtractionSuggestions.senderRole, senderRoleFilter)]
         : []),
+      ...(listQuery.pricePresence === "missing"
+        ? [sql`not (${hasPriceExpr()})`]
+        : listQuery.pricePresence === "present"
+          ? [hasPriceExpr()]
+          : []),
     );
     const suggestions = await db
       .select()
@@ -324,6 +336,7 @@ router.get(
     const unfiltered =
       listQuery.classification === null &&
       listQuery.statuses.length === 0 &&
+      listQuery.pricePresence === "any" &&
       senderRoleFilter === null &&
       !sourceMessageId;
     const total = unfiltered
