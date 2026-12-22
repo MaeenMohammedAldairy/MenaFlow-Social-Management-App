@@ -420,7 +420,7 @@ export const getSocialWhatsappPipelineSummaryResponseExtractionJobsOpenMin = 0;
 
 
 export const GetSocialWhatsappPipelineSummaryResponse = zod.object({
-  "messagesReceived": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMessagesReceivedMin).describe('Messages stored from the connected WhatsApp account.'),
+  "messagesReceived": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMessagesReceivedMin).describe('Messages stored from selected WhatsApp groups (sub-groups of a selected parent included).'),
   "mediaStored": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMediaStoredMin).describe('Media items downloaded and stored.'),
   "mediaFailed": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMediaFailedMin).describe('Media items whose download settled as failed.'),
   "pendingLinks": zod.number().int().min(getSocialWhatsappPipelineSummaryResponsePendingLinksMin).describe('Suggested message links awaiting the merchant\'s review.'),

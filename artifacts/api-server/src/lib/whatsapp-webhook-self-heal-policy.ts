@@ -22,7 +22,20 @@ export const WHATSAPP_WEBHOOK_REJECTED_SECRET_EVENT =
 export const DEFAULT_SELF_HEAL_PROBE_WINDOW_MS = 15 * 60_000;
 export const DEFAULT_SELF_HEAL_VERIFY_WINDOW_MS = 15 * 60_000;
 export const DEFAULT_SELF_HEAL_RECONFIGURE_COOLDOWN_MS = 30 * 60_000;
-export const SELF_HEAL_ADVISORY_LOCK_KEY = "menaflow:whatsapp-webhook-self-heal";
+/**
+ * Silence is the failure the rejection signals cannot see: a Baileys session
+ * that died emits nothing at all, so no `REJECTED_SECRET` row is ever written
+ * and the inbox stays dead while the connection row still says `connected`
+ * (its status only changes on events arriving through the same dead webhook).
+ * A connected instance with no accepted event for longer than this is treated
+ * as a repair target: sweep zombie instances competing for the same WhatsApp
+ * account, reconnect the session, and re-set the webhook. The repair cooldown
+ * is separate and longer, so a merely quiet instance is not hammered.
+ */
+export const DEFAULT_SELF_HEAL_SILENCE_MS = 6 * 60 * 60_000;
+export const DEFAULT_SELF_HEAL_SILENCE_COOLDOWN_MS = 6 * 60 * 60_000;
+export const SELF_HEAL_ADVISORY_LOCK_KEY =
+  "menaflow:whatsapp-webhook-self-heal";
 
 /** One inbound diagnostics row, stripped down to what decisions need. */
 export type InboundEventRow = {
@@ -36,6 +49,13 @@ export type WhatsAppActiveConnection = {
   workspaceId: string;
   instanceName: string;
   phoneNumber: string | null;
+  /**
+   * When this row last entered `connected`. Silence is measured from the
+   * later of this and the last accepted event, so a freshly paired instance
+   * gets a full threshold of grace before it can be called silent. Optional
+   * because older probe builders (support endpoint, tests) predate it.
+   */
+  connectedAt?: Date | null;
 };
 
 export type WhatsAppInboundProbe = {
@@ -45,11 +65,18 @@ export type WhatsAppInboundProbe = {
   lastRejectedAt: Date | null;
   lastAcceptedAt: Date | null;
   activeConnections: WhatsAppActiveConnection[];
+  /**
+   * Last accepted (`PROCESSED`) event per active instance, measured outside
+   * the probe window. Absent means "not measured" and disables silence
+   * detection for that probe instead of guessing.
+   */
+  lastProcessedAtByInstance?: Record<string, Date | null>;
 };
 
 export type RepairReason =
   | "UNKNOWN_INSTANCE"
   | "REJECTED_SECRET"
+  | "SILENCE_DETECTED"
   | "CONFIG_INVALID_NO_RECONFIGURE"
   | "RECONFIGURE_COOLDOWN"
   | "RECOVERED"
@@ -57,16 +84,22 @@ export type RepairReason =
   | "NO_SIGNAL";
 
 export type RepairAction =
-  | "none"
-  | "sweep"
-  | "reconfigure"
-  | "sweep_and_reconfigure";
+  "none" | "sweep" | "reconfigure" | "sweep_and_reconfigure";
 
 export type WhatsAppRepairPlan = {
   action: RepairAction;
   reasons: RepairReason[];
   needsSweep: boolean;
   needsReconfigure: boolean;
+  /**
+   * Attempt an Evolution `instance/connect` for each silent instance whose
+   * session is not already open. Optional so literal plans built by callers
+   * that predate silence detection (the support endpoint) stay valid; the
+   * policy below always sets it explicitly.
+   */
+  needsReconnect?: boolean;
+  /** Instances judged silent by this plan, ready for the repair layer. */
+  silentInstanceNames?: string[];
 };
 
 function finite(value: number | null | undefined, fallback: number): number {
@@ -87,6 +120,10 @@ export function planWhatsAppWebhookRepair(input: {
   configurationValid: boolean;
   lastReconfigureAt: number | null;
   cooldownMs?: number;
+  silenceThresholdMs?: number;
+  silenceCooldownMs?: number;
+  /** Per-instance last-repair timestamps (epoch ms); wins over the scalar. */
+  lastRepairAtByInstance?: Readonly<Record<string, number | null>>;
 }): WhatsAppRepairPlan {
   const now = finite(input.now, Date.now());
   const cooldownMs = Math.max(
@@ -99,24 +136,61 @@ export function planWhatsAppWebhookRepair(input: {
     reasons,
     needsSweep: false,
     needsReconfigure: false,
+    needsReconnect: false,
+    silentInstanceNames: [],
   });
 
   if (probe.activeConnections.length === 0) {
     return none(["NO_ACTIVE_CONNECTION"]);
   }
 
-  const needsSweep = probe.unknownInstanceNames.length > 0;
+  let needsSweep = probe.unknownInstanceNames.length > 0;
   const hasRejection = probe.rejectedSecretCount > 0;
   const rejectedAt = probe.lastRejectedAt?.getTime() ?? null;
   const acceptedAt = probe.lastAcceptedAt?.getTime() ?? null;
+
+  // Silence: measured per instance, outside the probe window. An instance is
+  // only eligible when the probe actually measured it (it has an entry, even
+  // a null one); the clock starts at the later of last accepted event and
+  // (re)connection, so a fresh pairing is never condemned for being new.
+  const silenceThresholdMs = Math.max(
+    60_000,
+    finite(input.silenceThresholdMs, DEFAULT_SELF_HEAL_SILENCE_MS),
+  );
+  const processedByInstance = probe.lastProcessedAtByInstance ?? {};
+  const silentConnections = probe.activeConnections.filter((connection) => {
+    if (
+      !Object.prototype.hasOwnProperty.call(
+        processedByInstance,
+        connection.instanceName,
+      )
+    ) {
+      return false;
+    }
+    const lastProcessed =
+      processedByInstance[connection.instanceName]?.getTime() ?? null;
+    const connectedAt = connection.connectedAt?.getTime() ?? null;
+    const reference = Math.max(
+      lastProcessed ?? Number.NEGATIVE_INFINITY,
+      connectedAt ?? Number.NEGATIVE_INFINITY,
+    );
+    return now - reference > silenceThresholdMs;
+  });
+  const silentInstanceNames = silentConnections.map(
+    (connection) => connection.instanceName,
+  );
+
   const recovered =
     !needsSweep &&
     rejectedAt !== null &&
     acceptedAt !== null &&
-    acceptedAt > rejectedAt;
+    acceptedAt > rejectedAt &&
+    silentConnections.length === 0;
 
   if (recovered) return none(["RECOVERED"]);
-  if (!needsSweep && !hasRejection) return none(["NO_SIGNAL"]);
+  if (!needsSweep && !hasRejection && silentConnections.length === 0) {
+    return none(["NO_SIGNAL"]);
+  }
 
   const reasons: RepairReason[] = [];
   if (needsSweep) reasons.push("UNKNOWN_INSTANCE");
@@ -136,7 +210,37 @@ export function planWhatsAppWebhookRepair(input: {
     }
   }
 
-  if (!needsSweep && !needsReconfigure) return none(reasons);
+  let needsReconnect = false;
+  if (silentConnections.length > 0) {
+    reasons.push("SILENCE_DETECTED");
+    const silenceCooldownMs = Math.max(
+      1_000,
+      finite(input.silenceCooldownMs, DEFAULT_SELF_HEAL_SILENCE_COOLDOWN_MS),
+    );
+    const repairable = silentConnections.filter((connection) => {
+      const perInstance =
+        input.lastRepairAtByInstance?.[connection.instanceName];
+      const lastRepair = perInstance ?? input.lastReconfigureAt ?? null;
+      return (
+        lastRepair === null || now - finite(lastRepair, 0) >= silenceCooldownMs
+      );
+    });
+    if (!input.configurationValid) {
+      reasons.push("CONFIG_INVALID_NO_RECONFIGURE");
+    } else if (repairable.length === 0) {
+      reasons.push("RECONFIGURE_COOLDOWN");
+    } else {
+      // A dead session is repaired as a set: sweep zombie instances that may
+      // be competing for the same WhatsApp account, reconnect this session,
+      // then re-set its webhook. Reconnecting an already-open session is the
+      // repair layer's call to skip — it checks Evolution's own state first.
+      needsReconnect = true;
+      needsSweep = true;
+      needsReconfigure = true;
+    }
+  }
+
+  if (!needsSweep && !needsReconfigure && !needsReconnect) return none(reasons);
 
   return {
     action:
@@ -148,6 +252,8 @@ export function planWhatsAppWebhookRepair(input: {
     reasons,
     needsSweep,
     needsReconfigure,
+    needsReconnect,
+    silentInstanceNames,
   };
 }
 
@@ -255,6 +361,8 @@ export type RepairResult = {
   repairStartedAt: Date | null;
   deletedInstanceNames: string[];
   reconfiguredInstanceNames: string[];
+  /** Instances whose session reconnect was issued. Optional for older stubs. */
+  reconnectedInstanceNames?: string[];
 };
 
 export type PendingVerification = {
@@ -277,6 +385,9 @@ export type SelfHealCycleDeps = {
   lastReconfigureAt: Map<string, number>;
   cooldownMs: number;
   verifyWindowMs: number;
+  /** Silence detection knobs; fall back to policy defaults when omitted. */
+  silenceThresholdMs?: number;
+  silenceCooldownMs?: number;
   logger: SelfHealLogger;
 };
 
@@ -361,11 +472,20 @@ export async function executeSelfHealCycle(
     configurationValid: configuration.valid,
     lastReconfigureAt: lastReconfigure === 0 ? null : lastReconfigure,
     cooldownMs: deps.cooldownMs,
+    silenceThresholdMs: deps.silenceThresholdMs,
+    silenceCooldownMs: deps.silenceCooldownMs,
+    lastRepairAtByInstance: Object.fromEntries(
+      probe.activeConnections.map((connection) => [
+        connection.instanceName,
+        deps.lastReconfigureAt.get(connection.instanceName) ?? null,
+      ]),
+    ),
   });
 
   if (
     !configuration.valid &&
     (plan.reasons.includes("REJECTED_SECRET") ||
+      plan.reasons.includes("SILENCE_DETECTED") ||
       plan.reasons.includes("CONFIG_INVALID_NO_RECONFIGURE"))
   ) {
     deps.logger.warn(
@@ -375,7 +495,10 @@ export async function executeSelfHealCycle(
   }
 
   if (plan.action === "none") {
-    deps.logger.debug({ reasons: plan.reasons }, "WHATSAPP_SELF_HEAL_NO_ACTION");
+    deps.logger.debug(
+      { reasons: plan.reasons },
+      "WHATSAPP_SELF_HEAL_NO_ACTION",
+    );
     return {
       action: "none",
       reasons: plan.reasons,
@@ -398,6 +521,13 @@ export async function executeSelfHealCycle(
   if (plan.needsReconfigure) {
     for (const connection of probe.activeConnections) {
       deps.lastReconfigureAt.set(connection.instanceName, deps.now.getTime());
+    }
+  }
+  if (plan.needsReconnect) {
+    // Silence repairs are rate-limited per instance by this same map; stamp
+    // the silent ones even when a reconfigure was not part of the plan.
+    for (const instanceName of plan.silentInstanceNames ?? []) {
+      deps.lastReconfigureAt.set(instanceName, deps.now.getTime());
     }
   }
   if (repair.repairStartedAt) {

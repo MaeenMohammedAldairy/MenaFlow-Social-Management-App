@@ -195,3 +195,37 @@ test("advisory lock lets only one cycle run at a time", async () => {
   assert.equal(second.acquired, false);
   assert.equal(runs, 1);
 });
+
+test("a silent connected instance triggers one repair, then cooldown suppresses the next", async () => {
+  const harness = deps({
+    probeHealth: async () =>
+      probe({
+        activeConnections: [
+          {
+            workspaceId: "ws-1",
+            instanceName: "menaflow-active",
+            phoneNumber: null,
+            connectedAt: new Date("2026-11-24T10:00:00Z"),
+          },
+        ],
+        lastProcessedAtByInstance: {
+          "menaflow-active": new Date("2026-11-25T02:00:00Z"),
+        },
+      }),
+  });
+
+  const first = await executeSelfHealCycle(harness.value);
+  assert.equal(first.action, "sweep_and_reconfigure");
+  assert.ok(first.reasons.includes("SILENCE_DETECTED"));
+  assert.equal(harness.calls.repair, 1);
+  assert.equal(
+    harness.value.lastReconfigureAt.get("menaflow-active"),
+    Date.parse("2026-11-25T20:05:00Z"),
+  );
+
+  const second = await executeSelfHealCycle(harness.value);
+  assert.equal(second.action, "none");
+  assert.ok(second.reasons.includes("SILENCE_DETECTED"));
+  assert.ok(second.reasons.includes("RECONFIGURE_COOLDOWN"));
+  assert.equal(harness.calls.repair, 1);
+});

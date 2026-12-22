@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   MENAFLOW_INSTANCE_PREFIX,
   ORPHAN_INSTANCE_CLEANUP_LIMIT,
+  computeLiveClaimedInstanceNames,
   isMenaFlowInstanceName,
   parseEvolutionInstanceList,
   planOrphanInstanceCleanup,
@@ -281,4 +282,98 @@ test("an already clean server produces no deletions", () => {
   const result = plan([instance({ instanceName: "menaflow-3c247db8a54d" })]);
   assert.deepEqual(result.toDelete, []);
   assert.equal(result.skipped.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Live claims: a disconnected row superseded by a newer connected row for the
+// same phone no longer protects its leftover instance from the sweep. Without
+// this, the old row and its zombie instance protect each other forever.
+// ---------------------------------------------------------------------------
+
+function claimRow(overrides = {}) {
+  return {
+    instanceName: "menaflow-a0078a9a2ae1",
+    phoneDigits: PHONE,
+    status: "connected",
+    connectedAt: "2026-12-22T01:43:36Z",
+    ...overrides,
+  };
+}
+
+test("a connected row live-claims its instance", () => {
+  const claimed = computeLiveClaimedInstanceNames([claimRow()]);
+  assert.deepEqual([...claimed], ["menaflow-a0078a9a2ae1"]);
+});
+
+test("a disconnected row superseded by a newer connected row for the same phone expires", () => {
+  const claimed = computeLiveClaimedInstanceNames([
+    claimRow(),
+    claimRow({
+      instanceName: "menaflow-c5640c70e40e",
+      status: "disconnected",
+      connectedAt: "2026-12-01T20:58:35Z",
+    }),
+  ]);
+  assert.equal(claimed.has("menaflow-c5640c70e40e"), false);
+  assert.equal(claimed.has("menaflow-a0078a9a2ae1"), true);
+});
+
+test("a disconnected row with no connected successor keeps its claim", () => {
+  const claimed = computeLiveClaimedInstanceNames([
+    claimRow({
+      instanceName: "menaflow-c5640c70e40e",
+      status: "disconnected",
+      connectedAt: "2026-12-01T20:58:35Z",
+    }),
+  ]);
+  assert.equal(claimed.has("menaflow-c5640c70e40e"), true);
+});
+
+test("a disconnected row newer than the connected successor keeps its claim", () => {
+  const claimed = computeLiveClaimedInstanceNames([
+    claimRow(),
+    claimRow({
+      instanceName: "menaflow-c5640c70e40e",
+      status: "disconnected",
+      connectedAt: "2026-12-23T00:00:00Z",
+    }),
+  ]);
+  assert.equal(claimed.has("menaflow-c5640c70e40e"), true);
+});
+
+test("a disconnected row without phone digits keeps its claim", () => {
+  const claimed = computeLiveClaimedInstanceNames([
+    claimRow(),
+    claimRow({
+      instanceName: "menaflow-c5640c70e40e",
+      phoneDigits: null,
+      status: "disconnected",
+      connectedAt: "2026-12-01T20:58:35Z",
+    }),
+  ]);
+  assert.equal(claimed.has("menaflow-c5640c70e40e"), true);
+});
+
+test("an expired claim makes the zombie deletable in the sweep plan", () => {
+  const claimed = computeLiveClaimedInstanceNames([
+    claimRow(),
+    claimRow({
+      instanceName: "menaflow-c5640c70e40e",
+      status: "disconnected",
+      connectedAt: "2026-12-01T20:58:35Z",
+    }),
+  ]);
+  const result = planOrphanInstanceCleanup({
+    instances: [
+      instance({ instanceName: "menaflow-c5640c70e40e" }),
+      instance({ instanceName: "menaflow-a0078a9a2ae1" }),
+    ],
+    keepInstanceName: "menaflow-a0078a9a2ae1",
+    claimedInstanceNames: claimed,
+    phoneNumber: PHONE,
+  });
+  assert.deepEqual(
+    result.toDelete.map((entry) => entry.instanceName),
+    ["menaflow-c5640c70e40e"],
+  );
 });

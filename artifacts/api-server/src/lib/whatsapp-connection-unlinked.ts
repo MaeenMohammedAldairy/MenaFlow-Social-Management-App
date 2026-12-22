@@ -101,6 +101,39 @@ export async function stampWhatsAppConnectionUnlinkedAt(
   }
 }
 
+/**
+ * Stamp superseded history rows for one phone number.
+ *
+ * Re-linking the same number (typically from a new workspace, or after the
+ * old row died disconnected) left every older row as a permanent
+ * `disconnected` row with no `unlinked_at`, so the connections table read as
+ * N simultaneous sessions for one number. Only rows already not active
+ * (`disconnected`/`failed`) in OTHER workspaces are stamped — a workspace
+ * legitimately sharing the number with an active row keeps its state, and
+ * the stamp clears by itself if that workspace reconnects. Display metadata
+ * only: failures are swallowed like the helpers above.
+ */
+export async function stampSupersededWhatsAppConnectionUnlinks(input: {
+  phoneDigits: string;
+  exceptWorkspaceId: string;
+  at?: Date;
+}): Promise<void> {
+  const digits = input.phoneDigits.trim();
+  if (!digits || !(await unlinkedAtColumnPresent())) return;
+  try {
+    await db.execute(sql`
+      UPDATE mena_whatsapp_connections
+      SET unlinked_at = ${input.at ?? new Date()}
+      WHERE phone_digits = ${digits}
+        AND workspace_id <> ${input.exceptWorkspaceId}
+        AND status IN ('disconnected', 'failed')
+        AND unlinked_at IS NULL
+    `);
+  } catch {
+    // See stampWhatsAppConnectionUnlinkedAt.
+  }
+}
+
 /** Clear the unlink stamp (the connection is live again). No-op pre-migration. */
 export async function clearWhatsAppConnectionUnlinkedAt(
   workspaceId: string,

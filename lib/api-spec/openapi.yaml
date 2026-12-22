@@ -7665,7 +7665,7 @@ components:
         messagesReceived:
           type: integer
           minimum: 0
-          description: Messages stored from the connected WhatsApp account.
+          description: Messages stored from selected WhatsApp groups (sub-groups of a selected parent included).
         mediaStored:
           type: integer
           minimum: 0

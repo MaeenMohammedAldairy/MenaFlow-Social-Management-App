@@ -1935,7 +1935,7 @@ export interface SocialConnectionsResponse {
  */
 export interface WhatsAppPipelineSummary {
   /**
-     * Messages stored from the connected WhatsApp account.
+     * Messages stored from selected WhatsApp groups (sub-groups of a selected parent included).
      * @minimum 0
      */
   messagesReceived: number;

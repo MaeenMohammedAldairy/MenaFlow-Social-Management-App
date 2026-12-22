@@ -46,6 +46,7 @@ import {
 import {
   clearWhatsAppConnectionUnlinkedAt,
   getWhatsAppConnectionUnlinkedAt,
+  stampSupersededWhatsAppConnectionUnlinks,
   stampWhatsAppConnectionUnlinkedAt,
 } from "../lib/whatsapp-connection-unlinked.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
@@ -398,6 +399,11 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
  * created. Read-only aggregates over the workspace's own rows; rendered as
  * the stage strip on the sources screen so a stalled stage is visible at a
  * glance instead of discoverable only by opening each tool.
+ *
+ * Scope: `messagesReceived` counts only messages from SELECTED groups
+ * (including sub-groups whose parent is selected — the same rule the live
+ * ingestion gate applies), matching the synced-groups total instead of
+ * counting dormant traffic stored before selection existed.
  */
 router.get(
   "/social/whatsapp/pipeline-summary",
@@ -410,14 +416,47 @@ router.get(
       const [row] = await build();
       return Number(row?.value ?? 0);
     };
+    const selectedSelectionRows = await db
+      .select({ groupId: menaWhatsAppGroupSelections.groupId })
+      .from(menaWhatsAppGroupSelections)
+      .where(
+        and(
+          eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
+          eq(menaWhatsAppGroupSelections.selected, true),
+        ),
+      );
+    const scopedGroupIds = new Set(
+      selectedSelectionRows
+        .map((row) => row.groupId)
+        .filter((groupId): groupId is string => Boolean(groupId)),
+    );
+    if (scopedGroupIds.size > 0) {
+      const childGroupRows = await db
+        .select({ id: menaWhatsAppGroups.id })
+        .from(menaWhatsAppGroups)
+        .where(
+          and(
+            eq(menaWhatsAppGroups.workspaceId, workspaceId),
+            inArray(menaWhatsAppGroups.parentGroupId, [...scopedGroupIds]),
+          ),
+        );
+      for (const row of childGroupRows) scopedGroupIds.add(row.id);
+    }
     const [messagesReceived, mediaStored, mediaFailed, pendingLinks, suggestionsReview, draftsCreated, jobsOpen] =
       await Promise.all([
-        countWhere(async () =>
-          db
-            .select({ value: sql<number>`cast(count(*) as int)` })
-            .from(menaWhatsAppMessages)
-            .where(eq(menaWhatsAppMessages.workspaceId, workspaceId)),
-        ),
+        scopedGroupIds.size === 0
+          ? Promise.resolve(0)
+          : countWhere(async () =>
+              db
+                .select({ value: sql<number>`cast(count(*) as int)` })
+                .from(menaWhatsAppMessages)
+                .where(
+                  and(
+                    eq(menaWhatsAppMessages.workspaceId, workspaceId),
+                    inArray(menaWhatsAppMessages.groupId, [...scopedGroupIds]),
+                  ),
+                ),
+            ),
         countWhere(async () =>
           db
             .select({ value: sql<number>`cast(count(*) as int)` })
@@ -743,6 +782,10 @@ router.post(
         return;
       }
       await clearWhatsAppConnectionUnlinkedAt(workspaceId);
+      await stampSupersededWhatsAppConnectionUnlinks({
+        phoneDigits,
+        exceptWorkspaceId: workspaceId,
+      });
       await notifyQuotaApproaching(workspaceId, "channels");
       // Ensure the webhook is configured (idempotent).
       await configureWhatsAppWebhook(instanceName);
@@ -806,6 +849,10 @@ router.post(
     }
     pairingInstanceName = instanceName;
     pairingAttemptPersisted = true;
+    await stampSupersededWhatsAppConnectionUnlinks({
+      phoneDigits,
+      exceptWorkspaceId: workspaceId,
+    });
     await notifyQuotaApproaching(workspaceId, "channels");
 
     if (recreateInstance) {
@@ -1109,6 +1156,12 @@ router.get(
             .set({ status: "connected", connectedAt: new Date() })
             .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
           await clearWhatsAppConnectionUnlinkedAt(workspaceId);
+          if (phoneDigits) {
+            await stampSupersededWhatsAppConnectionUnlinks({
+              phoneDigits,
+              exceptWorkspaceId: workspaceId,
+            });
+          }
           res.json({ state: "connected" });
           return;
         }

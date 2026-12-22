@@ -183,7 +183,6 @@ import {
   trackActiveWhatsAppSyncStates,
   updateSyncState,
 } from "./whatsapp-sync-lifecycle.ts";
-import { ensureWhatsAppGroupJidIdentity } from "./whatsapp-group-identity.ts";
 
 export {
   ensureSyncState,
@@ -218,6 +217,7 @@ async function persistImportedMessage(
   payload: Record<string, unknown>,
   prefetchedConnection?: typeof menaWhatsAppConnections.$inferSelect,
   archive?: {media: boolean; automation: boolean},
+  options?: { requireSelection?: boolean },
 ): Promise<{
   imported: boolean;
   selected?: boolean;
@@ -485,6 +485,7 @@ async function persistImportedMessage(
   };
 
   let sourceSelected = false;
+  let groupNotSelected = false;
   const relatedMessageIds = new Set<string>();
   const savedMessage = await db.transaction(async (transaction) => {
     const [targetGroup] = await transaction
@@ -519,11 +520,17 @@ async function persistImportedMessage(
         ),
       )
       .for("share");
-    // Finding 1: retain messages from known groups even BEFORE the merchant
-    // selects them, so reply context, sender turns and album history survive.
-    // Media download and product extraction stay dormant until selection.
+    // Selection gate: archive imports and live webhook ingestion persist
+    // only for groups the merchant selected — fetching other groups' traffic
+    // is the merchant-visible defect this replaces the old retain-first rule
+    // for. An explicit per-group history sync (the merchant pressing sync)
+    // keeps the dormant-media behaviour below until selection; selection
+    // later wakes that media and backfills extraction.
     sourceSelected = selections.length > 0;
-    if (!sourceSelected && archive) return null;
+    if (!sourceSelected && (archive || options?.requireSelection)) {
+      groupNotSelected = true;
+      return null;
+    }
     const shouldAutoExtractProducts =
       row.source !== "archive" && sourceSelected &&
       selections.some((selection) => selection.productAutoExtract);
@@ -788,7 +795,12 @@ async function persistImportedMessage(
     return saved ?? null;
   });
 
-  if (!savedMessage) return { imported: false, reason: "GROUP_NOT_FOUND" };
+  if (!savedMessage) {
+    return {
+      imported: false,
+      reason: groupNotSelected ? "GROUP_NOT_SELECTED" : "GROUP_NOT_FOUND",
+    };
+  }
 
   return {
     imported: true,
@@ -2841,27 +2853,23 @@ async function processWhatsAppWebhookForConnection(input: {
       ),
     )
     .limit(1);
-  let groupIdentity: { groupId: string; groupJid: string } | null = existingGroupIdentity ?? null;
+  const groupIdentity: { groupId: string; groupJid: string } | null = existingGroupIdentity ?? null;
   if (!groupIdentity) {
     if (isDeleteEvent && isWhatsAppDirectPhoneJid(directRemoteJid)) {
       logger.info({ workspaceId: connection.workspaceId, instanceName, eventName, conversationKey: directConversationKey }, "WHATSAPP_DIRECT_MESSAGE_DELETE_DEFERRED");
     }
-    // B1a (MF-AUD-01 fix): a group event whose identity is missing must never
-    // vanish silently. Register the JID as `discovered` (messages retained,
-    // extraction locked behind the M1 trust gate) and keep processing.
-    // Direct-chat JIDs do not auto-register and keep their early return.
-    const discoveredGroupJid = groupJidCandidates.find((jid) =>
-      jid.endsWith("@g.us"),
+    // Selection-gated ingestion: an unknown group cannot hold a merchant
+    // selection (selections key on the registered group row), so its live
+    // events are dropped — not auto-registered and retained. The group
+    // enters the directory when the merchant opens the groups list
+    // (reconcileWhatsAppGroupDirectory); selecting it there opens the gate
+    // in persistImportedMessage and history sync backfills what came before.
+    // Direct-chat JIDs never reach group storage either way.
+    logger.debug(
+      { workspaceId: connection.workspaceId, instanceName, remoteJid },
+      "WHATSAPP_WEBHOOK_GROUP_NOT_SELECTED",
     );
-    if (!discoveredGroupJid) return;
-    const ensuredIdentity = await ensureWhatsAppGroupJidIdentity({
-      workspaceId: connection.workspaceId,
-      ownerId: connection.ownerId,
-      instanceName,
-      groupJid: discoveredGroupJid,
-    });
-    if (!ensuredIdentity) return;
-    groupIdentity = ensuredIdentity;
+    return;
   }
   if (isDeleteEvent) {
     await waDelete.handleWhatsAppWebhookGroupDelete({
@@ -2908,18 +2916,33 @@ async function processWhatsAppWebhookForConnection(input: {
       messageStatus: "received",
     },
     connection,
+    undefined,
+    { requireSelection: true },
   );
 
   if (!persisted.imported) {
-    logger.warn(
-      {
-        instanceName,
-        ownerId: connection.ownerId,
-        remoteJid,
-        reason: persisted.reason,
-      },
-      "Ignored webhook event outside allowed group scope",
-    );
+    if (persisted.reason === "GROUP_NOT_SELECTED") {
+      // Routine for every live event in an unselected group — debug, not warn,
+      // or a busy inbox floods the log with expected drops.
+      logger.debug(
+        {
+          instanceName,
+          workspaceId: connection.workspaceId,
+          remoteJid,
+        },
+        "WHATSAPP_WEBHOOK_GROUP_NOT_SELECTED",
+      );
+    } else {
+      logger.warn(
+        {
+          instanceName,
+          ownerId: connection.ownerId,
+          remoteJid,
+          reason: persisted.reason,
+        },
+        "Ignored webhook event outside allowed group scope",
+      );
+    }
     return;
   }
 }
