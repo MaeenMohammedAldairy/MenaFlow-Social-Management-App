@@ -111,6 +111,7 @@ import {
   getWhatsAppProductExtractions,
   importProductCandidate,
   reviewProductExtraction,
+  setSupplierPreferredPriceLabel,
   proposeProductUpdate,
   reprocessProductExtraction,
   restoreProductExtraction,
@@ -851,6 +852,15 @@ function ProductCatalogContent({
         ).selected,
     );
   };
+  const supplierPreferredPrice = useMutation({
+    mutationFn: (input: { supplierId: string; label: string }) =>
+      setSupplierPreferredPriceLabel(input.supplierId, input.label || null),
+    onSuccess: refresh,
+    // The local choice is already on screen and stays as the fallback when
+    // the server copy cannot be saved (offline, or an older suggestion whose
+    // supplier was resolved only on this device).
+    onError: () => undefined,
+  });
   const dismissExtraction = useMutation({
     mutationFn: dismissProductExtraction,
     onSuccess: refresh,
@@ -1392,9 +1402,16 @@ function ProductCatalogContent({
     onCollapse?: () => void,
   ) => {
     const sender = suggestion.sources[0]?.supplierKey;
-    const supplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
+    const legacySupplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
       suggestion.sources.every(source => source.supplierKey === sender)
       ? `${activeWorkspaceId}:${sender}` : null;
+    const serverSupplierId = suggestion.supplierId ?? suggestion.supplier?.id ?? null;
+    const supplier = serverSupplierId ?? legacySupplier;
+    const supplierPriceLabel =
+      (supplier ? preferredPrices[supplier] : undefined) ||
+      (legacySupplier ? preferredPrices[legacySupplier] : undefined) ||
+      suggestion.supplier?.preferredPriceLabel ||
+      undefined;
     return (
     <ProductExtractionCard
       key={suggestion.id}
@@ -1416,7 +1433,8 @@ function ProductCatalogContent({
         bulkApprovingReady ||
         bulkDismissPending ||
         restoreExtraction.isPending ||
-        decideProposal.isPending
+        decideProposal.isPending ||
+        supplierPreferredPrice.isPending
       }
       selected={selectedSuggestionIds.has(suggestion.id)}
       onToggleSelected={
@@ -1436,9 +1454,17 @@ function ProductCatalogContent({
       }
       preferredPriceLabel={activeWorkspaceId ? preferredPrices[activeWorkspaceId] : undefined}
       otherOffers={offerComparisons.get(suggestion.id)}
-      supplierPriceLabel={supplier ? preferredPrices[supplier] : undefined}
-      onPreferSupplierPrice={supplier ? (label) =>
-        setPreferredPrices(prev => ({...prev,[supplier]:label})) : undefined}
+      supplierPriceLabel={supplierPriceLabel}
+      onPreferSupplierPrice={supplier ? (label) => {
+        setPreferredPrices(prev => ({
+          ...prev,
+          [supplier]: label,
+          ...(legacySupplier ? { [legacySupplier]: label } : {}),
+        }));
+        if (serverSupplierId) {
+          supplierPreferredPrice.mutate({ supplierId: serverSupplierId, label });
+        }
+      } : undefined}
       onPreferPriceLabel={activeWorkspaceId ? (label) =>
         setPreferredPrices((prev) => ({ ...prev, [activeWorkspaceId]: label })) : undefined}
       onSelectPriceOption={(selectedPrice, currency) =>

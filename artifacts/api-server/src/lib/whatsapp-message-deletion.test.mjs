@@ -111,7 +111,7 @@ function makeFakeDb({
     nextAttemptAt: row.downloadStatus === "pending" ? new Date() : null,
     ...row,
   }));
-  const ops = { selects: [], updates: [] };
+  const ops = { selects: [], updates: [], inserts: [] };
 
   const applyUpdate = (table, values, predicate) => {
     ops.updates.push({ table: table.__name, values, predicate });
@@ -169,6 +169,37 @@ function makeFakeDb({
                 store.filter((row) => evalPredicate(row, predicate)),
                 shape,
               );
+            },
+          };
+        },
+      };
+    },
+    insert(table) {
+      return {
+        values(rows) {
+          const list = Array.isArray(rows) ? rows : [rows];
+          return {
+            onConflictDoNothing() {
+              return {
+                async returning(shape) {
+                  ops.inserts.push({ table: table.__name, rows: list });
+                  const store = table === MESSAGES_TABLE ? messages : media;
+                  const inserted = [];
+                  for (const row of list) {
+                    const conflict = store.some(
+                      (existing) =>
+                        existing.workspaceId === row.workspaceId &&
+                        existing.instanceName === row.instanceName &&
+                        existing.groupId === row.groupId &&
+                        existing.remoteMessageId === row.remoteMessageId,
+                    );
+                    if (conflict) continue;
+                    store.push({ ...row });
+                    inserted.push(row);
+                  }
+                  return project(inserted, shape);
+                },
+              };
             },
           };
         },
@@ -321,6 +352,64 @@ test("delete before upsert (rowCount === 0) logs structured warning and skips me
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].msg, "WHATSAPP_DELETE_TARGET_NOT_FOUND");
   assert.deepEqual(warnings[0].meta.unmatchedRemoteMessageIds, ["MISSING_1"]);
+});
+
+test("delete before upsert with an owner writes a tombstone, reports matched, and never requeues", async () => {
+  const { dbClient, ops, messages } = makeFakeDb({ existingMessages: [] });
+  const warnings = [];
+  const requeued = [];
+  const result = await deletion.markWhatsAppGroupMessagesDeleted({
+    workspaceId: "ws-1",
+    ownerId: "owner-1",
+    instanceName: "inst-1",
+    groupId: "grp-1",
+    groupJid: "123@g.us",
+    remoteMessageIds: ["MISSING_1"],
+    source: "webhook",
+    dbClient,
+    requeueBundle: async (ws, msg) => requeued.push({ ws, msg }),
+    log: { warn: (meta, msg) => warnings.push({ meta, msg }), info() {} },
+  });
+
+  assert.deepEqual(result.unmatchedRemoteMessageIds, []);
+  assert.equal(result.markedDeletedIds.length, 1);
+  assert.equal(result.requeuedCount, 0);
+  assert.equal(requeued.length, 0);
+  assert.equal(warnings.length, 0);
+  assert.equal(ops.inserts.length, 1);
+  const tombstone = messages.find((row) => row.remoteMessageId === "MISSING_1");
+  assert.ok(tombstone, "tombstone row persisted");
+  assert.equal(tombstone.messageType, "deletedTombstone");
+  assert.equal(tombstone.messageStatus, "deleted");
+  assert.equal(tombstone.mediaDownloadStatus, "not_required");
+  assert.equal(tombstone.ownerId, "owner-1");
+  assert.equal(
+    tombstone.id,
+    deletion.whatsAppDeletedTombstoneId({
+      workspaceId: "ws-1",
+      instanceName: "inst-1",
+      groupId: "grp-1",
+      remoteMessageId: "MISSING_1",
+    }),
+  );
+
+  // A replayed delete finds the tombstone already deleted, so no second
+  // insert is attempted and nothing is requeued.
+  const replay = await deletion.markWhatsAppGroupMessagesDeleted({
+    workspaceId: "ws-1",
+    ownerId: "owner-1",
+    instanceName: "inst-1",
+    groupId: "grp-1",
+    groupJid: "123@g.us",
+    remoteMessageIds: ["MISSING_1"],
+    source: "webhook",
+    dbClient,
+    requeueBundle: async (ws, msg) => requeued.push({ ws, msg }),
+    log: { warn: (meta, msg) => warnings.push({ meta, msg }), info() {} },
+  });
+  assert.deepEqual(replay.unmatchedRemoteMessageIds, []);
+  assert.equal(requeued.length, 0);
+  assert.equal(warnings.length, 0);
 });
 
 test("clears sourceMediaPayload, marks pending child media not_required, and skips requeuing already-deleted rows even when stale media is cleaned", async () => {

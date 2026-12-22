@@ -6,7 +6,7 @@ import { build } from "esbuild";
 async function loadHelpers() {
   const stubs = {
     "drizzle-orm": `const op = () => ({}); export const and = op, eq = op, inArray = op;`,
-    "@workspace/db": `export const db = {}, menaWhatsAppMessageMedia = {}, products = {};`,
+    "@workspace/db": `export const db = {}, menaProductSupplierOffers = {}, menaProductSuppliers = {}, menaWhatsAppMessageMedia = {}, products = {};`,
     "../lib/public-media-url.ts": `
       export class PublicMediaUrlError extends Error {}
       export const signedWhatsAppMediaUrl = (id, _a, variant, origin) => {

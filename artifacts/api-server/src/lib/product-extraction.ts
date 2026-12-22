@@ -76,6 +76,10 @@ export type ExtractedProductData = {
   price: string | null;
   currency: string | null;
   availability: "in_stock" | "out_of_stock" | "preorder" | null;
+  /** Literal category phrase quoted from the source, never an invented taxonomy. */
+  category?: string | null;
+  /** Why the source message was sent: offer, inquiry, complaint, chat, or unknown. */
+  intent?: ProductExtractionIntent;
   /**
    * How well `price` is grounded in the merchant's own words. The value used to
    * be dropped to null whenever the number was not spelled exactly as the
@@ -156,6 +160,73 @@ const fieldNames = [
   "availability",
 ] as const;
 const highConfidence = 0.85;
+
+export type ProductExtractionIntent =
+  "offer" | "inquiry" | "complaint" | "chat" | "unknown";
+
+const extractionIntentValues = new Set<string>([
+  "offer",
+  "inquiry",
+  "complaint",
+  "chat",
+  "unknown",
+]);
+
+export function normalizeExtractionIntent(
+  value: unknown,
+): ProductExtractionIntent | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return extractionIntentValues.has(normalized)
+    ? (normalized as ProductExtractionIntent)
+    : null;
+}
+
+/**
+ * Deterministic intent fallback when the model omitted or invented a value.
+ * Complaint language wins over a question mark (a complaint often ends with
+ * one), then inquiry language, then the product signal itself.
+ */
+export function deriveExtractionIntent(input: {
+  sourceText: string;
+  hasProductSignal?: boolean;
+}): ProductExtractionIntent {
+  const text = normalizedText(input.sourceText);
+  const complaintTerms = [
+    "شكوى",
+    "اشتك",
+    "تضرر",
+    "مكسور",
+    "تالف",
+    "خربان",
+    "لم يصل",
+    "ما وصل",
+    "تأخير",
+    "مشكلة",
+    "سيء",
+    "complaint",
+    "broken",
+    "damaged",
+    "never arrived",
+    "late delivery",
+  ];
+  if (complaintTerms.some((term) => text.includes(term))) return "complaint";
+  const inquiryTerms = [
+    "؟",
+    "?",
+    "هل ",
+    "كم سعر",
+    "ما سعر",
+    "بكم",
+    "متوفر؟",
+    "متوفر ?",
+    "how much",
+    "is it available",
+    "do you have",
+  ];
+  if (inquiryTerms.some((term) => text.includes(term))) return "inquiry";
+  return input.hasProductSignal ? "offer" : "unknown";
+}
 
 function normalizedText(value: string): string {
   return collapseWhitespace(value.normalize("NFKC")).toLocaleLowerCase();
@@ -284,17 +355,21 @@ function literalTitleName(literalTitle: string): string | null {
 function deriveDescriptionFromText(text: string): string | null {
   const qualifying: string[] = [];
   for (const rawLine of text.split(/\n+/u)) {
-    const line = collapseWhitespace(
-      stripEmoji(stripFormattingMarkers(rawLine)),
-    ).replace(/^[\s*_~`#\-–—•·>]+/u, "").trim();
+    const line = collapseWhitespace(stripEmoji(stripFormattingMarkers(rawLine)))
+      .replace(/^[\s*_~`#\-–—•·>]+/u, "")
+      .trim();
     if (line.length < 8) continue;
     if (!/[\p{L}]/u.test(line)) continue;
     if (/https?:\/\/|wa\.me|www\./iu.test(line)) continue;
-    if (/^[\s\d.,]*\s*(?:ريال|ر\.س|درهم|جنيه|دولار|فقط|سعر)[\s\d.,]*$/u.test(line)) continue;
+    if (
+      /^[\s\d.,]*\s*(?:ريال|ر\.س|درهم|جنيه|دولار|فقط|سعر)[\s\d.,]*$/u.test(line)
+    )
+      continue;
     const digits = line.match(/\d/gu)?.length ?? 0;
     const letters = line.match(/\p{L}/gu)?.length ?? 0;
     if (digits >= 8 && letters < 4) continue;
-    if (/^(?:للطلب|للتواصل|اتصل|واتساب|تواصل)/u.test(line) && digits >= 7) continue;
+    if (/^(?:للطلب|للتواصل|اتصل|واتساب|تواصل)/u.test(line) && digits >= 7)
+      continue;
     qualifying.push(line);
   }
   if (qualifying.length === 0) return null;
@@ -1092,6 +1167,23 @@ export function normalizeProductExtractionResponse(
         : evidence.availability
           ? null
           : deriveAvailabilityFromText(writtenText),
+      // Category is a literal source phrase only. A model-supplied taxonomy
+      // word that never appears in the message or its photo transcript is
+      // dropped to null instead of becoming catalog truth.
+      category: (() => {
+        const category = extractedString(rawData.category, 120);
+        return category && groundingContains(sourceText, category)
+          ? category
+          : null;
+      })(),
+      intent:
+        normalizeExtractionIntent(rawData.intent) ??
+        deriveExtractionIntent({
+          sourceText,
+          hasProductSignal: Boolean(
+            extractedString(rawData.name, 200) || rawData.price,
+          ),
+        }),
     };
 
     const verifiedSku =
@@ -1154,13 +1246,13 @@ export function normalizeProductExtractionResponse(
     // can actually act on.
     const hasMeaningfulProductSignal = Boolean(
       data.name ||
-        (data.variants?.length ?? 0) >= 2 ||
-        (data.price && data.description) ||
-        (data.price && totalFacts > 0) ||
-        // A grounded price beside its own photo is still a reviewable card
-        // when the name and description were invented and dropped: the
-        // reviewer sees the product and the number together.
-        (data.price && candidateImageIndexes.length > 0),
+      (data.variants?.length ?? 0) >= 2 ||
+      (data.price && data.description) ||
+      (data.price && totalFacts > 0) ||
+      // A grounded price beside its own photo is still a reviewable card
+      // when the name and description were invented and dropped: the
+      // reviewer sees the product and the number together.
+      (data.price && candidateImageIndexes.length > 0),
     );
     if (!hasMeaningfulProductSignal) {
       // Never emit a ghost `classification: "product"` card where every single
@@ -1177,6 +1269,8 @@ export function normalizeProductExtractionResponse(
           price: null,
           currency: null,
           availability: null,
+          category: null,
+          intent: "unknown",
         },
         evidence: {},
         confidence: {},
@@ -1353,6 +1447,8 @@ export function normalizeProductExtractionResponse(
         price: null,
         currency: null,
         availability: null,
+        category: null,
+        intent: "unknown",
       },
       evidence: {},
       confidence: {},
@@ -1614,6 +1710,7 @@ export async function extractWhatsAppProductCandidates(
       : null,
     "اجمع رسالتين أو أكثر في منتج واحد فقط عندما تدل الرسائل بوضوح على المنتج نفسه داخل المجموعة نفسها، مثل الرد المباشر أو صور الألبوم الواحد أو رقم المنتج نفسه. لا تجمع بين مجموعات مختلفة، ولا تجمع أسعارًا أو عروضًا متعارضة؛ إذا لم يكن الربط مؤكداً فافصل الرسائل.",
     "لا تخترع أو تستنتج اسم المنتج أو وصفاً أو رقماً أو سعراً أو عملة أو توفرًا. استخرج SKU حرفياً فقط إذا ورد، وإلا اتركه null ليولّد النظام رمزاً تلقائياً. استخدم null عند غياب المعلومة. availability لا تكون إلا in_stock أو out_of_stock أو preorder عند تصريح المصدر بها.",
+    "اكتب category عبارة تصنيف قصيرة حرفية ظهرت في نص المصدر أو النص المقروء من الصور كما هي (بحد أقصى 120 حرفًا)، مثل «زيوت طبيعية» إن وردت حرفيًا؛ لا تخترع تصنيفًا من عندك، واتركها null إذا لم تُذكر عبارة تصنيف صريحة. اكتب intent واحدة من offer أو inquiry أو complaint أو chat أو unknown وفق قصد الرسالة: عرض منتج offer، سؤال عن السعر أو التوفر inquiry، شكوى complaint، محادثة عامة chat، وغير ذلك unknown.",
     "اكتب currency برمز ISO-4217 مكوّن من 3 أحرف لاتينية كبيرة فقط (مثل YER أو SAR أو USD أو AED) عندما يصرّح المصدر بالعملة أو جنسيتها، وضع النص الحرفي للعملة في evidence.currency (مثل «ريال يمني» أو «ريال سعودي» أو «ريال»). إذا وردت كلمة «ريال» وحدها دون جنسية فاترك currency null وضع «ريال» في evidence.currency ليحسمها النظام حسب دولة المتجر.",
     "اربط كل رقم بوحدته المصرح بها فقط؛ لا تخلط سعة الملليلتر مع الواط ولا تستنتج وزنًا أو ضمانًا من رقم بلا وحدة واضحة.",
     "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «65000 الف» = 65000 (لا تضاعف رقماً مكتوباً أصلاً بالآلاف)، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
@@ -1628,8 +1725,8 @@ export async function extractWhatsAppProductCandidates(
     "إذا ذكرت رسالة واحدة أكثر من منتج، أعد منتجًا مستقلًا لكل عنصر مع نفس sourceMessageIds، وأضف evidence_spans يحدد لكل حقل source_id وموضع start/end داخل نص المصدر. بدون مواضع دقيقة تُرفض العناصر المتعددة.",
     "صنّف كل معرّف مصدر مرة واحدة على الأقل: إما ضمن منتج واضح في products أو ضمن nonProductMessageIds. لا تترك رسائل دون تصنيف.",
     images.length > 0
-      ? 'أعد JSON بالشكل {visibleTextByImage:[{image:1,text:""}],products:[{sourceMessageIds:[],imageIndexes:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.'
-      : "أعد JSON بالشكل {products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.",
+      ? 'أعد JSON بالشكل {visibleTextByImage:[{image:1,text:""}],products:[{sourceMessageIds:[],imageIndexes:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,category,intent,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.'
+      : "أعد JSON بالشكل {products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,category,intent,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.",
   ]
     .filter((line): line is string => line !== null)
     .join("\n");
@@ -1733,6 +1830,19 @@ export async function extractWhatsAppProductCandidates(
                           { type: "null" },
                         ],
                       },
+                      category: {
+                        anyOf: [{ type: "string" }, { type: "null" }],
+                      },
+                      intent: {
+                        type: "string",
+                        enum: [
+                          "offer",
+                          "inquiry",
+                          "complaint",
+                          "chat",
+                          "unknown",
+                        ],
+                      },
                       variants: {
                         type: "array",
                         items: {
@@ -1762,6 +1872,8 @@ export async function extractWhatsAppProductCandidates(
                       "price",
                       "currency",
                       "availability",
+                      "category",
+                      "intent",
                       "variants",
                       "features",
                       "specifications",
@@ -1869,8 +1981,7 @@ export async function extractWhatsAppProductCandidates(
       }
     };
   const isExtractionRejection = (error: unknown): error is Error =>
-    error instanceof Error &&
-    error.message.startsWith("PRODUCT_EXTRACTION_");
+    error instanceof Error && error.message.startsWith("PRODUCT_EXTRACTION_");
 
   const firstCapture: GuardCapture = {};
   let result: AiProviderResult;

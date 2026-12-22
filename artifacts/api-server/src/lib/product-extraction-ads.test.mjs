@@ -823,15 +823,20 @@ test("the description is derived from the merchant's lines when the model quoted
 });
 
 test("availability is derived from the ad's own words when the model quoted none", async () => {
-  const { deriveAvailabilityFromText } = await import(
-    "./product-extraction-evidence.ts"
-  );
+  const { deriveAvailabilityFromText } =
+    await import("./product-extraction-evidence.ts");
   assert.equal(
     deriveAvailabilityFromText("حقيبة سفر جلد فاخر\nمتوفر الآن بكميات محدودة"),
     "in_stock",
   );
-  assert.equal(deriveAvailabilityFromText("المنتج غير متوفر حاليًا"), "out_of_stock");
-  assert.equal(deriveAvailabilityFromText("الحجز مسبق الطلب المسبق"), "preorder");
+  assert.equal(
+    deriveAvailabilityFromText("المنتج غير متوفر حاليًا"),
+    "out_of_stock",
+  );
+  assert.equal(
+    deriveAvailabilityFromText("الحجز مسبق الطلب المسبق"),
+    "preorder",
+  );
   // A customer asking derives nothing; saying both derives nothing.
   assert.equal(deriveAvailabilityFromText("هل هذا متوفر؟"), null);
   assert.equal(
@@ -841,7 +846,8 @@ test("availability is derived from the ad's own words when the model quoted none
 });
 
 test("size variants are paired from the merchant's line when quotes split label and price", () => {
-  const text = "دولاب تخزين ملابس بحجمين 6فتحات بـ 5500 ريال و8 فتحات بـ 6700 ريال";
+  const text =
+    "دولاب تخزين ملابس بحجمين 6فتحات بـ 5500 ريال و8 فتحات بـ 6700 ريال";
   const response = {
     products: [
       {

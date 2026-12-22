@@ -42,8 +42,10 @@ import {
   MEDIA_UPSTREAM_EXPIRY_AGE_MS,
   mediaDownloadAttemptLimit,
   mediaDownloadFailureReason,
+  mediaDownloadRetryAt,
   messageAgeMs,
   shouldReviveFailedMedia,
+  sortWhatsAppMediaByUrgency,
 } from "./whatsapp-media-expiry-policy.ts";
 import {
   createMediaThumbnail,
@@ -65,8 +67,6 @@ import {
 
 const MEDIA_ROOT = resolveWhatsAppMediaStorageRoot();
 const MAX_DOWNLOAD_ATTEMPTS = 5;
-const RETRY_BASE_MS = 30_000;
-const RETRY_MAX_MS = 15 * 60_000;
 const MAX_WHATSAPP_MEDIA_BYTES = 20 * 1024 * 1024;
 const MAX_EVOLUTION_MEDIA_RESPONSE_BYTES = 32 * 1024 * 1024;
 
@@ -324,11 +324,7 @@ export function isRetryableMediaError(errorCode: string): boolean {
 }
 
 function nextRetryAt(attempt: number, now: Date): Date {
-  const delay = Math.min(
-    RETRY_MAX_MS,
-    RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1),
-  );
-  return new Date(now.getTime() + delay);
+  return mediaDownloadRetryAt(attempt, now, Math.random);
 }
 
 async function hasUsableFile(
@@ -1546,13 +1542,19 @@ export async function processWhatsAppDirectMediaDownloadQueue(): Promise<number>
 
 // Interleave three live starts and one oldest start. Deduplicate overlapping
 // pages and backfill spare capacity without increasing peak concurrency.
-export function prioritizeMediaBatch<T extends { id: string }>(
-  oldest: T[],
-  live: T[],
-): T[] {
+export function prioritizeMediaBatch<
+  T extends {
+    id: string;
+    messageTimestamp?: Date | string | null;
+    createdAt?: Date | string | null;
+    updatedAt?: Date | string | null;
+  },
+>(oldest: T[], live: T[]): T[] {
   const recent = live.slice(0, 18);
   const freshIds = new Set(recent.map((row) => row.id));
-  const backlog = oldest.filter((row) => !freshIds.has(row.id));
+  const backlog = sortWhatsAppMediaByUrgency(
+    oldest.filter((row) => !freshIds.has(row.id)),
+  );
   const selected: T[] = [];
   for (let i = 0; i < recent.length; i += 3) {
     selected.push(...recent.slice(i, i + 3));
@@ -1704,7 +1706,11 @@ export async function selectDueGroupMedia(now = new Date()) {
     .select()
     .from(menaWhatsAppMessages)
     .where(eligible)
-    .orderBy(asc(menaWhatsAppMessages.updatedAt), asc(menaWhatsAppMessages.id))
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.updatedAt),
+      asc(menaWhatsAppMessages.id),
+    )
     .limit(24);
   // Only a full page can hide a live offer behind a history import. Reuse
   // the lease filter for both lanes; never reset an attachment's attempt.

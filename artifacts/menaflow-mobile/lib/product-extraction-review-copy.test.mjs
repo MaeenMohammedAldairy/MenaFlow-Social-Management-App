@@ -211,6 +211,12 @@ test("the documented suggestion shape is what the route actually spreads", () =>
       "reviewReasons",
       "canQuickApprove",
       "canBulkApprove",
+      // Resolved beside the row during persistence: the primary sender's
+      // workspace supplier, every ranked match candidate, and the supplier
+      // offers observed for the suggestion or its created products.
+      "supplier",
+      "matchCandidates",
+      "supplierOffers",
     ],
   );
 });
@@ -232,6 +238,10 @@ test("the documented catalog product shape is what the route actually spreads", 
     "marginLabel",
     "marginPercent",
     "publicationText",
+    // Server-resolved supplier provenance attached by the catalog response:
+    // the product's supplier summary and the offer its price came from.
+    "supplier",
+    "preferredOffer",
   ]);
 });
 

@@ -43,6 +43,10 @@ const tableNames = [
   "menaWhatsAppMessages",
   "menaProductExtractionEvents",
   "menaProductMatchCandidates",
+  "menaProductSupplierGroupMemberships",
+  "menaProductSupplierOffers",
+  "menaProductSuppliers",
+  "menaWhatsAppSenders",
   "productExtractionSources",
   "productExtractionSuggestions",
   "products",
@@ -262,7 +266,9 @@ mock.module("./product-vision-extraction.ts", {
     visionProductExtractionEnabled: () => false,
     prepareVisionImage: async () => null,
     readStoredVisionMedia: async () => null,
+    readStoredVisionMediaEntry: async () => null,
     selectVisionMedia: () => [],
+    selectVisionMediaEntries: () => [],
   },
 });
 mock.module("./whatsapp-media-reset.ts", {

@@ -1346,7 +1346,7 @@ export async function syncGroupHistory(
       return stats;
     }
     if (messages.length === 0) {
-      await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
+      await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, ownerId: connection.ownerId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
       stats.status =
         historyBudgetReached || historyScanCapReached
           ? "partial"
@@ -1481,7 +1481,7 @@ export async function syncGroupHistory(
       }
     }
 
-    await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
+    await waDelete.applyWhatsAppHistoryRevokes({ workspaceId, ownerId: connection.ownerId, instanceName, groupId, groupJid, revokedIds: historyRevokedIds });
     nextCancelCheck = 0;
     if (await cancelIfStopped()) return stats;
 
@@ -2865,7 +2865,7 @@ async function processWhatsAppWebhookForConnection(input: {
   }
   if (isDeleteEvent) {
     await waDelete.handleWhatsAppWebhookGroupDelete({
-      workspaceId: connection.workspaceId, instanceName, groupId: groupIdentity.groupId, groupJid: groupIdentity.groupJid,
+      workspaceId: connection.workspaceId, ownerId: connection.ownerId, instanceName, groupId: groupIdentity.groupId, groupJid: groupIdentity.groupJid,
       eventName, eventKey, eventPayload, messageCandidate, pendingRequeue: pendingDeleteRequeue,
     });
     return;

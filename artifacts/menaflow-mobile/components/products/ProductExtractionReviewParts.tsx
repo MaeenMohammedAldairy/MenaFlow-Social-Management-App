@@ -71,6 +71,22 @@ const extractionStatusLabels: Record<string, string> = {
   dismissed: "مستبعد",
 };
 
+const MATCH_SIGNAL_LABELS: Record<string, string> = {
+  exact_sku: "رمز مطابق",
+  exact_name: "الاسم مطابق",
+  alias_match: "اسم بديل مطابق",
+  category_match: "التصنيف",
+  supplier_match: "المورد",
+  price_match: "السعر",
+  fuzzy_match: "تقارب الاسم",
+};
+
+const SUPPLIER_OFFER_STATUS_LABELS: Record<string, string> = {
+  active: "سارٍ",
+  superseded: "مستبدَل",
+  expired: "منتهٍ",
+};
+
 export function extractionStatusLabel(
   suggestion: ProductExtractionSuggestion,
 ): string {
@@ -679,6 +695,15 @@ export function ProductExtractionCard({
     (source) => source.text.trim().length > 0,
   );
   const primaryGroupName = suggestion.sources.find((s) => s.groupName)?.groupName ?? null;
+  const matchCandidates = (suggestion.matchCandidates ?? []).filter(
+    (candidate) => candidate.productId !== "unmatched" && candidate.product,
+  );
+  const supplierOffers = suggestion.supplierOffers ?? [];
+  const supplierDisplayName =
+    suggestion.supplier?.displayName ??
+    supplierOffers.find((offer) => offer.supplier?.displayName)?.supplier
+      ?.displayName ??
+    null;
   const headerMeta = [
     senderLabel,
     primaryGroupName,
@@ -920,6 +945,34 @@ export function ProductExtractionCard({
         <View style={[styles.priceOptionsBox,{backgroundColor:colors.accent,borderColor:colors.border}]}>
           <Text style={[styles.helper,{color:colors.foreground}]}>عروض محتملة بالاسم والرمز نفسيهما · مصادر مستقلة</Text>
           {otherOffers.map((offer,index) => <Text key={index} style={[styles.helper,{color:colors.foreground}]}>{offer}</Text>)}
+        </View>
+      ) : null}
+      {suggestion.category || supplierDisplayName || matchCandidates.length || supplierOffers.length ? (
+        <View style={[styles.priceOptionsBox,{backgroundColor:colors.accent,borderColor:colors.border}]} accessibilityLabel="بيانات المطابقة والمورد">
+          <Text style={[styles.helper,{color:colors.foreground,fontWeight:"700"}]}>بيانات المطابقة والمورد</Text>
+          {suggestion.category ? <Text style={[styles.helper,{color:colors.foreground}]}>التصنيف: {suggestion.category}</Text> : null}
+          {supplierDisplayName ? <Text style={[styles.helper,{color:colors.foreground}]}>المورد: {supplierDisplayName}</Text> : null}
+          {matchCandidates.map((candidate) => {
+            const score = Number(candidate.score);
+            const signalLabels = (candidate.signals ?? []).map((signal) => MATCH_SIGNAL_LABELS[signal] ?? signal);
+            return (
+              <Text key={candidate.id} style={[styles.helper,{color:colors.foreground}]}>
+                مرشح: {candidate.product?.name ?? candidate.productId}{Number.isFinite(score) ? ` · تطابق ${formatArabicNumber(Math.round(score * 100))}%` : ""}{signalLabels.length ? ` · ${signalLabels.join("، ")}` : ""}
+              </Text>
+            );
+          })}
+          {supplierOffers.map((offer) => {
+            const priceText = offer.price
+              ? `${formatArabicNumber(Number(offer.price))}${offer.currency ? ` ${offer.currency}` : ""}`
+              : offer.rawPriceText;
+            const parts = [
+              offer.supplier?.displayName,
+              offer.label,
+              priceText,
+              SUPPLIER_OFFER_STATUS_LABELS[offer.effectiveStatus] ?? offer.effectiveStatus,
+            ].filter(Boolean);
+            return <Text key={offer.id} style={[styles.helper,{color:colors.foreground}]}>عرض مورّد: {parts.join(" · ")}</Text>;
+          })}
         </View>
       ) : null}
       {canAskQuestions ? (

@@ -62,6 +62,8 @@ export type ProductDraftValues = {
   price: string | null;
   currency: string | null;
   costPrice?: string | null;
+  category?: string | null;
+  supplierId?: string | null;
   availability: ProductAvailabilityValue;
   status: ProductStatusValue;
   mediaUrls: string[];
@@ -955,7 +957,9 @@ export function applyExtractionCardAnswers(
     // Never carry a different option’s currency onto an unlabeled amount.
     ...(options.overridePrice !== undefined && options.currency === ""
       ? { currency: "" }
-      : options.currency?.trim() ? { currency: options.currency.trim() } : {}),
+      : options.currency?.trim()
+        ? { currency: options.currency.trim() }
+        : {}),
     ...(options.availability ? { availability: options.availability } : {}),
   };
 }

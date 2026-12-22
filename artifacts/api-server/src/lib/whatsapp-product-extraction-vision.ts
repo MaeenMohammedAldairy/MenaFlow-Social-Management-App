@@ -10,8 +10,8 @@ import type {
 import { isSettledWhatsAppMediaDownloadStatus } from "./product-extraction-media-policy.ts";
 import {
   prepareVisionImage,
-  readStoredVisionMedia,
-  selectVisionMedia,
+  readStoredVisionMediaEntry,
+  selectVisionMediaEntries,
   visionProductExtractionEnabled,
 } from "./product-vision-extraction.ts";
 import { readMediaObject } from "./whatsapp-media-storage.ts";
@@ -44,6 +44,10 @@ export async function collectStoredVisionImages(
   stored: number;
   used: number;
   pending: number;
+  /** Stored media not fully read, including thumbnail-only videos. */
+  unread: number;
+  /** Video rows represented to the model by a persisted thumbnail. */
+  videoThumbnails: number;
 }> {
   const empty = {
     images: [] as AiImage[],
@@ -53,6 +57,8 @@ export async function collectStoredVisionImages(
     stored: 0,
     used: 0,
     pending: 0,
+    unread: 0,
+    videoThumbnails: 0,
   };
   if (!visionProductExtractionEnabled()) return empty;
   const rows = await db
@@ -66,6 +72,7 @@ export async function collectStoredVisionImages(
       storageProvider: menaWhatsAppMessageMedia.storageProvider,
       storageKey: menaWhatsAppMessageMedia.storageKey,
       storagePath: menaWhatsAppMessageMedia.storagePath,
+      thumbnailPath: menaWhatsAppMessageMedia.thumbnailPath,
       mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
     })
     .from(menaWhatsAppMessageMedia)
@@ -82,30 +89,39 @@ export async function collectStoredVisionImages(
       asc(menaWhatsAppMessageMedia.messageId),
       asc(menaWhatsAppMessageMedia.mediaIndex),
     );
-  const visualRows = rows.filter((row) => {
-    const type = row.mediaType?.toLowerCase() ?? "";
-    const mime = row.mimeType?.toLowerCase() ?? "";
-    return type === "image" || mime.startsWith("image/");
-  });
-  const storedRows = visualRows.filter(
-    (row) => row.downloadStatus === "stored",
-  );
-  const pending = visualRows.filter(
+  // Coverage is over every media row in the group, not only still images.
+  // A stored video whose thumbnail was sent is `used` as a representation but
+  // still counted in `unread` below; a stored video with no thumbnail is
+  // unread outright. Nothing is fabricated to fill those gaps.
+  const allRows = rows;
+  const storedRows = allRows.filter((row) => row.downloadStatus === "stored");
+  const pending = allRows.filter(
     (row) => !isSettledWhatsAppMediaDownloadStatus(row.downloadStatus),
   ).length;
   if (storedRows.length === 0) {
-    return { ...empty, sent: visualRows.length, pending };
+    return { ...empty, sent: allRows.length, pending };
   }
   const images: AiImage[] = [];
   const sourceIds: string[] = [];
   const mediaIds: string[] = [];
-  for (const row of selectVisionMedia(storedRows)) {
+  let videoThumbnails = 0;
+  for (const entry of selectVisionMediaEntries(storedRows)) {
+    const row = entry.row;
     if (!row.messageId) continue;
     try {
-      const buffer = await readStoredVisionMedia(row, readStoredVisionObject);
-      images.push(await prepareVisionImage(buffer, row.mimeType));
+      const buffer = await readStoredVisionMediaEntry(
+        entry,
+        readStoredVisionObject,
+      );
+      images.push(
+        await prepareVisionImage(
+          buffer,
+          entry.kind === "video_thumbnail" ? "image/webp" : row.mimeType,
+        ),
+      );
       sourceIds.push(row.messageId);
       mediaIds.push(row.id);
+      if (entry.kind === "video_thumbnail") videoThumbnails += 1;
     } catch (error) {
       logger.warn(
         {
@@ -120,14 +136,23 @@ export async function collectStoredVisionImages(
       );
     }
   }
+  const representedIds = new Set(mediaIds);
+  const unreadStored = storedRows.filter(
+    (row) => !representedIds.has(row.id),
+  ).length;
   return {
     images,
     sourceIds,
     mediaIds,
-    sent: visualRows.length,
+    sent: allRows.length,
     stored: storedRows.length,
     used: images.length,
     pending,
+    // A thumbnail shows one frame, not the video. It is used above so the
+    // model can see the product cover, and counted here so the media state
+    // stays `partial` instead of claiming the whole video was read.
+    unread: unreadStored + videoThumbnails,
+    videoThumbnails,
   };
 }
 

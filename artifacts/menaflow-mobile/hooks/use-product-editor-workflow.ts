@@ -54,6 +54,8 @@ export const emptyDraft: ProductDraft = {
   price: null,
   currency: null,
   costPrice: null,
+  category: null,
+  supplierId: null,
   availability: "unknown",
   status: "draft",
   mediaUrls: [],
@@ -84,6 +86,8 @@ export function draftFromProduct(product: CatalogProduct): ProductDraft {
     price: normalizeProductPriceInput(product.price),
     currency: product.currency,
     costPrice: normalizeProductPriceInput(product.costPrice),
+    category: product.category,
+    supplierId: product.supplierId,
     availability: product.availability,
     status: product.status,
     mediaUrls: [...product.mediaUrls],
@@ -120,6 +124,8 @@ export function draftFromExtraction(
     aliases: [...extractedData.aliases],
     description: extractedData.description ?? "",
     ...extractionEditorPrice(extractedData),
+    category: suggestion.category ?? null,
+    supplierId: suggestion.supplierId ?? suggestion.supplier?.id ?? null,
     availability: extractedData.availability ?? "unknown",
     status: "draft",
     mediaUrls: [],
@@ -163,6 +169,20 @@ function normalizedDraftForSave(
       costPrice: value.costPrice?.trim()
         ? normalizeMoneyForSave(value.costPrice)
         : null,
+      // Undefined keeps the server value (an older autosaved draft that
+      // predates these fields); an explicit null/blank clears it.
+      category:
+        value.category === undefined
+          ? undefined
+          : value.category?.trim()
+            ? value.category.trim()
+            : null,
+      supplierId:
+        value.supplierId === undefined
+          ? undefined
+          : value.supplierId?.trim()
+            ? value.supplierId.trim()
+            : null,
       inventoryReason: hasStockQuantityChange(value, baseline)
         ? (value.inventoryReason ?? "")
         : "",
