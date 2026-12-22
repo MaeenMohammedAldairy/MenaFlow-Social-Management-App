@@ -16,7 +16,10 @@ const SYNC_STATUS_LABELS: Record<string, string> = {
   partial: "اكتملت جزئيًا",
   failed: "فشلت المزامنة",
   cancelled: "أُلغيت المزامنة",
-  empty: "لا توجد رسائل محفوظة",
+  // "empty" describes the *history import* result, not the group's saved
+  // messages: new messages keep arriving via webhook and are counted on the
+  // same card, so claiming none are saved contradicts the count beside it.
+  empty: "لا توجد رسائل سابقة",
 };
 
 const SYNC_FAILURE_MESSAGES: Record<string, string> = {
@@ -40,7 +43,7 @@ const SYNC_FAILURE_MESSAGES: Record<string, string> = {
 
   // History retrieval.
   EVOLUTION_HISTORY_EMPTY:
-    "لم يعثر الخادم على رسائل سابقة لهذه المجموعة في سجل واتساب المتاح. تحقّق من توفر سجل المحادثة في خدمة الربط، ثم جرّب المزامنة مرة أخرى.",
+    "لم يعثر الخادم على رسائل سابقة لهذه المجموعة في سجل واتساب المتاح بعد. الرسائل الجديدة في المجموعة تستمر في الوصول فور إرسالها، ويمكنك تجربة المزامنة مرة أخرى لاحقًا.",
   EVOLUTION_HISTORY_GROUP_MISMATCH:
     "لم تصل رسائل تخص هذه المجموعة من خدمة الربط. تأكد من اختيار المجموعة الصحيحة ثم أعد المزامنة.",
   EVOLUTION_HISTORY_INVALID_RESPONSE:
