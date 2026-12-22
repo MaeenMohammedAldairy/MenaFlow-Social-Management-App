@@ -942,6 +942,12 @@ export function WhatsAppSyncStatusPanel({
               const isRunning = group.status === "running";
               const isFailed = group.status === "failed";
               const isPartial = group.status === "partial";
+              // History import came back empty (e.g. the provider store has
+              // no earlier messages yet) while realtime messages may already
+              // be saved — surface the recorded reason instead of letting
+              // the status pill contradict the saved count beside it.
+              const isEmptyHistory =
+                group.status === "empty" && Boolean(group.lastError);
               const isIdle = group.status === "idle";
               const syncedTimeLabel =
                 formatArabicRelativeTime(group.lastSyncedAt) ?? "لم تُزامن بعد";
@@ -957,7 +963,9 @@ export function WhatsAppSyncStatusPanel({
                         ? colors.destructive
                         : isRunning
                           ? colors.primary
-                          : colors.border,
+                          : isEmptyHistory
+                            ? colors.warning
+                            : colors.border,
                     },
                   ]}
                 >
@@ -1101,6 +1109,45 @@ export function WhatsAppSyncStatusPanel({
                           style={[
                             styles.inlineCtaLabel,
                             { color: colors.destructiveForeground },
+                          ]}
+                        >
+                          إعادة المحاولة
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+
+                  {!isRunning && !isFailed && isEmptyHistory ? (
+                    <View
+                      style={[
+                        styles.groupFooterStrip,
+                        { borderTopColor: colors.border },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.footerNoticeText,
+                          { color: colors.warning },
+                        ]}
+                      >
+                        {describeWhatsAppSyncFailure(group.lastError)}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={blocked}
+                        onPress={() => runSync(group.groupJid)}
+                        style={({ pressed }) => [
+                          styles.inlineCta,
+                          {
+                            backgroundColor: colors.warning,
+                            opacity: blocked ? 0.55 : pressed ? 0.85 : 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.inlineCtaLabel,
+                            { color: colors.warningForeground },
                           ]}
                         >
                           إعادة المحاولة
