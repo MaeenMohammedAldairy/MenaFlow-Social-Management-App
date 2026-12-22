@@ -201,6 +201,13 @@ export type AiProviderAvailability = {
    * network) falls through within the same call instead of failing it.
    */
   allowProviderFallback?: boolean;
+  /**
+   * Operator order override (env `AI_PROVIDER_ORDER`, e.g. "openai,gemini").
+   * Applies only when no `preferredProvider` is set. Default: Gemini first —
+   * a full week of live extractions completed on the fallback because the
+   * OpenAI primary kept answering 429 before every success.
+   */
+  providerOrder?: string;
 };
 
 /**
@@ -248,9 +255,20 @@ export function planAiProviders(input: AiProviderAvailability): AiProviderPlan {
     return { order, skipped };
   }
 
+  const requested = (input.providerOrder ?? "")
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(
+      (part): part is AiProviderName =>
+        part === "openai" || part === "gemini",
+    );
+  const sequence: AiProviderName[] = requested.length
+    ? [...new Set(requested)]
+    : ["gemini", "openai"];
   const order: AiProviderName[] = [];
-  if (usable("openai")) order.push("openai");
-  if (usable("gemini")) order.push("gemini");
+  for (const provider of sequence) {
+    if (usable(provider)) order.push(provider);
+  }
   return { order, skipped };
 }
 

@@ -86,15 +86,41 @@ test("applying a cooldown never mutates the input state and never shortens a win
   assert.deepEqual(unrelated, cooled);
 });
 
-test("the plan tries OpenAI first and Gemini second when both are usable", () => {
+test("the plan tries Gemini first and OpenAI second when both are usable", () => {
   const plan = planAiProviders({
     openAiKeyPresent: true,
     geminiKeyPresent: true,
     cooldowns: emptyAiProviderCooldowns,
     now,
   });
-  assert.deepEqual(plan.order, ["openai", "gemini"]);
+  assert.deepEqual(plan.order, ["gemini", "openai"]);
   assert.deepEqual(plan.skipped, []);
+});
+
+test("providerOrder overrides the default order and ignores junk tokens", () => {
+  const base = {
+    openAiKeyPresent: true,
+    geminiKeyPresent: true,
+    cooldowns: emptyAiProviderCooldowns,
+    now,
+  };
+  assert.deepEqual(
+    planAiProviders({ ...base, providerOrder: "openai,gemini" }).order,
+    ["openai", "gemini"],
+  );
+  assert.deepEqual(
+    planAiProviders({ ...base, providerOrder: " bogus , GEMINI " }).order,
+    ["gemini"],
+  );
+  // An explicit preferred provider still wins over the configured order.
+  assert.deepEqual(
+    planAiProviders({
+      ...base,
+      providerOrder: "gemini,openai",
+      preferredProvider: "openai",
+    }).order,
+    ["openai"],
+  );
 });
 
 test("a cooling-down OpenAI is skipped without burning a request", () => {
@@ -136,7 +162,7 @@ test("an explicit retry ignores the cooldown window", () => {
     now: now + 1000,
     ignoreCooldowns: true,
   });
-  assert.deepEqual(plan.order, ["openai", "gemini"]);
+  assert.deepEqual(plan.order, ["gemini", "openai"]);
 });
 
 test("a preferred provider is not silently replaced while it is usable", () => {
@@ -182,7 +208,7 @@ test("missing keys are reported instead of producing an empty silent plan", () =
   );
   assert.equal(
     describeAiProviderPlan(plan),
-    "attempted=none skipped=openai:MISSING_KEY,gemini:MISSING_KEY",
+    "attempted=none skipped=gemini:MISSING_KEY,openai:MISSING_KEY",
   );
 });
 

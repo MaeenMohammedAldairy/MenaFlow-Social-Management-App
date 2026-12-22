@@ -614,7 +614,8 @@ const providerCallers: Record<
 };
 
 /**
- * Calls the configured AI provider (OpenAI first, Gemini as fallback).
+ * Calls the configured AI provider (Gemini first by default, OpenAI as
+ * fallback; `AI_PROVIDER_ORDER=openai,gemini` restores the old order).
  * The caller can force a specific provider by passing `preferredProvider`,
  * which is honoured unless that provider is inside its throttle cooldown.
  */
@@ -630,6 +631,7 @@ export async function callAiProvider(
     now,
     ignoreCooldowns: options.ignoreProviderCooldowns,
     allowProviderFallback: options.allowProviderFallback,
+    providerOrder: process.env.AI_PROVIDER_ORDER,
   });
 
   if (plan.order.length === 0) {
