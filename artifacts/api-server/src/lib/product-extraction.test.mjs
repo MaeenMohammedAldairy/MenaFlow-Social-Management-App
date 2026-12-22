@@ -6,6 +6,7 @@ import {
   normalizeProductExtractionResponse,
   productExtractionSourceKey,
 } from "./product-extraction.ts";
+import { deriveCategoryFromText } from "./product-extraction-evidence.ts";
 
 const source = {
   id: "message-1",
@@ -66,6 +67,101 @@ test("accepts a complete candidate only when every required field is grounded", 
   assert.equal(candidate.data.currency, "SAR");
   assert.equal(candidate.complete, true);
   assert.equal(isCompleteProductExtraction(candidate), true);
+});
+
+test("derived category fills the gap when the ad states no category phrase", () => {
+  assert.equal(
+    deriveCategoryFromText({ name: "حمالة صدر بدون حمالات" }),
+    "ملابس داخلية",
+  );
+  assert.equal(
+    deriveCategoryFromText({ name: "وسادة ومقعد داعم للكبار" }),
+    "أثاث ومستلزمات منزل",
+  );
+  // The name tier (what the product IS) beats a passing mention in free text.
+  assert.equal(
+    deriveCategoryFromText({
+      name: "شاحن سريع",
+      text: "مريح كوسادة للجلوس الطويل",
+    }),
+    "إلكترونيات وهواتف",
+  );
+  assert.equal(
+    deriveCategoryFromText({ name: "منتج مجهول تماما", text: "وصف عام بلا دلالة" }),
+    null,
+  );
+});
+
+test("a model-invented taxonomy is still dropped, then rules derive from the merchant's words", () => {
+  const braText =
+    "وصل الجديد الحصري لدينا حمالة صدر بدون حمالات مريحة ودعم طول اليوم، السعر 2750 ريال يمني، متوفر الآن";
+  const braSource = { ...source, text: braText };
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
+    JSON.stringify(
+      extraction({
+        data: {
+          name: "حمالة صدر بدون حمالات",
+          description: braText,
+          price: "2750",
+          currency: "YER",
+          category: "أزياء نسائية",
+        },
+        evidence: {
+          name: "حمالة صدر بدون حمالات",
+          description: braText,
+          price: "2750 ريال",
+          currency: "ريال يمني",
+          availability: "متوفر الآن",
+        },
+      }),
+    ),
+    [braSource],
+  );
+  assert.equal(candidate.data.category, "ملابس داخلية");
+  assert.equal(candidate.data.categorySource, "derived_rules");
+  assert.equal(candidate.confidence.category, 0.5);
+});
+
+test("a literal category phrase in the source is kept as literal, ahead of derivation", () => {
+  const oilText =
+    "زيت الأفغاني الأصلي من قسم زيوت طبيعية، السعر 120 ريال سعودي، متوفر الآن";
+  const oilSource = { ...source, text: oilText };
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(
+    JSON.stringify(
+      extraction({
+        data: {
+          name: "زيت الأفغاني الأصلي",
+          description: oilText,
+          category: "زيوت طبيعية",
+        },
+        evidence: {
+          name: "زيت الأفغاني الأصلي",
+          description: oilText,
+          price: "120 ريال",
+          currency: "ريال سعودي",
+          availability: "متوفر الآن",
+        },
+      }),
+    ),
+    [oilSource],
+  );
+  assert.equal(candidate.data.category, "زيوت طبيعية");
+  assert.equal(candidate.data.categorySource, "literal");
+  assert.equal(candidate.confidence.category, 0.9);
+});
+
+test("a product with no category signal anywhere stays null", () => {
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(extraction()), [
+    source,
+  ]);
+  assert.equal(candidate.data.category, null);
+  assert.equal(candidate.data.categorySource, null);
 });
 
 test("does not accept a price that only matches part of a longer amount", () => {
