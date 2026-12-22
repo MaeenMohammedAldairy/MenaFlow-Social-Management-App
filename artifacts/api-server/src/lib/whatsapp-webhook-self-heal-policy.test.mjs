@@ -119,3 +119,121 @@ test("a rejection followed by a newer accepted event is recovered", () => {
   assert.equal(result.action, "none");
   assert.ok(result.reasons.includes("RECOVERED"));
 });
+
+// ---------------------------------------------------------------------------
+// Silence: a dead Baileys session emits nothing, so no rejection signal ever
+// fires. The probe measures the last accepted event per instance outside the
+// 15-minute window; the policy repairs only past the threshold, from the
+// later of (last accepted, connectedAt).
+// ---------------------------------------------------------------------------
+
+function silentProbe(overrides = {}) {
+  return probe({
+    activeConnections: [
+      {
+        workspaceId: "ws-1",
+        instanceName: "menaflow-active",
+        phoneNumber: "967777000000",
+        connectedAt: new Date("2026-11-24T10:00:00Z"),
+      },
+    ],
+    lastProcessedAtByInstance: {
+      "menaflow-active": new Date("2026-11-25T02:00:00Z"),
+    },
+    ...overrides,
+  });
+}
+
+test("a connected instance silent past the threshold schedules reconnect repair", () => {
+  const result = plan({ probe: silentProbe() });
+  assert.equal(result.action, "sweep_and_reconfigure");
+  assert.equal(result.needsReconnect, true);
+  assert.equal(result.needsSweep, true);
+  assert.equal(result.needsReconfigure, true);
+  assert.deepEqual(result.silentInstanceNames, ["menaflow-active"]);
+  assert.ok(result.reasons.includes("SILENCE_DETECTED"));
+});
+
+test("a freshly connected instance gets grace before silence can fire", () => {
+  const result = plan({
+    probe: silentProbe({
+      activeConnections: [
+        {
+          workspaceId: "ws-1",
+          instanceName: "menaflow-active",
+          phoneNumber: "967777000000",
+          connectedAt: new Date("2026-11-25T19:00:00Z"),
+        },
+      ],
+      lastProcessedAtByInstance: { "menaflow-active": null },
+    }),
+  });
+  assert.equal(result.action, "none");
+  assert.equal(result.needsReconnect, false);
+  assert.deepEqual(result.reasons, ["NO_SIGNAL"]);
+});
+
+test("a recently accepted event means the instance is merely quiet", () => {
+  const result = plan({
+    probe: silentProbe({
+      lastProcessedAtByInstance: {
+        "menaflow-active": new Date("2026-11-25T19:30:00Z"),
+      },
+    }),
+  });
+  assert.equal(result.action, "none");
+  assert.equal(result.needsReconnect, false);
+});
+
+test("silence repair respects its own cooldown per instance", () => {
+  const result = plan({
+    probe: silentProbe(),
+    lastRepairAtByInstance: {
+      "menaflow-active": Date.parse("2026-11-25T19:00:00Z"),
+    },
+  });
+  assert.equal(result.action, "none");
+  assert.equal(result.needsReconnect, false);
+  assert.ok(result.reasons.includes("SILENCE_DETECTED"));
+  assert.ok(result.reasons.includes("RECONFIGURE_COOLDOWN"));
+});
+
+test("silence with invalid configuration never writes to Evolution", () => {
+  const result = plan({ probe: silentProbe(), configurationValid: false });
+  assert.equal(result.action, "none");
+  assert.equal(result.needsReconnect, false);
+  assert.equal(result.needsReconfigure, false);
+  assert.ok(result.reasons.includes("SILENCE_DETECTED"));
+  assert.ok(result.reasons.includes("CONFIG_INVALID_NO_RECONFIGURE"));
+});
+
+test("recovery on one instance does not mask another silent instance", () => {
+  const result = plan({
+    probe: probe({
+      rejectedSecretCount: 1,
+      lastRejectedAt: new Date("2026-11-25T19:50:00Z"),
+      lastAcceptedAt: new Date("2026-11-25T19:58:00Z"),
+      activeConnections: [
+        {
+          workspaceId: "ws-1",
+          instanceName: "menaflow-active",
+          phoneNumber: "967777000000",
+          connectedAt: new Date("2026-11-24T10:00:00Z"),
+        },
+        {
+          workspaceId: "ws-2",
+          instanceName: "menaflow-silent",
+          phoneNumber: "967777111111",
+          connectedAt: new Date("2026-11-24T10:00:00Z"),
+        },
+      ],
+      lastProcessedAtByInstance: {
+        "menaflow-active": new Date("2026-11-25T19:58:00Z"),
+        "menaflow-silent": new Date("2026-11-25T02:00:00Z"),
+      },
+    }),
+  });
+  assert.equal(result.needsReconnect, true);
+  assert.deepEqual(result.silentInstanceNames, ["menaflow-silent"]);
+  assert.ok(result.reasons.includes("SILENCE_DETECTED"));
+});

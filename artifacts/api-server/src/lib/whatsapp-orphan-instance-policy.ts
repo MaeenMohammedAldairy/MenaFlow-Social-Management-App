@@ -159,6 +159,74 @@ export function parseEvolutionInstanceList(payload: unknown): EvolutionInstanceS
   return parsed;
 }
 
+/** One `mena_whatsapp_connections` row, reduced to what claim liveness needs. */
+export type ConnectionClaimRow = {
+  instanceName: string;
+  phoneDigits: string | null;
+  status: string;
+  connectedAt: Date | string | null;
+};
+
+function claimTime(value: Date | string | null): number | null {
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isFinite(time) ? time : null;
+  }
+  if (typeof value === "string" && value.length > 0) {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : null;
+  }
+  return null;
+}
+
+/**
+ * Which instances connection rows still *live-claim*, for the sweep.
+ *
+ * A `connected` row always claims its instance. A `disconnected` row claims
+ * it too — unless the same phone number has since been connected by a newer
+ * row, which supersedes it. Without the supersede rule the old row protects
+ * its leftover instance forever: the sweep may never delete a claimed name,
+ * and nothing else ever deletes the row, so a zombie instance from a previous
+ * pairing era (for example a legacy workspace-named instance for a number now
+ * connected under its deterministic name) can neither be swept nor safely
+ * ignored — it keeps competing for the same WhatsApp account.
+ *
+ * Conservative where the data cannot prove supersession: a row with no phone
+ * digits, or no connection timestamp, keeps its claim.
+ */
+export function computeLiveClaimedInstanceNames(
+  rows: readonly ConnectionClaimRow[],
+): Set<string> {
+  const newestConnectedAtByPhone = new Map<string, number>();
+  for (const row of rows) {
+    if (row.status !== "connected") continue;
+    const phone = whatsappPhoneDigits(row.phoneDigits);
+    if (!phone) continue;
+    const at = claimTime(row.connectedAt) ?? 0;
+    const known = newestConnectedAtByPhone.get(phone);
+    if (known === undefined || at > known) {
+      newestConnectedAtByPhone.set(phone, at);
+    }
+  }
+
+  const claimed = new Set<string>();
+  for (const row of rows) {
+    if (row.status === "connected") {
+      claimed.add(row.instanceName);
+      continue;
+    }
+    const phone = whatsappPhoneDigits(row.phoneDigits);
+    const rowAt = claimTime(row.connectedAt);
+    const successorAt = phone ? newestConnectedAtByPhone.get(phone) : undefined;
+    const superseded =
+      successorAt !== undefined && rowAt !== null && successorAt > rowAt;
+    if (!superseded) {
+      claimed.add(row.instanceName);
+    }
+  }
+  return claimed;
+}
+
 export type OrphanCleanupPlan = {
   /** Instance names safe to delete, in the order Evolution reported them. */
   toDelete: EvolutionInstanceSummary[];
@@ -179,7 +247,10 @@ export function planOrphanInstanceCleanup(input: {
   instances: readonly EvolutionInstanceSummary[];
   /** The instance this request is connecting or re-registering. */
   keepInstanceName: string | null;
-  /** Every instance name a connection row in any workspace claims. */
+  /**
+   * Every instance name a connection row live-claims — see
+   * `computeLiveClaimedInstanceNames` for how superseded rows expire.
+   */
   claimedInstanceNames: ReadonlySet<string> | readonly string[];
   /** Digits of the phone number being connected, when known. */
   phoneNumber?: string | null;
