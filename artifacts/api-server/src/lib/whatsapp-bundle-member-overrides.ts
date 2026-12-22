@@ -30,7 +30,21 @@ export class WhatsAppBundleOverrideError extends Error {
     | "BUNDLE_NOT_FOUND"
     | "MESSAGE_NOT_IN_BUNDLE"
     | "BUNDLE_TOO_LARGE"
-    | "INVALID_CHOICE";
+    | "INVALID_CHOICE"
+    // One code per merchant-actionable refusal rule, so the editor can name
+    // the exact fix instead of one generic «تعذّر تطبيق الاختيار» for every
+    // cause. INVALID_CHOICE remains the stale/structural fallback.
+    | "MOVE_TARGET_NOT_FOUND"
+    | "MOVE_SENDER_MISMATCH"
+    | "MOVE_BLOCKED_BY_REJECTION"
+    | "MOVE_WITH_TEXT_NOT_ALLOWED"
+    | "MOVE_WITH_CAPTION_NOT_ALLOWED"
+    | "MOVE_MEDIA_NOT_STORED"
+    | "BUNDLE_TOO_SMALL_TO_REMOVE"
+    | "PRIMARY_AD_REQUIRES_TEXT"
+    | "COVER_MEDIA_INVALID"
+    | "MULTIPLE_PRIMARY_ADS"
+    | "MULTIPLE_COVERS";
 
   constructor(code: WhatsAppBundleOverrideError["code"]) {
     super(code);
@@ -101,12 +115,14 @@ export async function setWhatsAppBundleMemberOverrides(input: {
   const { workspaceId, bundleId, updates, moveToBundleId: destination } = input;
   const ids = updates.map((item) => item.messageId);
   const invalid = () => new WhatsAppBundleOverrideError("INVALID_CHOICE");
+  if (updates.filter((u) => u.primaryAd).length > 1)
+    throw new WhatsAppBundleOverrideError("MULTIPLE_PRIMARY_ADS");
+  if (updates.filter((u) => u.coverMediaId).length > 1)
+    throw new WhatsAppBundleOverrideError("MULTIPLE_COVERS");
   if (
     !ids.length ||
     new Set(ids).size !== ids.length ||
     destination === bundleId ||
-    updates.filter((u) => u.primaryAd).length > 1 ||
-    updates.filter((u) => u.coverMediaId).length > 1 ||
     updates.some(
       (u) => (u.primaryAd || u.coverMediaId) && (!u.included || destination),
     ) ||
@@ -184,7 +200,8 @@ export async function setWhatsAppBundleMemberOverrides(input: {
       tx,
     );
     const returning = Boolean(destination && updates[0].included);
-    if (destination && (!source || !target)) throw invalid();
+    if (destination && (!source || !target))
+      throw new WhatsAppBundleOverrideError("MOVE_TARGET_NOT_FOUND");
     const sourceIds = new Set(
       source?.memberIds ??
         [scope.left, scope.right].filter(
@@ -218,14 +235,13 @@ export async function setWhatsAppBundleMemberOverrides(input: {
         !messages[0].sender ||
         messages.some((m) => m.sender !== messages[0].sender)
       )
-        throw invalid();
+        throw new WhatsAppBundleOverrideError("MOVE_SENDER_MISMATCH");
       const from = returning ? targetIds : sourceIds;
       const to = returning ? sourceIds : targetIds;
-      if (
-        from.size - ids.length < 2 ||
-        to.size + ids.length > GROUP_REOPEN_MEMBER_LIMIT
-      )
-        throw invalid();
+      if (from.size - ids.length < 2)
+        throw new WhatsAppBundleOverrideError("BUNDLE_TOO_SMALL_TO_REMOVE");
+      if (to.size + ids.length > GROUP_REOPEN_MEMBER_LIMIT)
+        throw new WhatsAppBundleOverrideError("BUNDLE_TOO_LARGE");
       const veto = await tx
         .select({ id: edges.id })
         .from(edges)
@@ -237,7 +253,8 @@ export async function setWhatsAppBundleMemberOverrides(input: {
           ),
         )
         .limit(1);
-      if (veto.length) throw invalid();
+      if (veto.length)
+        throw new WhatsAppBundleOverrideError("MOVE_BLOCKED_BY_REJECTION");
     }
     const media = await tx
       .select({
@@ -270,7 +287,7 @@ export async function setWhatsAppBundleMemberOverrides(input: {
       if (previous.moves.get(id)?.to !== (returning ? destination : undefined))
         throw invalid();
       if (item.primaryAd && !row.text?.trim() && !row.caption?.trim())
-        throw invalid();
+        throw new WhatsAppBundleOverrideError("PRIMARY_AD_REQUIRES_TEXT");
       const files = media.filter((m) => m.messageId === id);
       if (
         item.coverMediaId &&
@@ -281,16 +298,20 @@ export async function setWhatsAppBundleMemberOverrides(input: {
             m.status === "stored",
         )
       )
-        throw invalid();
-      if (
-        destination &&
-        !returning &&
-        (!files.length ||
-          files.some((m) => m.type !== "image" || m.status !== "stored") ||
-          row.text?.trim() ||
-          row.caption?.trim())
-      )
-        throw invalid();
+        throw new WhatsAppBundleOverrideError("COVER_MEDIA_INVALID");
+      if (destination && !returning) {
+        if (row.text?.trim())
+          throw new WhatsAppBundleOverrideError("MOVE_WITH_TEXT_NOT_ALLOWED");
+        if (row.caption?.trim())
+          throw new WhatsAppBundleOverrideError(
+            "MOVE_WITH_CAPTION_NOT_ALLOWED",
+          );
+        if (
+          !files.length ||
+          files.some((m) => m.type !== "image" || m.status !== "stored")
+        )
+          throw new WhatsAppBundleOverrideError("MOVE_MEDIA_NOT_STORED");
+      }
       if (!item.included && !files.length) throw invalid();
       if (!source && (!item.included || item.primaryAd || item.coverMediaId))
         throw invalid();
