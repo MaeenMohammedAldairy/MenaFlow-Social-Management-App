@@ -1,0 +1,1 @@
+ALTER TABLE "mena_whatsapp_connections" ADD CONSTRAINT "mena_whatsapp_connections_status_check" CHECK ("mena_whatsapp_connections"."status" IN ('connecting', 'connected', 'disconnected', 'failed'));

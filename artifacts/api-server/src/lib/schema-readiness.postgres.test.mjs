@@ -201,6 +201,9 @@ test(
         // Workspace product suppliers, group memberships and supplier offers
         // (applied live as 20261222002948 after review).
         "20261222001000_product_suppliers_offers.sql",
+        // Connection lifecycle CHECK on mena_whatsapp_connections.status
+        // (applied live as 20261222012901 after review).
+        "20261222013000_whatsapp_connection_status_check.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

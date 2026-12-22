@@ -142,6 +142,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261221195747:whatsapp_group_status_tristate",
   "20261221234509:extraction_suggestion_complete",
   "20261222002948:product_suppliers_offers",
+  "20261222012901:whatsapp_connection_status_check",
 ];
 
 /**
@@ -165,6 +166,7 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261217120000_whatsapp_group_status_tristate": "20261221195747",
   "20261221210000_extraction_suggestion_complete": "20261221234509",
   "20261222001000_product_suppliers_offers": "20261222002948",
+  "20261222013000_whatsapp_connection_status_check": "20261222012901",
 };
 
 const liveByVersion = new Map(
