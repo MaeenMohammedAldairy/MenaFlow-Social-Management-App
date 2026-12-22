@@ -216,6 +216,14 @@ test(
             readStoredVisionMediaEntry: async () => null,
             selectVisionMedia: () => [],
             selectVisionMediaEntries: () => [],
+            VISION_READ_FAILED_EVENT: "EXTRACTION_VISION_READ_FAILED",
+            totalVisionReadFailure: (input) =>
+              input.stored > 0 && input.used === 0 && input.readFailures > 0
+                ? {
+                    kind: "UNKNOWN",
+                    reason: String(input.firstReadFailureReason ?? "").slice(0, 160),
+                  }
+                : null,
           },
         }),
       );
