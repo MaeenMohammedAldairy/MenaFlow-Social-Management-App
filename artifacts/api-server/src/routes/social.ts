@@ -119,9 +119,19 @@ async function withWhatsAppPhoneLock<T>(
     try {
       return await run();
     } finally {
-      await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-        key,
-      ]);
+      // A failed unlock must not mask the result of `run()` (e.g. a successful
+      // status confirmation); the advisory lock dies with the session anyway.
+      try {
+        await client.query(
+          "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+          [key],
+        );
+      } catch (unlockError) {
+        logger.error(
+          { unlockError },
+          "Failed to release WhatsApp phone pairing lock",
+        );
+      }
     }
   } finally {
     client.release();
@@ -591,6 +601,7 @@ router.post(
               instanceName,
               phoneNumber,
               status: "connected",
+              connectedAt: new Date(),
             },
           });
       });

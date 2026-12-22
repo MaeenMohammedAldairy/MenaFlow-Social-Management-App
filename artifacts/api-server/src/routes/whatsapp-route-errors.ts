@@ -12,9 +12,7 @@ export function evolutionErrorResponse(
       logger.error(`${operation}: ${error.message}`);
     }
     const message =
-      error.message === "WHATSAPP_CONNECTED_DURING_CODE_REFRESH"
-        ? "تم تأكيد اتصال واتساب أثناء طلب رمز جديد. حدّث حالة الاتصال قبل إعادة المحاولة."
-        : error.statusCode === 503
+      error.statusCode === 503
           ? "خدمة ربط واتساب غير متاحة حاليًا. تواصل مع الدعم الفني أو حاول لاحقًا."
           : error.statusCode === 404
             ? "لم تعد جلسة واتساب نشطة. ابدأ الربط من جديد."

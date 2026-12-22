@@ -542,7 +542,7 @@ export function WhatsAppPairingModal({
               >
                 {busy
                   ? "جارٍ التنفيذ…"
-                  : input.pairingCode
+                  : input.pairingCode || input.qrCodeBase64
                     ? "إلغاء المحاولة"
                     : "إلغاء"}
               </Text>
