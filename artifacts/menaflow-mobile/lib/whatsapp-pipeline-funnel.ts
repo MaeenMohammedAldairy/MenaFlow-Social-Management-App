@@ -30,7 +30,7 @@ export function pipelineFunnelStages(
   return [
     {
       key: "messagesReceived",
-      label: "رسائل واردة",
+      label: "رسائل المجموعات المختارة",
       count: summary.messagesReceived,
       attention: false,
       detail: null,
