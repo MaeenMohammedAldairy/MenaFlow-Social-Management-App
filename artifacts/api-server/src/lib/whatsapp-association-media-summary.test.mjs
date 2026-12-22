@@ -29,6 +29,7 @@ test("association media summary separates stored, pending, retryable failure and
     pendingMediaCount: 1,
     failedMediaCount: 2,
     expiredMediaCount: 1,
+    imageSha256s: [],
   });
 });
 

@@ -302,6 +302,20 @@
       "when": 1797542493331,
       "tag": "0042_wonderful_karen_page",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797898555106,
+      "tag": "0043_rapid_joseph",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797902959815,
+      "tag": "0044_rare_scrambler",
+      "breakpoints": true
     }
   ]
 }

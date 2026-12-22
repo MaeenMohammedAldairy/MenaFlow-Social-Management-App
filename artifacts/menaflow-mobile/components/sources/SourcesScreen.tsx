@@ -17,6 +17,8 @@ import {
   getOnboardingStatus,
   getOnboardingStatusQueryKey,
   getSocialConnections,
+  getSocialWhatsappPipelineSummary,
+  getGetSocialWhatsappPipelineSummaryQueryKey,
   type WhatsAppGroupMessagesResponse,
   type WhatsAppMessage,
   type WhatsAppSyncStatusResponse,
@@ -58,7 +60,13 @@ import {
 } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
 import { randomUUID } from "expo-crypto";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAuth } from "@clerk/expo";
 import {
   getCountries,
@@ -134,6 +142,7 @@ import {
   WhatsAppGroupWorkspaceModal,
   WhatsAppGroupsManagerModal,
   WhatsAppPairingModal,
+  WhatsAppPipelineFunnel,
   WhatsAppSyncStatusPanel,
   type GroupMessagesFilter,
   type MessageRange,
@@ -307,6 +316,18 @@ function SourcesContent({
   const [whatsappInput, setWhatsappInput] =
     useState<WhatsAppPairingInput | null>(null);
   const whatsappConnectInFlight = useRef(false);
+  // Bumped whenever the pairing poll settles the flow (connected) or the user
+  // cancels, so a late-resolving submit — e.g. the modal's code-expiry
+  // auto-refresh racing a successful pairing — cannot resurrect the modal
+  // over the success screen or surface a spurious error there.
+  const whatsappPairingSessionRef = useRef(0);
+  const setWhatsAppPairingInputFromPoll = useCallback(
+    (action: Parameters<typeof setWhatsappInput>[0]) => {
+      whatsappPairingSessionRef.current += 1;
+      setWhatsappInput(action);
+    },
+    [],
+  );
   const [whatsappPhoneCountry, setWhatsappPhoneCountry] = useState<CountryCode>(
     deviceCountry ?? "SA",
   );
@@ -323,7 +344,7 @@ function SourcesContent({
     pollingRestart: whatsappPollingRestart,
     userId,
     includeWhatsApp,
-    setInput: setWhatsappInput,
+    setInput: setWhatsAppPairingInputFromPoll,
     setTimedOut: setWhatsappPairingTimedOut,
     setError: setWhatsappError,
     setSetupInitialized: setWhatsappSetupInitialized,
@@ -843,6 +864,7 @@ function SourcesContent({
     )
       return;
 
+    const sessionAtStart = whatsappPairingSessionRef.current;
     const parsedPhoneNumber = parseWhatsAppPhoneNumber(
       whatsappInput.phoneNumber,
       whatsappPhoneCountry,
@@ -891,6 +913,16 @@ function SourcesContent({
         return;
       }
 
+      if (whatsappPairingSessionRef.current !== sessionAtStart) {
+        // The poll already completed the pairing (or the user cancelled)
+        // while this request was in flight; do not reopen the modal with a
+        // fresh code over the settled outcome.
+        await queryClient.invalidateQueries({
+          queryKey: getGetSocialConnectionsQueryKey(),
+        });
+        return;
+      }
+
       setWhatsappInput({
         phoneNumber: pairing.phoneNumber,
         instanceName: pairing.instanceName,
@@ -900,6 +932,12 @@ function SourcesContent({
       });
       setWhatsappPollingRestart((current) => current + 1);
     } catch (err: unknown) {
+      if (whatsappPairingSessionRef.current !== sessionAtStart) {
+        // Pairing already settled (connected/cancelled) while this request
+        // was in flight; its late error (e.g. "already linked" from a
+        // code-expiry auto-refresh) must not surface over the outcome.
+        return;
+      }
       const status =
         err && typeof err === "object" && "status" in err
           ? err.status
@@ -958,11 +996,18 @@ function SourcesContent({
   };
 
   const cancelWhatsAppPairing = async () => {
-    if (!whatsappInput?.pairingCode) {
+    // A QR-only pairing (no numeric code) is still a live server-side
+    // pairing session: closing the modal must cancel it on the server too,
+    // otherwise the connection row stays `connecting` and the Evolution
+    // pairing session keeps running after the user walks away.
+    if (!whatsappInput?.pairingCode && !whatsappInput?.qrCodeBase64) {
+      whatsappPairingSessionRef.current += 1;
       setWhatsappInput(null);
       return;
     }
     if (busySources.whatsapp || whatsappConnectInFlight.current) return;
+
+    whatsappPairingSessionRef.current += 1;
 
     whatsappConnectInFlight.current = true;
     setSourceBusy("whatsapp", true);
@@ -971,11 +1016,9 @@ function SourcesContent({
       await deleteWhatsAppConnection({ cancelPairing: true });
       await invalidateConnectionQueries();
       setWhatsappInput(null);
-    } catch (error) {
+    } catch {
       setWhatsappError(
-        error instanceof Error && error.message.includes("تم تأكيد")
-          ? error.message
-          : "تعذر إلغاء محاولة الربط. تحقق من الاتصال وحاول مرة أخرى.",
+        "تعذر إلغاء محاولة الربط. تحقق من الاتصال وحاول مرة أخرى.",
       );
     } finally {
       whatsappConnectInFlight.current = false;
@@ -1151,6 +1194,18 @@ function SourcesContent({
       if (runningAny && groupMessagesOpen) return 5_000;
       return runningAny ? 15_000 : 60_000;
     },
+  });
+  // Funnel stage counts (strict plan Phase 4): same cadence logic as the
+  // sync status — fast while analysis is running, leisurely otherwise.
+  const pipelineSummaryQuery = useQuery({
+    queryKey: getGetSocialWhatsappPipelineSummaryQueryKey(),
+    queryFn: getSocialWhatsappPipelineSummary,
+    enabled: isFocused && scopeReady && Boolean(connections?.whatsapp),
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) =>
+      (query.state.data?.extractionJobsOpen ?? 0) > 0 ? 15_000 : 60_000,
   });
   useEffect(() => {
     const groups = syncStatusQuery.data?.groups;
@@ -2961,6 +3016,7 @@ function SourcesContent({
             />
           </Panel>
         ) : connections?.whatsapp && isConnected("whatsapp") ? (
+          <>
           <WhatsAppSyncStatusPanel
             accountName={
               connections.whatsapp.accountName ||
@@ -3006,6 +3062,10 @@ function SourcesContent({
             onRepairWebhook={() => void repairWhatsAppWebhook()}
             repairingWebhook={repairingWebhook}
           />
+          {pipelineSummaryQuery.data ? (
+            <WhatsAppPipelineFunnel summary={pipelineSummaryQuery.data} />
+          ) : null}
+          </>
         ) : (
           <Panel style={styles.syncEmptyPanel}>
             <View style={styles.disconnectedTop}>

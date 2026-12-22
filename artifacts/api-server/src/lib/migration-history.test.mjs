@@ -21,9 +21,13 @@
  * message names the exact edit.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { migrationFiles } from "./test-support/migration-checks.mjs";
+import {
+  migrationFiles,
+  MIGRATIONS_DIR,
+} from "./test-support/migration-checks.mjs";
 
 /**
  * Every row of `supabase_migrations.schema_migrations` on the live project, in
@@ -140,7 +144,28 @@ const LIVE_MIGRATION_HISTORY = [
   "20261217162021:whatsapp_direct_delete_status_checks",
   "20261217164752:whatsapp_drop_legacy_owner_unique_indexes",
   "20261221195747:whatsapp_group_status_tristate",
+  "20261221234509:extraction_suggestion_complete",
+  "20261222002948:product_suppliers_offers",
+  "20261222012901:whatsapp_connection_status_check",
+  "20261222193624:whatsapp_connection_unlinked_at",
+  "20261222193629:group_auto_extract_default_on",
+  "20261222193644:product_regional_prices",
 ];
+
+/**
+ * Repository files written ahead of their live application: built and
+ * verified locally, applied to the live project by the owner together with
+ * the release that needs them. Listed so the "every file is live or mapped"
+ * assertion below stays green without pretending the migration ran.
+ *
+ * Entry shape mirrors APPLIED_UNDER_ANOTHER_VERSION: the file's base name is
+ * the key, and the value must be the file's own `-- applied-as:` header line.
+ * The test asserts the two agree, so an entry cannot outlive the file it
+ * excuses. When a pending migration applies, move it out of this map: into
+ * LIVE_MIGRATION_HISTORY under the version Supabase stamped, plus
+ * APPLIED_UNDER_ANOTHER_VERSION if that version differs from the file prefix.
+ */
+const PENDING_LOCAL_MIGRATIONS = {};
 
 /**
  * Repository files that describe a migration the live project already records
@@ -161,6 +186,12 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261216000300_whatsapp_direct_delete_status_checks": "20261217162021",
   "20261216000400_whatsapp_drop_legacy_owner_unique_indexes": "20261217164752",
   "20261217120000_whatsapp_group_status_tristate": "20261221195747",
+  "20261221210000_extraction_suggestion_complete": "20261221234509",
+  "20261222001000_product_suppliers_offers": "20261222002948",
+  "20261222013000_whatsapp_connection_status_check": "20261222012901",
+  "20261222014000_whatsapp_connection_unlinked_at": "20261222193624",
+  "20261222015000_group_auto_extract_default_on": "20261222193629",
+  "20261222016000_product_regional_prices": "20261222193644",
 };
 
 const liveByVersion = new Map(
@@ -214,7 +245,8 @@ test("every migration file is either applied live or mapped to the version that 
     .map(({ name }) => name.replace(/\.sql$/, ""))
     .filter((name) => {
       if (liveByVersion.has(name.slice(0, 14))) return false;
-      return !APPLIED_UNDER_ANOTHER_VERSION[name];
+      if (APPLIED_UNDER_ANOTHER_VERSION[name]) return false;
+      return !PENDING_LOCAL_MIGRATIONS[name];
     });
 
   assert.deepEqual(
@@ -249,6 +281,35 @@ test("each mapped file exists and names the version it was applied as", () => {
       fileName.slice(15),
       `${fileName} is mapped to ${liveVersion}, but the live project records ` +
         `that version as ${recordedName}`,
+    );
+  }
+});
+
+test("pending local migrations exist, stay out of the live history, and say so in their headers", () => {
+  const fileNames = new Set(
+    migrationFiles().map(({ name }) => name.replace(/\.sql$/, "")),
+  );
+  for (const [fileName, declared] of Object.entries(PENDING_LOCAL_MIGRATIONS)) {
+    assert.ok(
+      fileNames.has(fileName),
+      `pending file does not exist: ${fileName}`,
+    );
+    assert.equal(
+      declared,
+      fileName,
+      `pending entry ${fileName} must declare its own basename`,
+    );
+    assert.ok(
+      !liveByVersion.has(fileName.slice(0, 14)),
+      `${fileName} is already in the live history — move it into ` +
+        `LIVE_MIGRATION_HISTORY and APPLIED_UNDER_ANOTHER_VERSION`,
+    );
+    const sql = readFileSync(`${MIGRATIONS_DIR}/${fileName}.sql`, "utf8");
+    assert.match(
+      sql,
+      new RegExp(`^-- applied-as:\\s*${fileName}\\s*$`, "m"),
+      `${fileName} must carry its -- applied-as: header so the pending ` +
+        `registry cannot silently describe a different file`,
     );
   }
 });

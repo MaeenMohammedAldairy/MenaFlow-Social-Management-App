@@ -116,6 +116,7 @@ import type {
   ProductDraftResponse,
   ProductExtractionDismissResponse,
   ProductExtractionListResponse,
+  ProductExtractionMergeResponse,
   ProductExtractionMetrics,
   ProductExtractionReprocessResponse,
   ProductExtractionRestoreResponse,
@@ -149,6 +150,8 @@ import type {
   SocialAccountDetails,
   SocialConnectionsResponse,
   SubscriptionOverview,
+  SupplierPreferredPriceLabelInput,
+  SupplierPreferredPriceLabelResponse,
   TestWhatsAppAutoReply200,
   TriggerWhatsAppSyncBody,
   UnregisterPushTokenParams,
@@ -187,6 +190,7 @@ import type {
   WhatsAppMediaUrlResponse,
   WhatsAppPairingCodeInput,
   WhatsAppPairingCodeResponse,
+  WhatsAppPipelineSummary,
   WhatsAppSenderPolicyInput,
   WhatsAppSenderPolicyResult,
   WhatsAppSyncSettings,
@@ -1741,6 +1745,107 @@ export function useGetSocialConnections<TData = Awaited<ReturnType<typeof getSoc
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetSocialConnectionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetSocialWhatsappPipelineSummaryUrl = () => {
+
+
+
+
+  return `/api/social/whatsapp/pipeline-summary`
+}
+
+/**
+ * @summary WhatsApp pipeline stage counts for the workspace (funnel strip)
+ */
+export const getSocialWhatsappPipelineSummary = async ( options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppPipelineSummary> => {
+
+  return customFetch<WhatsAppPipelineSummary>(getGetSocialWhatsappPipelineSummaryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSocialWhatsappPipelineSummaryQueryKey = () => {
+    return [
+    `/api/social/whatsapp/pipeline-summary`
+    ] as const;
+    }
+
+
+export const getGetSocialWhatsappPipelineSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSocialWhatsappPipelineSummaryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>> = ({ signal }) => getSocialWhatsappPipelineSummary({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSocialWhatsappPipelineSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>>
+export type GetSocialWhatsappPipelineSummaryQueryError = ErrorType<ApiError>
+
+
+/** @summary WhatsApp pipeline stage counts for the workspace (funnel strip) */
+export function useGetSocialWhatsappPipelineSummary<TData = Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary WhatsApp pipeline stage counts for the workspace (funnel strip) */
+export function useGetSocialWhatsappPipelineSummary<TData = Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary WhatsApp pipeline stage counts for the workspace (funnel strip) */
+export function useGetSocialWhatsappPipelineSummary<TData = Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary WhatsApp pipeline stage counts for the workspace (funnel strip) */
+export function useGetSocialWhatsappPipelineSummary<TData = Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialWhatsappPipelineSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSocialWhatsappPipelineSummaryQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -5982,6 +6087,83 @@ export const useExtractScannedPostProduct = <TError = ErrorType<ApiError>,
       return useMutation(getExtractScannedPostProductMutationOptions(options), queryClient);
     }
 
+export const getSetSupplierPreferredPriceLabelUrl = (supplierId: string,) => {
+
+
+
+
+  return `/api/social/products/suppliers/${supplierId}/preferred-price-label`
+}
+
+/**
+ * Stores the merchant's preferred price label on the workspace supplier row, so every product and future offer from that supplier resolves the same price. A null or blank label clears the preference.
+ * @summary Remember which supplier price label the catalog should prefer
+ */
+export const setSupplierPreferredPriceLabel = async (supplierId: string,
+    supplierPreferredPriceLabelInput: SupplierPreferredPriceLabelInput, options?: Parameters<typeof customFetch>[1]): Promise<SupplierPreferredPriceLabelResponse> => {
+
+  return customFetch<SupplierPreferredPriceLabelResponse>(getSetSupplierPreferredPriceLabelUrl(supplierId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(supplierPreferredPriceLabelInput)
+  }
+);}
+
+
+
+
+
+export const getSetSupplierPreferredPriceLabelMutationKey = () => ['setSupplierPreferredPriceLabel'] as const;
+
+export const getSetSupplierPreferredPriceLabelMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, TError,SetSupplierPreferredPriceLabelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, TError,SetSupplierPreferredPriceLabelMutationVariables, TContext> => {
+
+const mutationKey = getSetSupplierPreferredPriceLabelMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, SetSupplierPreferredPriceLabelMutationVariables> = (props) => {
+          const {supplierId,data} = props ?? {};
+
+          return  setSupplierPreferredPriceLabel(supplierId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSupplierPreferredPriceLabelMutationResult = NonNullable<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>>
+    export type SetSupplierPreferredPriceLabelMutationBody = BodyType<SupplierPreferredPriceLabelInput>
+    export type SetSupplierPreferredPriceLabelMutationError = ErrorType<ApiError>
+    export type SetSupplierPreferredPriceLabelMutationVariables = {supplierId: string;data: BodyType<SupplierPreferredPriceLabelInput>}
+
+    /**
+ * Stores the merchant's preferred price label on the workspace supplier row, so every product and future offer from that supplier resolves the same price. A null or blank label clears the preference.
+ * @summary Remember which supplier price label the catalog should prefer
+ */
+export const useSetSupplierPreferredPriceLabel = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>, TError,SetSupplierPreferredPriceLabelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSupplierPreferredPriceLabel>>,
+        TError,
+        SetSupplierPreferredPriceLabelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetSupplierPreferredPriceLabelMutationOptions(options), queryClient);
+    }
+
 export const getVerifyCatalogProductUrl = (id: string,) => {
 
 
@@ -7325,6 +7507,83 @@ export const useProposeProductUpdate = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getProposeProductUpdateMutationOptions(options), queryClient);
+    }
+
+export const getMergeProductExtractionUrl = (suggestionId: string,) => {
+
+
+
+
+  return `/api/social/products/whatsapp-extractions/${suggestionId}/merge`
+}
+
+/**
+ * One-tap fill-only merge: writes fields the product does not have yet (empty description/category/price/availability, new aliases) and appends the suggestion's source media. Never overwrites an existing merchant value — corrections belong in the proposal flow. The suggestion closes as accepted_update with the merge in its evidence.
+ * @summary Merge a duplicate suggestion into its matching catalog product
+ */
+export const mergeProductExtraction = async (suggestionId: string,
+    productUpdateProposalInput?: ProductUpdateProposalInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductExtractionMergeResponse> => {
+
+  return customFetch<ProductExtractionMergeResponse>(getMergeProductExtractionUrl(suggestionId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(productUpdateProposalInput)
+  }
+);}
+
+
+
+
+
+export const getMergeProductExtractionMutationKey = () => ['mergeProductExtraction'] as const;
+
+export const getMergeProductExtractionMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mergeProductExtraction>>, TError,MergeProductExtractionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mergeProductExtraction>>, TError,MergeProductExtractionMutationVariables, TContext> => {
+
+const mutationKey = getMergeProductExtractionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mergeProductExtraction>>, MergeProductExtractionMutationVariables> = (props) => {
+          const {suggestionId,data} = props ?? {};
+
+          return  mergeProductExtraction(suggestionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MergeProductExtractionMutationResult = NonNullable<Awaited<ReturnType<typeof mergeProductExtraction>>>
+    export type MergeProductExtractionMutationBody = BodyType<ProductUpdateProposalInput> | undefined
+    export type MergeProductExtractionMutationError = ErrorType<ApiError>
+    export type MergeProductExtractionMutationVariables = {suggestionId: string;data?: BodyType<ProductUpdateProposalInput>}
+
+    /**
+ * One-tap fill-only merge: writes fields the product does not have yet (empty description/category/price/availability, new aliases) and appends the suggestion's source media. Never overwrites an existing merchant value — corrections belong in the proposal flow. The suggestion closes as accepted_update with the merge in its evidence.
+ * @summary Merge a duplicate suggestion into its matching catalog product
+ */
+export const useMergeProductExtraction = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mergeProductExtraction>>, TError,MergeProductExtractionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mergeProductExtraction>>,
+        TError,
+        MergeProductExtractionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMergeProductExtractionMutationOptions(options), queryClient);
     }
 
 export const getGetProductExtractionMetricsUrl = () => {

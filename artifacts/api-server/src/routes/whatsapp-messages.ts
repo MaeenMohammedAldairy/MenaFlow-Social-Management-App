@@ -1,6 +1,6 @@
 import { SUGGESTION_CONTEXT_PROJECTION } from "../lib/whatsapp-association-context.ts";
 import { storedPhotoEvidence, bundleConflict } from "../lib/whatsapp-bundle-quality.ts";
-import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, like, ne, notInArray, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -58,6 +58,7 @@ import { canAttachWhatsAppAlbumMember, expandWhatsAppAlbumBundles, groupWhatsApp
 import { findStoredDirectAttachmentForServing } from "../lib/whatsapp-direct-media-serving";
 import { logger } from "../lib/logger.ts";
 import { whatsappExtractionCoverage, whatsappGroupJobDisplay } from "../lib/whatsapp-extraction-coverage.ts";
+import { computeWhatsAppContentKey } from "../lib/whatsapp-content-identity.ts";
 
 const router: IRouter = Router();
 
@@ -124,6 +125,10 @@ function serializeWhatsAppMessageMedia(
     storageKey: media.storageKey,
     downloadStatus: media.downloadStatus,
     failureReason: media.failureReason,
+    // Content fingerprint (strict plan Phase 2): lets the client recognize
+    // re-posted photos across albums without downloading them. Null until
+    // the download pipeline has hashed the stored object.
+    sha256: media.sha256 ?? null,
     url: publicUrl.url,
     // A video URL is not a poster: loading it as an image wastes the entire download.
     thumbnailUrl: media.mediaType === "video" && thumbnailUrl === publicUrl ? null : thumbnailUrl.url,
@@ -684,6 +689,9 @@ router.get(
         eq(menaWhatsAppMessages.workspaceId, workspaceId),
         eq(menaWhatsAppMessages.instanceName, connection.instanceName),
         inArray(menaWhatsAppMessages.groupId, messageGroupIds),
+        // Deleted-message tombstones occupy the remote id so a late upsert
+        // cannot resurrect the message; they are bookkeeping, never list rows.
+        ne(menaWhatsAppMessages.messageType, "deletedTombstone"),
       ];
       if (from) messagePredicates.push(sql`${effectiveTimestamp} >= ${String(from)}::timestamptz`);
       if (until) messagePredicates.push(sql`${effectiveTimestamp} < ${String(until)}::timestamptz`);
@@ -1464,6 +1472,20 @@ router.get(
           messageType: message.messageType,
           textBody: message.textBody,
           caption: message.caption,
+          // Content identity (strict plan Phase 2): stable key for re-posted
+          // offers, from this message's stored-image fingerprints + text.
+          // The client groups occurrences by it; null means no strong
+          // identity and the message stands alone.
+          contentKey: computeWhatsAppContentKey({
+            text: message.caption?.trim() ? message.caption : message.textBody,
+            imageSha256s: (mediaByMessage.get(message.id) ?? [])
+              .filter(
+                (media) =>
+                  media.downloadStatus === "stored" &&
+                  media.mediaType === "image",
+              )
+              .map((media) => media.sha256),
+          }),
           mediaAvailable: message.mediaAvailable,
           mediaGroupId: message.mediaGroupId,
           mediaGroupSource: message.mediaGroupSource,

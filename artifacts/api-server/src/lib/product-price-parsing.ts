@@ -65,6 +65,13 @@ export type PriceMention = {
   neighbourhood: string;
   /** Explicit price context, not proof of a currency. */
   priceLabel?: string;
+  /**
+   * The number is governed by a delivery/shipping/deposit/guarantee label
+   * («التوصيل 1000 ريال», «عربون 500 ريال») — money around the product, not the
+   * product's price. Such mentions stay visible to `findNumberMentions` but are
+   * never price candidates (A1).
+   */
+  deliveryContext?: boolean;
 };
 
 /**
@@ -164,6 +171,78 @@ const currencyWordsAfter = new RegExp(
   );
 const currencyPhraseAtStart = new RegExp(String.raw`^\s*(${CURRENCY_PHRASE.source})`, "u");
 
+/**
+ * Money that is not the product's price: a delivery/shipping fee, a deposit
+ * («عربون») or a guarantee charged on top — «التوصيل 1000 ريال», «رسوم التوصيل
+ * 1000», «عربون 500 ريال», «1000 ريال توصيل». Counted as price candidates, those
+ * turned one real price plus one delivery fee into a false «ambiguous» (A1).
+ * They stay visible in `findNumberMentions` but are never price mentions.
+ *
+ * «مع التوصيل بـ 5000» / «بدون توصيل: 5000» are deliberately NOT fees: the
+ * number is the price, with delivery merely included or excluded.
+ */
+const DELIVERY_WORD =
+  /^(?:التوصيل|توصيل|الشحن|شحن|الديليفري|ديليفري|العربون|عربون|الضمان|ضمان|delivery|shipping|deposit)$/iu;
+const INCLUDE_GUARD = /^(?:مع|بدون|دون|شامل)$/u;
+
+function wordTokens(text: string): string[] {
+  return text
+    .replace(/[*_~`]/g, "")
+    .split(/[\s:،\-–—/()]+/u)
+    .filter(Boolean);
+}
+
+/** «والعربون» governs like «العربون»: test a token with its leading «و» too. */
+function wordIs(pattern: RegExp, token: string): boolean {
+  return (
+    pattern.test(token) ||
+    (token.length > 2 && token.startsWith("و") && pattern.test(token.slice(1)))
+  );
+}
+
+function isDeliveryContext(
+  beforeWords: string,
+  afterWords: string,
+  hasFollowingNumber: boolean,
+): boolean {
+  const before = wordTokens(beforeWords);
+  while (
+    before.length > 0 &&
+    /^(?:ب|فقط|و|وب)$/u.test(before[before.length - 1]!)
+  ) {
+    before.pop();
+  }
+  const last = before.at(-1);
+  const prev = before.at(-2);
+  if (last && wordIs(DELIVERY_WORD, last)) {
+    return !(prev && wordIs(INCLUDE_GUARD, prev));
+  }
+  // «عربون الحجز 500» — the deposit word governs through one noun.
+  if (
+    prev &&
+    wordIs(DELIVERY_WORD, prev) &&
+    last &&
+    wordIs(/^(?:الحجز|الطلب)$/u, last) &&
+    !(before.at(-3) && wordIs(INCLUDE_GUARD, before.at(-3)!))
+  ) {
+    return true;
+  }
+  // Trailing fee: «1000 ريال توصيل», «1000 ريال أجرة التوصيل». The delivery word
+  // must close the phrase — in «4500 ريال، التوصيل 1000» it governs the NEXT
+  // amount (caught by the before-side check there), not this one.
+  if (hasFollowingNumber) return false;
+  const after = wordTokens(afterWords);
+  while (after.length > 0 && /^(?:فقط|و)$/u.test(after[after.length - 1]!)) {
+    after.pop();
+  }
+  const lastAfter = after.at(-1);
+  if (lastAfter && wordIs(DELIVERY_WORD, lastAfter)) {
+    const prevAfter = after.at(-2);
+    return !(prevAfter && wordIs(INCLUDE_GUARD, prevAfter));
+  }
+  return false;
+}
+
 // These phrases identify a selectable amount, never a default currency. A
 // leading «السعر: 9 أشهر» is a size tier, not a nine-rial offer.
 function localPriceLabel(before: string, after: string, value: string): string | undefined {
@@ -262,12 +341,18 @@ export function findNumberMentions(text: string): PriceMention[] {
       .filter(Boolean)
       .join(" ")
       .trim();
+    const deliveryContext = isDeliveryContext(
+      beforeWords,
+      afterWords,
+      nextNumber !== -1,
+    );
     mentions.push({
       raw: digits,
       value,
       currencies,
       neighbourhood,
       ...(priceLabel ? { priceLabel } : {}),
+      ...(deliveryContext ? { deliveryContext: true } : {}),
       multiplied: Boolean(scaled),
       hasCurrency:
         saudiOption ||
@@ -302,6 +387,8 @@ export function findPriceMentions(text: string): PriceMention[] {
 }
 
 function isPriceMention(mention: PriceMention): boolean {
+  // A delivery fee or deposit beside the price is not a second price (A1).
+  if (mention.deliveryContext) return false;
   return mention.hasCurrency || mention.multiplied || Boolean(mention.priceLabel);
 }
 
@@ -333,6 +420,11 @@ export type PriceOption = {
   currencyEvidence: string | null;
   /** Short snippet from the message around this price (e.g. «السعر للجنوب 2100 ريال فقط»). */
   context: string;
+  /**
+   * The amount the extraction resolved to (or the only option): the card badges
+   * it «الأرجح» instead of presenting every price as equally likely (A1).
+   */
+  preferred?: boolean;
 };
 
 export type ParsedPrice = {
@@ -478,6 +570,8 @@ export function resolveExtractedPrice(input: {
   const multiple = distinctSourcePrices.size > 1;
   const rawCandidate = normalizeCandidate(input.claimed);
   if (!rawCandidate) {
+    // A single written price needs no choice: badge it as the likely one.
+    if (options.length === 1) options[0]!.preferred = true;
     return {
       price: null,
       // A lone written price with no usable claim stays a gap, not a guess;
@@ -496,7 +590,47 @@ export function resolveExtractedPrice(input: {
       ? matchRedundantThousandsClaim(rawCandidate, quoteMentions) ??
         matchRedundantThousandsClaim(rawCandidate, sourceMentions)
       : undefined;
-  const candidate = redundantCorrection?.value ?? rawCandidate;
+  let candidate = redundantCorrection?.value ?? rawCandidate;
+  // A truncated claim («19» for a written «195000») matches nothing and used to
+  // be dropped to null, or kept as a tiny price nobody believed. When the claim
+  // is a proper prefix of exactly one written price and clearly shorter than
+  // it, recover the written amount — but never as «confirmed»: the digits the
+  // model returned were wrong, so a person still verifies them in the options.
+  let truncatedRescue = false;
+  if (
+    !redundantCorrection &&
+    !sourceMatchAll.some((mention) => mention.value === candidate)
+  ) {
+    const prefixValues = [
+      ...new Set(
+        sourceMentions
+          .filter(
+            (mention) =>
+              mention.value.startsWith(candidate) &&
+              mention.value.length >= candidate.length + 3,
+          )
+          .map((mention) => mention.value),
+      ),
+    ];
+    if (prefixValues.length === 1) {
+      candidate = prefixValues[0]!;
+      truncatedRescue = true;
+    }
+  }
+  // An implausibly small claim beside a much larger written amount in the same
+  // message is a misread until a person says otherwise: the number is kept,
+  // the trust is not. (A live «19» was corrected by the merchant to 4700.)
+  const outlierSmallClaim =
+    Number(candidate) < 100 &&
+    sourceMatchAll.some(
+      (mention) =>
+        mention.value !== candidate && Number(mention.value) >= 1000,
+    );
+  // Badge the resolved amount so the review card can mark the likely choice
+  // instead of presenting every price as equally probable (A1).
+  for (const option of options) {
+    if (option.price === candidate) option.preferred = true;
+  }
   const quoteMatch = quoteMentions.find((mention) => mention.value === candidate);
   const sourceMatchPrice = sourceMentions.find(
     (mention) => mention.value === candidate,
@@ -515,7 +649,7 @@ export function resolveExtractedPrice(input: {
     // guessing why a field is empty.
     const status: PriceStatus = multiple
       ? "ambiguous"
-      : grounded
+      : grounded && !truncatedRescue && !outlierSmallClaim
         ? "confirmed"
         : "unquoted";
     return {
@@ -562,7 +696,7 @@ export function resolveExtractedPrice(input: {
       price: candidate,
       status: multiple
         ? "ambiguous"
-        : splitQuoteConfirmed
+        : splitQuoteConfirmed && !truncatedRescue && !outlierSmallClaim
           ? "confirmed"
           : "unquoted",
       raw: sourceMatchPrice.raw,
@@ -572,8 +706,11 @@ export function resolveExtractedPrice(input: {
   }
   // The number is written in the source but nothing around it says «price» — a
   // weight, a count, a size could read the same. Kept, and flagged: the field is
-  // not thrown away, and it cannot become a draft on its own.
-  const writtenNumber = sourceMatchNumber;
+  // not thrown away, and it cannot become a draft on its own. A delivery fee or
+  // deposit written in the source is not kept this way either (A1).
+  const writtenNumber = sourceMatchAll.find(
+    (mention) => mention.value === candidate && !mention.deliveryContext,
+  );
   if (writtenNumber) {
     return {
       price: candidate,

@@ -172,8 +172,26 @@ export function planExtractionFailure(input: {
   coolingDownRetryAtMs?: number | null;
   /** Latest in-process workspace backoff deadline so concurrent batch jobs never wake earlier. */
   workspaceBackoffUntilMs?: number | null;
+  /**
+   * Randomness source for retry jitter. Production passes `Math.random`: a
+   * batch that fails together used to be rescheduled for the same instant,
+   * waking as a herd against the provider that had just throttled it.
+   * Omitted (tests) keeps schedules exact. Jitter only ever delays further,
+   * never before the computed target or a workspace floor.
+   */
+  random?: () => number;
 }): ExtractionFailurePlan {
   const now = input.now ?? new Date();
+  const jitterAfter = (targetMs: number): number => {
+    if (!input.random) return targetMs;
+    const spread = Math.min(
+      60_000,
+      Math.max(0, targetMs - now.getTime()) * 0.25,
+    );
+    const roll = input.random();
+    const unit = Number.isFinite(roll) ? Math.min(1, Math.max(0, roll)) : 0;
+    return targetMs + Math.floor(unit * spread);
+  };
   if (isQuotaExhaustedReason(input.reason)) {
     const pauseMs = input.quotaPauseMs ?? DEFAULT_EXTRACTION_QUOTA_PAUSE_MS;
     return {
@@ -188,6 +206,20 @@ export function planExtractionFailure(input: {
   // faults, never transient throttles — fail immediately instead of spinning,
   // even when wrapped in `AiProvidersCoolingDownError`.
   if (isProviderAuthFailureReason(input.reason)) {
+    return {
+      kind: "attempts_exhausted",
+      status: "failed",
+      nextRunAt: now,
+      consumeAttempt: true,
+      pauseWorkspaceQueue: false,
+    };
+  }
+  // Invalid input syntax is deterministic for a given payload: the identical
+  // insert will reject five times in a row. Fail fast instead of burning the
+  // attempt ladder. (The live cluster was a suggestions insert whose inputs
+  // are now sanitized at the boundary — 13–16 Dec 2026, none since; if one
+  // returns it should be loud, not retried into silence.)
+  if (input.reason === "DATABASE_ERROR:22P02") {
     return {
       kind: "attempts_exhausted",
       status: "failed",
@@ -214,7 +246,9 @@ export function planExtractionFailure(input: {
       kind: "provider_backoff",
       status: "pending",
       nextRunAt: new Date(
-        Math.max(minResume, input.coolingDownRetryAtMs, workspaceFloorMs),
+        jitterAfter(
+          Math.max(minResume, input.coolingDownRetryAtMs, workspaceFloorMs),
+        ),
       ),
       consumeAttempt: false,
       pauseWorkspaceQueue: true,
@@ -229,7 +263,7 @@ export function planExtractionFailure(input: {
       return {
         kind: "provider_backoff",
         status: "pending",
-        nextRunAt: new Date(targetMs),
+        nextRunAt: new Date(jitterAfter(targetMs)),
         consumeAttempt: true,
         pauseWorkspaceQueue: true,
       };
@@ -250,7 +284,7 @@ export function planExtractionFailure(input: {
         kind: "retry",
         status: "pending",
         nextRunAt: new Date(
-          now.getTime() + extractionGatewayRetryDelayMs(attempts),
+          jitterAfter(now.getTime() + extractionGatewayRetryDelayMs(attempts)),
         ),
         consumeAttempt: true,
         pauseWorkspaceQueue: false,
@@ -269,7 +303,9 @@ export function planExtractionFailure(input: {
     return {
       kind: "retry",
       status: "pending",
-      nextRunAt: new Date(now.getTime() + extractionRetryDelayMs(attempts)),
+      nextRunAt: new Date(
+        jitterAfter(now.getTime() + extractionRetryDelayMs(attempts)),
+      ),
       consumeAttempt: true,
       pauseWorkspaceQueue: false,
     };

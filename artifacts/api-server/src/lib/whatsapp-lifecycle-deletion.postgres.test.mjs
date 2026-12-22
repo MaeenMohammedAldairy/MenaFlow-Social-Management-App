@@ -712,15 +712,26 @@ test(
           assert.equal(revokedRows[0].source_media_payload, null);
           assert.equal(await countExtractionJobs(revokedRows[0].id), 0);
 
+          // A REVOKE whose target is not in this sync batch still leaves a
+          // tombstone occupying the remote id's unique key, so a late upsert
+          // of that message conflicts into the deleted-preserving update
+          // instead of resurrecting it. The tombstone is matched (no
+          // NOT_FOUND warning) and never queues an extraction job.
           const missingRows = (
             await pool.query(
               "SELECT * FROM mena_whatsapp_messages WHERE remote_message_id = $1",
               [missingRemoteId],
             )
           ).rows;
-          assert.equal(missingRows.length, 0);
+          assert.equal(missingRows.length, 1);
+          assert.equal(missingRows[0].message_type, "deletedTombstone");
+          assert.equal(missingRows[0].message_status, "deleted");
+          assert.equal(missingRows[0].media_available, false);
+          assert.equal(missingRows[0].media_download_status, "not_required");
+          assert.equal(missingRows[0].source_media_payload, null);
+          assert.equal(await countExtractionJobs(missingRows[0].id), 0);
           assert.ok(
-            state.logs.some(
+            !state.logs.some(
               (l) =>
                 l.msg === "WHATSAPP_DELETE_TARGET_NOT_FOUND" &&
                 l.meta?.unmatchedRemoteMessageIds?.includes(missingRemoteId),

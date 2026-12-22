@@ -14,6 +14,7 @@ import {
   type ExtractionQuickAnswers,
 } from "@/components/products/ProductExtractionReviewParts";
 import { ProductExtractionQueueStrip } from "@/components/products/ProductExtractionQueueStrip";
+import { ProductQualityPanel } from "@/components/products/ProductQualityPanel";
 import { DropdownField, Field } from "@/components/products/ProductFormFields";
 import {
   CatalogTabs,
@@ -111,7 +112,9 @@ import {
   getWhatsAppProductExtractions,
   importProductCandidate,
   reviewProductExtraction,
+  setSupplierPreferredPriceLabel,
   proposeProductUpdate,
+  mergeProductExtraction,
   reprocessProductExtraction,
   restoreProductExtraction,
   decideProductChangeProposal,
@@ -851,6 +854,15 @@ function ProductCatalogContent({
         ).selected,
     );
   };
+  const supplierPreferredPrice = useMutation({
+    mutationFn: (input: { supplierId: string; label: string }) =>
+      setSupplierPreferredPriceLabel(input.supplierId, input.label || null),
+    onSuccess: refresh,
+    // The local choice is already on screen and stays as the fallback when
+    // the server copy cannot be saved (offline, or an older suggestion whose
+    // supplier was resolved only on this device).
+    onError: () => undefined,
+  });
   const dismissExtraction = useMutation({
     mutationFn: dismissProductExtraction,
     onSuccess: refresh,
@@ -876,6 +888,25 @@ function ProductCatalogContent({
     },
     onError: (cause) =>
       setError(formatUserErrorMessage(cause, "تعذر إنشاء مقترح التحديث.")),
+  });
+  // One-tap fill-only merge (strict plan Phase 5): the server writes only
+  // what the matched product lacks and attaches the suggestion's media.
+  const mergeExtraction = useMutation({
+    mutationFn: (input: { suggestionId: string; productId: string }) =>
+      mergeProductExtraction(input.suggestionId, input.productId),
+    onSuccess: async (result) => {
+      showAppNotice({
+        title: "تم الدمج في المنتج",
+        message:
+          result.mergedFields.length || result.mediaAttached
+            ? `أُضيف: ${result.mergedFields.join("، ") || "بدون حقول جديدة"}${result.mediaAttached ? ` · ${result.mediaAttached} وسائط` : ""}. القيم الموجودة لم تتغير.`
+            : "المنتج يحتوي كل الحقول أصلًا — لم يُغيَّر شيء.",
+        tone: "success",
+      });
+      await refresh();
+    },
+    onError: (cause) =>
+      setError(formatUserErrorMessage(cause, "تعذر دمج الاقتراح في المنتج.")),
   });
   const reprocessIsActive = (cause: unknown) =>
     cause instanceof ApiError &&
@@ -1392,9 +1423,16 @@ function ProductCatalogContent({
     onCollapse?: () => void,
   ) => {
     const sender = suggestion.sources[0]?.supplierKey;
-    const supplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
+    const legacySupplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
       suggestion.sources.every(source => source.supplierKey === sender)
       ? `${activeWorkspaceId}:${sender}` : null;
+    const serverSupplierId = suggestion.supplierId ?? suggestion.supplier?.id ?? null;
+    const supplier = serverSupplierId ?? legacySupplier;
+    const supplierPriceLabel =
+      (supplier ? preferredPrices[supplier] : undefined) ||
+      (legacySupplier ? preferredPrices[legacySupplier] : undefined) ||
+      suggestion.supplier?.preferredPriceLabel ||
+      undefined;
     return (
     <ProductExtractionCard
       key={suggestion.id}
@@ -1411,12 +1449,14 @@ function ProductCatalogContent({
         dismissExtraction.isPending ||
         reviewExtraction.isPending ||
         proposeUpdate.isPending ||
+        mergeExtraction.isPending ||
         reprocessExtraction.isPending ||
         batchReprocessPending ||
         bulkApprovingReady ||
         bulkDismissPending ||
         restoreExtraction.isPending ||
-        decideProposal.isPending
+        decideProposal.isPending ||
+        supplierPreferredPrice.isPending
       }
       selected={selectedSuggestionIds.has(suggestion.id)}
       onToggleSelected={
@@ -1436,9 +1476,17 @@ function ProductCatalogContent({
       }
       preferredPriceLabel={activeWorkspaceId ? preferredPrices[activeWorkspaceId] : undefined}
       otherOffers={offerComparisons.get(suggestion.id)}
-      supplierPriceLabel={supplier ? preferredPrices[supplier] : undefined}
-      onPreferSupplierPrice={supplier ? (label) =>
-        setPreferredPrices(prev => ({...prev,[supplier]:label})) : undefined}
+      supplierPriceLabel={supplierPriceLabel}
+      onPreferSupplierPrice={supplier ? (label) => {
+        setPreferredPrices(prev => ({
+          ...prev,
+          [supplier]: label,
+          ...(legacySupplier ? { [legacySupplier]: label } : {}),
+        }));
+        if (serverSupplierId) {
+          supplierPreferredPrice.mutate({ supplierId: serverSupplierId, label });
+        }
+      } : undefined}
       onPreferPriceLabel={activeWorkspaceId ? (label) =>
         setPreferredPrices((prev) => ({ ...prev, [activeWorkspaceId]: label })) : undefined}
       onSelectPriceOption={(selectedPrice, currency) =>
@@ -1451,6 +1499,9 @@ function ProductCatalogContent({
           suggestionId: suggestion.id,
           productId,
         })
+      }
+      onMergeIntoProduct={(productId) =>
+        mergeExtraction.mutate({ suggestionId: suggestion.id, productId })
       }
       onReprocess={() => reprocessExtraction.mutate(suggestion.id)}
       onReview={(field, correct) => {
@@ -1863,6 +1914,7 @@ function ProductCatalogContent({
                 onOpenSources={() => router.push("/(tabs)/more/sources")}
               />
             ) : null}
+            <ProductQualityPanel />
             {reviewToolsOpen ? (
               <View style={styles.section}>
                 <ActionButton

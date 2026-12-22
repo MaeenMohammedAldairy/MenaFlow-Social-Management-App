@@ -10,6 +10,11 @@ import {
   menaWhatsAppGroups,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
+  menaWhatsAppLinkCandidates,
+  menaWhatsAppMessageMedia,
+  menaWhatsAppMessages,
+  productExtractionSuggestions,
+  whatsappProductExtractionJobs,
   workspaceMembers,
 } from "@workspace/db";
 import { Router, type IRouter, type RequestHandler } from "express";
@@ -38,6 +43,11 @@ import { sweepOrphanWhatsAppInstances } from "../lib/whatsapp-orphan-instance-sw
 import {
   whatsappInstanceNameForPhone,
 } from "../lib/whatsapp-instance";
+import {
+  clearWhatsAppConnectionUnlinkedAt,
+  getWhatsAppConnectionUnlinkedAt,
+  stampWhatsAppConnectionUnlinkedAt,
+} from "../lib/whatsapp-connection-unlinked.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 
 import { connectedWhatsAppForWorkspace } from "./whatsapp-groups";
@@ -119,9 +129,19 @@ async function withWhatsAppPhoneLock<T>(
     try {
       return await run();
     } finally {
-      await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-        key,
-      ]);
+      // A failed unlock must not mask the result of `run()` (e.g. a successful
+      // status confirmation); the advisory lock dies with the session anyway.
+      try {
+        await client.query(
+          "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+          [key],
+        );
+      } catch (unlockError) {
+        logger.error(
+          { unlockError },
+          "Failed to release WhatsApp phone pairing lock",
+        );
+      }
     }
   } finally {
     client.release();
@@ -313,6 +333,7 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
         .update(menaWhatsAppConnections)
         .set({ status: "connected", connectedAt: new Date() })
         .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+      await clearWhatsAppConnectionUnlinkedAt(workspaceId);
     } else if (
       whatsappState === "connecting" &&
       waConnection.status !== "connecting"
@@ -329,6 +350,9 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
         .update(menaWhatsAppConnections)
         .set({ status: "disconnected" })
         .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+      // Provider-confirmed unlink: stamp it so the sources card can say
+      // "غير مربوط" instead of promising a repair that needs re-pairing.
+      await stampWhatsAppConnectionUnlinkedAt(workspaceId);
     }
   }
 
@@ -359,10 +383,127 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
           connectionState: whatsappState ?? "unavailable",
           instanceName: waConnection.instanceName,
           phoneNumber: waConnection.phoneNumber || undefined,
+          unlinkedAt: (
+            await getWhatsAppConnectionUnlinkedAt(workspaceId)
+          )?.toISOString() ?? null,
         }
       : null,
   });
 });
+
+/**
+ * Pipeline funnel counts (strict plan Phase 4): where did everything the
+ * merchant's groups produced actually land — messages in, media stored,
+ * links awaiting review, product suggestions awaiting review, drafts
+ * created. Read-only aggregates over the workspace's own rows; rendered as
+ * the stage strip on the sources screen so a stalled stage is visible at a
+ * glance instead of discoverable only by opening each tool.
+ */
+router.get(
+  "/social/whatsapp/pipeline-summary",
+  requireWorkspace,
+  async (req, res) => {
+    const workspaceId = requestWorkspaceId(req);
+    const countWhere = async (
+      build: () => Promise<Array<{ value: number | string }>>,
+    ) => {
+      const [row] = await build();
+      return Number(row?.value ?? 0);
+    };
+    const [messagesReceived, mediaStored, mediaFailed, pendingLinks, suggestionsReview, draftsCreated, jobsOpen] =
+      await Promise.all([
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppMessages)
+            .where(eq(menaWhatsAppMessages.workspaceId, workspaceId)),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppMessageMedia)
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppMessageMedia)
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppLinkCandidates)
+            .where(
+              and(
+                eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
+                eq(menaWhatsAppLinkCandidates.status, "pending"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(productExtractionSuggestions)
+            .where(
+              and(
+                eq(productExtractionSuggestions.workspaceId, workspaceId),
+                inArray(productExtractionSuggestions.status, [
+                  "review",
+                  "possible_duplicate",
+                ]),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(productExtractionSuggestions)
+            .where(
+              and(
+                eq(productExtractionSuggestions.workspaceId, workspaceId),
+                eq(productExtractionSuggestions.status, "draft_created"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(whatsappProductExtractionJobs)
+            .where(
+              and(
+                eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+                inArray(whatsappProductExtractionJobs.status, [
+                  "pending",
+                  "processing",
+                  "waiting_media",
+                  "waiting_association",
+                ]),
+              ),
+            ),
+        ),
+      ]);
+    res.json({
+      messagesReceived,
+      mediaStored,
+      mediaFailed,
+      pendingLinks,
+      suggestionsAwaitingReview: suggestionsReview,
+      draftsCreated,
+      extractionJobsOpen: jobsOpen,
+    });
+  },
+);
 
 router.post(
   "/social/whatsapp/connect",
@@ -591,6 +732,7 @@ router.post(
               instanceName,
               phoneNumber,
               status: "connected",
+              connectedAt: new Date(),
             },
           });
       });
@@ -600,6 +742,7 @@ router.post(
         res.status(denial.status).json(denial.body);
         return;
       }
+      await clearWhatsAppConnectionUnlinkedAt(workspaceId);
       await notifyQuotaApproaching(workspaceId, "channels");
       // Ensure the webhook is configured (idempotent).
       await configureWhatsAppWebhook(instanceName);
@@ -728,7 +871,16 @@ router.post(
     let pairingResponse: unknown = null;
     let pairingCode: string | null = null;
     let pairingQrBase64: string | null = null;
-    for (let attempt = 0; attempt < 3 && !pairingCode; attempt += 1) {
+    // Evolution may return only a QR image when WhatsApp withholds the
+    // numeric pairing code. The API contract promises at least one of the
+    // two, so accept either instead of failing the whole pairing — and stop
+    // retrying as soon as either one arrives, because every extra connect
+    // request rotates the code in WhatsApp and invalidates the previous one.
+    for (
+      let attempt = 0;
+      attempt < 3 && !pairingCode && !pairingQrBase64;
+      attempt += 1
+    ) {
       if (attempt > 0) {
         await new Promise((resolve) => {
           setTimeout(resolve, 1_000);
@@ -756,7 +908,7 @@ router.post(
       pairingCode = pairingCodeFrom(pairingResponse);
       pairingQrBase64 = pairingQrBase64From(pairingResponse);
     }
-    if (!pairingCode) {
+    if (!pairingCode && !pairingQrBase64) {
       const responseBody = asRecord(pairingResponse);
       logger.error(
         {
@@ -767,7 +919,7 @@ router.post(
               ? responseBody.count
               : undefined,
         },
-        "Evolution API did not return a WhatsApp pairing code",
+        "Evolution API did not return a WhatsApp pairing code or QR code",
       );
       throw new EvolutionApiError(
         422,
@@ -800,6 +952,7 @@ router.post(
       instanceName,
       phoneNumber,
       pairingCode,
+      ...(pairingQrBase64 ? { qrCodeBase64: pairingQrBase64 } : {}),
       state: "connecting",
     });
       },
@@ -955,6 +1108,7 @@ router.get(
             .update(menaWhatsAppConnections)
             .set({ status: "connected", connectedAt: new Date() })
             .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+          await clearWhatsAppConnectionUnlinkedAt(workspaceId);
           res.json({ state: "connected" });
           return;
         }
@@ -965,6 +1119,7 @@ router.get(
               .update(menaWhatsAppConnections)
               .set({ status: "disconnected" })
               .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+            await stampWhatsAppConnectionUnlinkedAt(workspaceId);
           }
           res.json({ state: "disconnected" });
           return;
@@ -1301,6 +1456,7 @@ router.delete(
                   ),
                 ),
               );
+            await clearWhatsAppConnectionUnlinkedAt(workspaceId);
             res.json({ disconnected: false, evolutionInstanceDeleted: false });
             return;
           }
@@ -1365,6 +1521,11 @@ router.delete(
             ),
           )
           .returning({ instanceName: menaWhatsAppConnections.instanceName });
+        if (disconnected) {
+          // The merchant just unlinked on purpose — stamp it so the card
+          // reads "غير مربوط" and never promises an automatic repair.
+          await stampWhatsAppConnectionUnlinkedAt(workspaceId);
+        }
         if (!disconnected) {
           const [latest] = await db
             .select({ instanceName: menaWhatsAppConnections.instanceName })

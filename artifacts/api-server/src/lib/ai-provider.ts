@@ -25,11 +25,12 @@ import {
 } from "./ai-image-validation.ts";
 import {
   AiProvidersCoolingDownError,
-  applyProviderCooldown,
+  applyProviderCooldownWithStreak,
   coolingDownRetryAt,
   describeAiProviderPlan,
   emptyAiProviderCooldowns,
   planAiProviders,
+  providerCooldownMs,
   type AiProviderCooldowns,
   type AiProviderName,
 } from "./ai-provider-fallback.ts";
@@ -96,6 +97,14 @@ export type AiProviderCallOptions = AiProviderOptions & {
    * an explicit merchant-triggered retry, never for background workers.
    */
   ignoreProviderCooldowns?: boolean;
+  /**
+   * Keep the other provider in the plan after `preferredProvider`, so a
+   * transient failure (429/503/network) of the preferred one falls through to
+   * it within the same call instead of failing the call. Extraction's
+   * alternate-provider retry sets this: the first provider just answered, so
+   * it is a legitimate safety net when the alternate is throttled.
+   */
+  allowProviderFallback?: boolean;
 };
 
 export type AiProviderResult = {
@@ -561,6 +570,11 @@ async function callGemini(
  */
 const providerCooldowns: AiProviderCooldowns = { ...emptyAiProviderCooldowns };
 const lastProviderFailure: Partial<Record<AiProviderName, string>> = {};
+/**
+ * Consecutive cooldown-worthy failures per provider. Drives the escalating
+ * circuit breaker in ai-provider-fallback.ts; reset by any success.
+ */
+const providerFailureStreaks: Partial<Record<AiProviderName, number>> = {};
 
 /** Clears the throttle state. Used by tests and by an operator retry endpoint. */
 export function resetAiProviderCooldowns(): void {
@@ -568,17 +582,25 @@ export function resetAiProviderCooldowns(): void {
   providerCooldowns.gemini = 0;
   delete lastProviderFailure.openai;
   delete lastProviderFailure.gemini;
+  delete providerFailureStreaks.openai;
+  delete providerFailureStreaks.gemini;
 }
 
 /** Read-only view of the throttle state, for diagnostics endpoints and tests. */
 export function aiProviderCooldownSnapshot(now: number = Date.now()): Record<
   AiProviderName,
-  { coolingDown: boolean; remainingMs: number; lastReason: string | null }
+  {
+    coolingDown: boolean;
+    remainingMs: number;
+    lastReason: string | null;
+    failureStreak: number;
+  }
 > {
   const snapshot = (provider: AiProviderName) => ({
     coolingDown: providerCooldowns[provider] > now,
     remainingMs: Math.max(0, providerCooldowns[provider] - now),
     lastReason: lastProviderFailure[provider] ?? null,
+    failureStreak: providerFailureStreaks[provider] ?? 0,
   });
   return { openai: snapshot("openai"), gemini: snapshot("gemini") };
 }
@@ -607,6 +629,7 @@ export async function callAiProvider(
     cooldowns: providerCooldowns,
     now,
     ignoreCooldowns: options.ignoreProviderCooldowns,
+    allowProviderFallback: options.allowProviderFallback,
   });
 
   if (plan.order.length === 0) {
@@ -650,7 +673,9 @@ export async function callAiProvider(
         : new DOMException("The operation was aborted.", "AbortError");
     }
     try {
-      return await providerCallers[provider](options);
+      const result = await providerCallers[provider](options);
+      providerFailureStreaks[provider] = 0;
+      return result;
     } catch (error) {
       if (options.signal?.aborted) {
         throw error;
@@ -659,9 +684,19 @@ export async function callAiProvider(
         error instanceof Error ? error : new Error("AI_PROVIDER_REQUEST_FAILED");
       lastProviderFailure[provider] = lastError.message;
       const remaining = plan.order.slice(plan.order.indexOf(provider) + 1);
+      if (providerCooldownMs(lastError.message) > 0) {
+        providerFailureStreaks[provider] =
+          (providerFailureStreaks[provider] ?? 0) + 1;
+      }
       Object.assign(
         providerCooldowns,
-        applyProviderCooldown(providerCooldowns, provider, lastError.message, Date.now()),
+        applyProviderCooldownWithStreak(
+          providerCooldowns,
+          provider,
+          lastError.message,
+          providerFailureStreaks[provider] ?? 0,
+          Date.now(),
+        ),
       );
       if (remaining.length === 0) throw lastError;
       logger.warn(

@@ -25,12 +25,15 @@ import { resolveManualReprocessRateLimit } from "../lib/whatsapp-extraction-rate
 import {
   db,
   menaWhatsAppGroups,
+  menaWhatsAppLinkCandidates,
   menaWhatsAppMessageMedia,
   menaInventoryMovements,
   menaProductChanges,
   menaProductChangeProposals,
   menaProductExtractionEvents,
   menaProductMatchCandidates,
+  menaProductSupplierOffers,
+  menaProductSuppliers,
   menaWhatsAppMessages,
   pool,
   productExtractionSources,
@@ -42,7 +45,10 @@ import {
 import { canonicalWhatsAppSenderId } from "../lib/whatsapp-message-sender.ts";
 import { metaString } from "../lib/meta-inbox-utils";
 import { resolveWhatsAppSourceMediaIds } from "../lib/product-source-media.ts";
-import { existingWorkspaceProductMediaIds, selectedReviewMedia } from "../lib/product-review-media.ts";
+import {
+  existingWorkspaceProductMediaIds,
+  selectedReviewMedia,
+} from "../lib/product-review-media.ts";
 
 import { requestOwnerId, requireOwnerId } from "../lib/owner-access";
 
@@ -88,13 +94,24 @@ import {
   productExtractionHiddenStatuses,
 } from "../lib/product-extraction-list-policy";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
-import { buildChangeDiff } from "../lib/product-intake-policy.ts";
+import {
+  buildChangeDiff,
+  computeExtractionConfidence,
+  isCalibratedCompleteExtraction,
+} from "../lib/product-intake-policy.ts";
+import {
+  effectiveSupplierOfferStatus,
+  selectSupplierOfferForProduct,
+} from "../lib/product-supplier-policy.ts";
 import {
   recordExtractionEvent,
   recordProductChanges,
   requireProductWriter,
 } from "../lib/product-intake-service.ts";
-import { ACTIVE_GROUP_REPROCESS_STATUSES, GROUP_REOPEN_MEMBER_LIMIT } from "../lib/whatsapp-product-group-reopen.ts";
+import {
+  ACTIVE_GROUP_REPROCESS_STATUSES,
+  GROUP_REOPEN_MEMBER_LIMIT,
+} from "../lib/whatsapp-product-group-reopen.ts";
 import { requestWhatsAppProductGroupReview } from "../lib/whatsapp-product-group-request.ts";
 import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
 import { supportedAvailability } from "../lib/product-extraction-evidence.ts";
@@ -103,7 +120,10 @@ import {
   productExtractionMediaStateMessage,
   type ProductExtractionAlbumCompletion,
 } from "../lib/product-extraction-media-policy.ts";
-import { markLegacyVisionFactsUnverified, type ProductFact } from "../lib/product-facts.ts";
+import {
+  markLegacyVisionFactsUnverified,
+  type ProductFact,
+} from "../lib/product-facts.ts";
 
 import { WHATSAPP_EXTRACTION_BATCH_LIMIT } from "../lib/whatsapp-extraction-batch.ts";
 
@@ -155,6 +175,8 @@ import {
   catalogProductResponse,
 } from "./product-route-helpers";
 import { logger } from "../lib/logger.ts";
+import { registerProductExtractionMergeRoute } from "./product-extraction-merge";
+import { aiProviderCooldownSnapshot } from "../lib/metered-ai-provider";
 
 router.get(
   "/social/products/whatsapp-extractions",
@@ -177,30 +199,49 @@ router.get(
       return;
     }
     const rawSourceMessageId = req.query.sourceMessageId;
-    const sourceMessageId = typeof rawSourceMessageId === "string" ? rawSourceMessageId.trim() : "";
+    const sourceMessageId =
+      typeof rawSourceMessageId === "string" ? rawSourceMessageId.trim() : "";
     if (rawSourceMessageId !== undefined && !sourceMessageId) {
       res.status(400).json({ error: "معرّف الرسالة غير صالح." });
       return;
     }
-    const bundle = sourceMessageId ? await resolveProductGroup(workspaceId, sourceMessageId) : null;
-    const targetedMembers = bundle && !bundle.conflict ? bundle.memberIds : sourceMessageId ? [sourceMessageId] : [];
-    const [targetedSource] = sourceMessageId ? await db
+    const bundle = sourceMessageId
+      ? await resolveProductGroup(workspaceId, sourceMessageId)
+      : null;
+    const targetedMembers =
+      bundle && !bundle.conflict
+        ? bundle.memberIds
+        : sourceMessageId
+          ? [sourceMessageId]
+          : [];
+    const [targetedSource] = sourceMessageId
+      ? await db
       .select({ groupJid: menaWhatsAppMessages.groupJid })
       .from(menaWhatsAppMessages)
-      .where(and(
+          .where(
+            and(
         eq(menaWhatsAppMessages.workspaceId, workspaceId),
         eq(menaWhatsAppMessages.id, sourceMessageId),
-      ))
-      .limit(1) : [];
-    const targetedJobs = sourceMessageId ? await db.select({
+            ),
+          )
+          .limit(1)
+      : [];
+    const targetedJobs = sourceMessageId
+      ? await db
+          .select({
       messageId: whatsappProductExtractionJobs.messageId,
       status: whatsappProductExtractionJobs.status,
       lastError: whatsappProductExtractionJobs.lastError,
       updatedAt: whatsappProductExtractionJobs.updatedAt,
-    }).from(whatsappProductExtractionJobs).where(and(
+          })
+          .from(whatsappProductExtractionJobs)
+          .where(
+            and(
       eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
       inArray(whatsappProductExtractionJobs.messageId, targetedMembers),
-    )) : [];
+            ),
+          )
+      : [];
     const notDismissed = and(
       eq(productExtractionSuggestions.workspaceId, workspaceId),
       ne(productExtractionSuggestions.status, "dismissed"),
@@ -230,18 +271,41 @@ router.get(
     const hiddenStatuses = productExtractionHiddenStatuses(listQuery.statuses);
     const filteredWhere = and(
       eq(productExtractionSuggestions.workspaceId, workspaceId),
-      ...(listQuery.statuses.includes("dismissed") ? [] : [ne(productExtractionSuggestions.status, "dismissed")]),
-      ...(sourceMessageId ? [exists(db.select({ id: productExtractionSources.messageId })
-        .from(productExtractionSources).where(and(
+      ...(listQuery.statuses.includes("dismissed")
+        ? []
+        : [ne(productExtractionSuggestions.status, "dismissed")]),
+      ...(sourceMessageId
+        ? [
+            exists(
+              db
+                .select({ id: productExtractionSources.messageId })
+                .from(productExtractionSources)
+                .where(
+                  and(
           eq(productExtractionSources.workspaceId, workspaceId),
-          eq(productExtractionSources.suggestionId, productExtractionSuggestions.id),
-          inArray(productExtractionSources.messageId, targetedMembers),
-        )))] : []),
+                    eq(
+                      productExtractionSources.suggestionId,
+                      productExtractionSuggestions.id,
+                    ),
+                    inArray(
+                      productExtractionSources.messageId,
+                      targetedMembers,
+                    ),
+                  ),
+                ),
+            ),
+          ]
+        : []),
       ...(hiddenStatuses.length > 0
         ? [notInArray(productExtractionSuggestions.status, hiddenStatuses)]
         : []),
       ...(listQuery.classification
-        ? [eq(productExtractionSuggestions.classification, listQuery.classification)]
+        ? [
+            eq(
+              productExtractionSuggestions.classification,
+              listQuery.classification,
+            ),
+          ]
         : []),
       ...(listQuery.statuses.length > 0
         ? [inArray(productExtractionSuggestions.status, listQuery.statuses)]
@@ -260,15 +324,16 @@ router.get(
     const unfiltered =
       listQuery.classification === null &&
       listQuery.statuses.length === 0 &&
-      senderRoleFilter === null && !sourceMessageId;
+      senderRoleFilter === null &&
+      !sourceMessageId;
     const total = unfiltered
       ? suggestionCounts.total - suggestionCounts.superseded
-      : (
+      : ((
           await db
             .select({ total: sql<number>`count(*)::int` })
             .from(productExtractionSuggestions)
             .where(filteredWhere)
-        )[0]?.total ?? 0;
+        )[0]?.total ?? 0);
     const pagination = buildProductExtractionPagination({
       total,
       limit: listQuery.limit,
@@ -339,12 +404,188 @@ router.get(
       }),
     );
     const suggestionIds = suggestions.map(({ id }) => id);
+    // Ranked match candidates with their signals, the supplier offers behind
+    // each suggestion, and the workspace supplier summary. Fetched once for
+    // the page so a card can show why several catalog rows are nearby and
+    // which supplier price was observed, without a query per card.
+    const matchCandidateRows = suggestionIds.length
+      ? await db
+          .select()
+          .from(menaProductMatchCandidates)
+          .where(
+            and(
+              eq(menaProductMatchCandidates.workspaceId, workspaceId),
+              inArray(menaProductMatchCandidates.suggestionId, suggestionIds),
+            ),
+          )
+          .orderBy(
+            desc(menaProductMatchCandidates.score),
+            asc(menaProductMatchCandidates.createdAt),
+            asc(menaProductMatchCandidates.id),
+          )
+      : [];
+    const candidateProductIds = [
+      ...new Set(
+        matchCandidateRows
+          .map((row) => row.productId)
+          .filter((id) => id && id !== "unmatched"),
+      ),
+    ];
+    const candidateProducts = candidateProductIds.length
+      ? await db
+          .select({
+            id: products.id,
+            name: products.name,
+            sku: products.sku,
+            status: products.status,
+            description: products.description,
+            price: products.price,
+            currency: products.currency,
+            availability: products.availability,
+            category: products.category,
+            supplierId: products.supplierId,
+          })
+          .from(products)
+          .where(
+            and(
+              eq(products.workspaceId, workspaceId),
+              inArray(products.id, candidateProductIds),
+            ),
+          )
+      : [];
+    const candidateProductById = new Map(
+      candidateProducts.map((product) => [product.id, product]),
+    );
+    const matchCandidatesBySuggestionId = new Map<
+      string,
+      Array<
+        (typeof matchCandidateRows)[number] & {
+          product: (typeof candidateProducts)[number] | null;
+        }
+      >
+    >();
+    for (const row of matchCandidateRows) {
+      const current = matchCandidatesBySuggestionId.get(row.suggestionId) ?? [];
+      current.push({
+        ...row,
+        product: candidateProductById.get(row.productId) ?? null,
+      });
+      matchCandidatesBySuggestionId.set(row.suggestionId, current);
+    }
+    const pageProductIds = [
+      ...new Set(
+        suggestions.flatMap((suggestion) => {
+          const created = createdProductIds(suggestion.extractedData);
+          return [suggestion.productId, ...created].filter((id): id is string =>
+            Boolean(id),
+          );
+        }),
+      ),
+    ];
+    const supplierOfferRows = suggestionIds.length
+      ? await db
+          .select()
+          .from(menaProductSupplierOffers)
+          .where(
+            and(
+              eq(menaProductSupplierOffers.workspaceId, workspaceId),
+              or(
+                inArray(menaProductSupplierOffers.suggestionId, suggestionIds),
+                ...(pageProductIds.length
+                  ? [
+                      inArray(
+                        menaProductSupplierOffers.productId,
+                        pageProductIds,
+                      ),
+                    ]
+                  : []),
+              ),
+            ),
+          )
+          .orderBy(
+            desc(menaProductSupplierOffers.observedAt),
+            asc(menaProductSupplierOffers.id),
+          )
+      : [];
+    const supplierIds = [
+      ...new Set(
+        [
+          ...suggestions.map((suggestion) => suggestion.supplierId),
+          ...supplierOfferRows.map((offer) => offer.supplierId),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const supplierRows = supplierIds.length
+      ? await db
+          .select({
+            id: menaProductSuppliers.id,
+            displayName: menaProductSuppliers.displayName,
+            preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
+            role: menaProductSuppliers.role,
+            trust: menaProductSuppliers.trust,
+            productMessageCount: menaProductSuppliers.productMessageCount,
+            lastSeenAt: menaProductSuppliers.lastSeenAt,
+          })
+          .from(menaProductSuppliers)
+          .where(
+            and(
+              eq(menaProductSuppliers.workspaceId, workspaceId),
+              inArray(menaProductSuppliers.id, supplierIds),
+            ),
+          )
+      : [];
+    const supplierById = new Map(supplierRows.map((row) => [row.id, row]));
+    const productToSuggestionIds = new Map<string, string[]>();
+    for (const suggestion of suggestions) {
+      const linkedProductIds = [
+        suggestion.productId,
+        ...createdProductIds(suggestion.extractedData),
+      ].filter((id): id is string => Boolean(id));
+      for (const productId of linkedProductIds) {
+        const current = productToSuggestionIds.get(productId) ?? [];
+        current.push(suggestion.id);
+        productToSuggestionIds.set(productId, current);
+      }
+    }
+    const offersBySuggestionId = new Map<
+      string,
+      Array<
+        (typeof supplierOfferRows)[number] & {
+          effectiveStatus: string;
+          supplier: (typeof supplierRows)[number] | null;
+        }
+      >
+    >();
+    for (const offer of supplierOfferRows) {
+      const targets = new Set<string>();
+      if (offer.suggestionId && suggestionIds.includes(offer.suggestionId)) {
+        targets.add(offer.suggestionId);
+      }
+      if (offer.productId) {
+        for (const suggestionId of productToSuggestionIds.get(
+          offer.productId,
+        ) ?? []) {
+          targets.add(suggestionId);
+        }
+      }
+      for (const suggestionId of targets) {
+        const current = offersBySuggestionId.get(suggestionId) ?? [];
+        current.push({
+          ...offer,
+          effectiveStatus: effectiveSupplierOfferStatus(offer),
+          supplier: supplierById.get(offer.supplierId) ?? null,
+        });
+        offersBySuggestionId.set(suggestionId, current);
+      }
+    }
     const sourceRows = suggestionIds.length
       ? await db
           .select({
             suggestionId: productExtractionSources.suggestionId,
             messageId: menaWhatsAppMessages.id,
-            cover: sql<string | null>`(select o.cover_media_id from mena_whatsapp_bundle_member_overrides o
+            cover: sql<
+              string | null
+            >`(select o.cover_media_id from mena_whatsapp_bundle_member_overrides o
               where o.workspace_id=${workspaceId} and o.message_id=${menaWhatsAppMessages.id} and o.included and o.cover_media_id is not null
               and exists(select 1 from mena_whatsapp_content_associations a where a.workspace_id=o.workspace_id and a.decision='accepted' and a.content_bundle_id=o.bundle_id)
               order by o.updated_at desc limit 1)`,
@@ -395,13 +636,28 @@ router.get(
             mediaType: menaWhatsAppMessageMedia.mediaType,
           })
           .from(menaWhatsAppMessageMedia)
-          .innerJoin(menaWhatsAppMessages, and(
+          .innerJoin(
+            menaWhatsAppMessages,
+            and(
             eq(menaWhatsAppMessages.id, menaWhatsAppMessageMedia.messageId),
-            eq(menaWhatsAppMessages.workspaceId, menaWhatsAppMessageMedia.workspaceId),
-            eq(menaWhatsAppMessages.instanceName, menaWhatsAppMessageMedia.instanceName),
-            eq(menaWhatsAppMessages.groupId, menaWhatsAppMessageMedia.groupId),
-            eq(menaWhatsAppMessages.groupJid, menaWhatsAppMessageMedia.groupJid),
-          ))
+              eq(
+                menaWhatsAppMessages.workspaceId,
+                menaWhatsAppMessageMedia.workspaceId,
+              ),
+              eq(
+                menaWhatsAppMessages.instanceName,
+                menaWhatsAppMessageMedia.instanceName,
+              ),
+              eq(
+                menaWhatsAppMessages.groupId,
+                menaWhatsAppMessageMedia.groupId,
+              ),
+              eq(
+                menaWhatsAppMessages.groupJid,
+                menaWhatsAppMessageMedia.groupJid,
+              ),
+            ),
+          )
           .where(
             and(
               eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
@@ -438,7 +694,8 @@ router.get(
     const [quotaPausedRow] = await db
       .select({ total: sql<number>`count(*)::int` })
       .from(whatsappProductExtractionJobs)
-      .where(and(
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         eq(whatsappProductExtractionJobs.status, "pending"),
         or(
@@ -446,7 +703,8 @@ router.get(
           eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
           sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
         ),
-      ));
+        ),
+      );
     // Messages that were read and held nothing readable: a photo with no
     // caption, a sticker, a voice note. Their jobs are `complete`, so they are
     // not a failure and not waiting on anything — which is exactly why they were
@@ -455,11 +713,13 @@ router.get(
     const [noTextRow] = await db
       .select({ total: sql<number>`count(*)::int` })
       .from(whatsappProductExtractionJobs)
-      .where(and(
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         eq(whatsappProductExtractionJobs.status, "complete"),
         eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED"),
-      ));
+        ),
+      );
     // Jobs that ended `complete` because the group had already been read at this
     // ruleset version. Not a failure and not a wait — but the answer to «I
     // pressed reprocess and nothing happened», which used to require reading the
@@ -467,11 +727,16 @@ router.get(
     const [alreadyCoveredRow] = await db
       .select({ total: sql<number>`count(*)::int` })
       .from(whatsappProductExtractionJobs)
-      .where(and(
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         eq(whatsappProductExtractionJobs.status, "complete"),
-        eq(whatsappProductExtractionJobs.reasonCode, "SKIPPED_ALREADY_COVERED"),
-      ));
+          eq(
+            whatsappProductExtractionJobs.reasonCode,
+            "SKIPPED_ALREADY_COVERED",
+          ),
+        ),
+      );
     const pendingJobs = {
       pending: jobCounts.pending ?? 0,
       processing: jobCounts.processing ?? 0,
@@ -487,7 +752,10 @@ router.get(
     const unpreviewableSourceMessageIds = new Set<string>();
     for (const media of sourceMediaRows) {
       const url = productMediaUrl(media.id, media.mediaType, requestOrigin);
-      if (!url) { unpreviewableSourceMessageIds.add(media.messageId); continue; }
+      if (!url) {
+        unpreviewableSourceMessageIds.add(media.messageId);
+        continue;
+      }
       const current = sourceMediaByMessageId.get(media.messageId) ?? [];
       current.push({ id: media.id, url, mediaType: media.mediaType });
       sourceMediaByMessageId.set(media.messageId, current);
@@ -517,11 +785,20 @@ router.get(
           .filter((value, index, values) => values.indexOf(value) === index)
           .join("\n"),
         senderName: source.senderName,
-        ...(sender && source.groupId && source.instanceName ? {
+        ...(sender && source.groupId && source.instanceName
+          ? {
           supplierKey: createHash("sha256")
-            .update(JSON.stringify([workspaceId,source.instanceName,source.groupId,sender]))
+                .update(
+                  JSON.stringify([
+                    workspaceId,
+                    source.instanceName,
+                    source.groupId,
+                    sender,
+                  ]),
+                )
             .digest("hex"),
-        } : {}),
+            }
+          : {}),
         messageTimestamp: source.messageTimestamp?.toISOString() ?? null,
         groupName: source.groupName,
         mediaPreviews: sourceMediaByMessageId.get(source.messageId) ?? [],
@@ -548,7 +825,12 @@ router.get(
           unverifiedVariants?: boolean;
           currencyDerivedFromCountry?: boolean | null;
           generated_sku?: boolean | null;
-          vision_images?: { sent?: number; stored?: number; used?: number; folded?: number } | null;
+          vision_images?: {
+            sent?: number;
+            stored?: number;
+            used?: number;
+            folded?: number;
+          } | null;
           album_completion?: string | null;
         };
         const sourceMediaIds = suggestionSources.flatMap((source) =>
@@ -556,16 +838,30 @@ router.get(
         );
         // The price as the merchant reads it, written by the same formatter the
         // catalog and the published text use — including each size's price.
-        const legacyVision = legacyVisionPrompt(suggestion.promptVersion) &&
-          ((storedExtracted.vision_images?.used ?? 0) > 0 || (!storedExtracted.vision_images && suggestion.mediaState === "included"));
+        const legacyVision =
+          legacyVisionPrompt(suggestion.promptVersion) &&
+          ((storedExtracted.vision_images?.used ?? 0) > 0 ||
+            (!storedExtracted.vision_images &&
+              suggestion.mediaState === "included"));
         const extracted = {
           ...storedExtracted,
-          ...markLegacyVisionFactsUnverified(suggestion.extractedData as Record<string, unknown>, legacyVision),
-          unverifiedVariants: storedExtracted.unverifiedVariants === true || (Array.isArray(storedExtracted.variants) &&
-            storedProductVariants(storedExtracted.variants).length !== storedExtracted.variants.length),
+          ...markLegacyVisionFactsUnverified(
+            suggestion.extractedData as Record<string, unknown>,
+            legacyVision,
+          ),
+          unverifiedVariants:
+            storedExtracted.unverifiedVariants === true ||
+            (Array.isArray(storedExtracted.variants) &&
+              storedProductVariants(storedExtracted.variants).length !==
+                storedExtracted.variants.length),
           // Older suggestions predate semantic availability validation.
-          availability: supportedAvailability(storedExtracted.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)
-            ? storedExtracted.availability : null,
+          availability: supportedAvailability(
+            storedExtracted.availability,
+            (suggestion.evidence as Record<string, unknown> | null)
+              ?.availability,
+          )
+            ? storedExtracted.availability
+            : null,
           priceLabel: formatProductPrice(
             storedExtracted.price,
             storedExtracted.currency,
@@ -599,10 +895,13 @@ router.get(
         // The server decides both so the card and the server cannot disagree.
         const counts = storedExtracted.vision_images;
         // Correct older rows whose folded siblings were reported as read.
-        const effectiveMediaState = suggestion.mediaState === "included" && counts &&
+        const effectiveMediaState =
+          suggestion.mediaState === "included" &&
+          counts &&
           (counts.used ?? 0) < (counts.stored ?? 0)
           ? "partial"
-          : suggestion.mediaState === "not_applicable" && sourceMediaIds.length > 0
+            : suggestion.mediaState === "not_applicable" &&
+                sourceMediaIds.length > 0
             ? "partial"
             : suggestion.mediaState;
         // How the album ended, taken from what the extraction wrote down rather
@@ -624,7 +923,9 @@ router.get(
           extractedData: extracted,
           senderRole: suggestion.senderRole,
           mediaState: effectiveMediaState,
-          visionUsed: (counts?.used ?? 0) > 0 || (!counts && suggestion.mediaState === "included"),
+          visionUsed:
+            (counts?.used ?? 0) > 0 ||
+            (!counts && suggestion.mediaState === "included"),
           sourceMediaPreviewsComplete,
           sourceMediaCount: sourceMediaIds.length,
         };
@@ -634,6 +935,12 @@ router.get(
           extractedData: extracted,
           sources: suggestionSources,
           sourceMediaPreviewsComplete,
+          matchCandidates:
+            matchCandidatesBySuggestionId.get(suggestion.id) ?? [],
+          supplierOffers: offersBySuggestionId.get(suggestion.id) ?? [],
+          supplier: suggestion.supplierId
+            ? (supplierById.get(suggestion.supplierId) ?? null)
+            : null,
           missingFields,
           missingFieldMessages: missingProductFieldMessages(missingFields),
           reviewReasons: productReviewReasons(reviewInput),
@@ -662,19 +969,33 @@ router.get(
             : {}),
         };
       }),
-      ...(sourceMessageId ? { sourceJob: { ...whatsappGroupJobDisplay(targetedMembers, targetedJobs), ...(targetedSource?.groupJid?.endsWith("@g.us") ? { groupJid: targetedSource.groupJid } : {}) } } : {}),
-      workspaceCountry: (await db
+      ...(sourceMessageId
+        ? {
+            sourceJob: {
+              ...whatsappGroupJobDisplay(targetedMembers, targetedJobs),
+              ...(targetedSource?.groupJid?.endsWith("@g.us")
+                ? { groupJid: targetedSource.groupJid }
+                : {}),
+            },
+          }
+        : {}),
+      workspaceCountry:
+        (
+          await db
         .select({ country: workspaces.country })
         .from(workspaces)
         .where(eq(workspaces.id, workspaceId))
-        .limit(1))[0]?.country ?? null,
+            .limit(1)
+        )[0]?.country ?? null,
       // The currencies a price can be written in, named by the same table the
       // server formats prices with — so the card's question and the price the
       // merchant ends up with cannot disagree.
-      currencies: Object.entries(PRODUCT_CURRENCY_LABELS).map(([code, label]) => ({
+      currencies: Object.entries(PRODUCT_CURRENCY_LABELS).map(
+        ([code, label]) => ({
         code,
         label,
-      })),
+        }),
+      ),
       pendingJobs,
       suggestionCounts,
       pagination,
@@ -691,9 +1012,7 @@ router.post(
     const workspaceId = requestWorkspaceId(req);
     const hasTargetMessage = req.body?.messageId !== undefined;
     const messageId =
-      typeof req.body?.messageId === "string"
-        ? req.body.messageId.trim()
-        : "";
+      typeof req.body?.messageId === "string" ? req.body.messageId.trim() : "";
     if (hasTargetMessage && !messageId) {
       res.status(400).json({ error: "معرّف الرسالة غير صالح." });
       return;
@@ -701,10 +1020,18 @@ router.post(
     const rawIds: unknown = req.body?.messageIds;
     let messageIds: string[] | undefined;
     if (rawIds !== undefined) {
-      if (hasTargetMessage || !Array.isArray(rawIds) || rawIds.length === 0 ||
+      if (
+        hasTargetMessage ||
+        !Array.isArray(rawIds) ||
+        rawIds.length === 0 ||
           rawIds.length > WHATSAPP_EXTRACTION_BATCH_LIMIT ||
-          rawIds.some((id: unknown) => typeof id !== "string" || !id.trim())) {
-        res.status(400).json({ error: `اختر من 1 إلى ${WHATSAPP_EXTRACTION_BATCH_LIMIT} رسالة دون الجمع بين الطلب الفردي والجماعي.` });
+        rawIds.some((id: unknown) => typeof id !== "string" || !id.trim())
+      ) {
+        res
+          .status(400)
+          .json({
+            error: `اختر من 1 إلى ${WHATSAPP_EXTRACTION_BATCH_LIMIT} رسالة دون الجمع بين الطلب الفردي والجماعي.`,
+          });
         return;
       }
       messageIds = [...new Set(rawIds.map((id: string) => id.trim()))];
@@ -712,10 +1039,18 @@ router.post(
     try {
       let groupSourceMessageIds: string[] | undefined;
       const queuedMessages = messageIds
-        ? await queueUnprocessedWhatsAppProductMessages(workspaceId, messageIds, "manual", (ids) => {
+        ? await queueUnprocessedWhatsAppProductMessages(
+            workspaceId,
+            messageIds,
+            "manual",
+            (ids) => {
             groupSourceMessageIds = ids;
-          })
-        : await queueUnprocessedWhatsAppProductMessages(workspaceId, messageId || undefined);
+            },
+          )
+        : await queueUnprocessedWhatsAppProductMessages(
+            workspaceId,
+            messageId || undefined,
+          );
       const quota = await extractionQuotaEstimate(workspaceId, queuedMessages);
       res.status(202).json({
         queuedMessages,
@@ -723,13 +1058,17 @@ router.post(
         ...(quota ? { quota } : {}),
       });
     } catch (error) {
-      const code = error instanceof Error ? error.message : "PRODUCT_QUEUE_FAILED";
-      if (code === "WHATSAPP_PRODUCT_GROUP_TOO_LARGE" ||
+      const code =
+        error instanceof Error ? error.message : "PRODUCT_QUEUE_FAILED";
+      if (
+        code === "WHATSAPP_PRODUCT_GROUP_TOO_LARGE" ||
           code === "WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT" ||
-          code === "WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE") {
+        code === "WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE"
+      ) {
         res.status(409).json({
           code,
-          error: code === "WHATSAPP_PRODUCT_GROUP_TOO_LARGE"
+          error:
+            code === "WHATSAPP_PRODUCT_GROUP_TOO_LARGE"
             ? "تعذّر التحليل: المجموعة تتجاوز 50 رسالة. راجع روابط المجموعة قبل المحاولة."
             : code === "WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT"
               ? "يوجد تعارض في ربط الألبوم؛ راجع الارتباطات قبل التحليل."
@@ -777,16 +1116,26 @@ router.post(
       return;
     }
     const rawMedia = req.body?.product?.mediaUrls;
-    const invalidMediaList = useProvidedMedia &&
-      (!Array.isArray(rawMedia) || rawMedia.length > 20 || rawMedia.some((id: unknown) => typeof id !== "string"));
+    const invalidMediaList =
+      useProvidedMedia &&
+      (!Array.isArray(rawMedia) ||
+        rawMedia.length > 20 ||
+        rawMedia.some((id: unknown) => typeof id !== "string"));
     let existingUploads = new Set<string>();
     let storageError: unknown;
     if (useProvidedMedia && !invalidMediaList) {
-      try { existingUploads = await existingWorkspaceProductMediaIds(rawMedia, workspaceId); }
-      catch (error) { storageError = error; }
+      try {
+        existingUploads = await existingWorkspaceProductMediaIds(
+          rawMedia,
+          workspaceId,
+        );
+      } catch (error) {
+        storageError = error;
+      }
     }
     let result: Awaited<ReturnType<typeof createDrafts>>;
-    const createDrafts = () => db.transaction(async (transaction) => {
+    const createDrafts = () =>
+      db.transaction(async (transaction) => {
       const [suggestion] = await transaction
         .select()
         .from(productExtractionSuggestions)
@@ -824,7 +1173,8 @@ router.post(
           ? { status: "created" as const, products: created }
           : { status: "missing" as const };
       }
-      if (suggestion.status === "superseded") return { status: "superseded" as const };
+        if (suggestion.status === "superseded")
+          return { status: "superseded" as const };
       if (invalidMediaList) return { status: "invalid_media" as const };
       if (storageError) throw storageError;
       const manualProduct = req.body?.product;
@@ -849,10 +1199,16 @@ router.post(
       if (suggestion.classification === "not_product" && !hasManualProduct) {
         return { status: "incomplete" as const };
       }
-      const visionCounts = (suggestion.extractedData as { vision_images?: { used?: number } } | null)?.vision_images;
-      const imageReadingUsed = (visionCounts?.used ?? 0) > 0 ||
+        const visionCounts = (
+          suggestion.extractedData as {
+            vision_images?: { used?: number };
+          } | null
+        )?.vision_images;
+        const imageReadingUsed =
+          (visionCounts?.used ?? 0) > 0 ||
         (!visionCounts && suggestion.mediaState === "included");
-      if (!hasManualProduct && imageReadingUsed) return { status: "review_required" as const };
+        if (!hasManualProduct && imageReadingUsed)
+          return { status: "review_required" as const };
       const candidate = suggestion.extractedData as Partial<{
         name: string | null;
         sku: string | null;
@@ -869,8 +1225,15 @@ router.post(
         variants: unknown;
         unverifiedVariants: boolean;
       }>;
-      if (!hasManualProduct && candidate.availability &&
-          !supportedAvailability(candidate.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)) {
+        if (
+          !hasManualProduct &&
+          candidate.availability &&
+          !supportedAvailability(
+            candidate.availability,
+            (suggestion.evidence as Record<string, unknown> | null)
+              ?.availability,
+          )
+        ) {
         return { status: "review_required" as const };
       }
       // One product per size. The sizes the advertisement lists are stored on
@@ -886,13 +1249,26 @@ router.post(
       if (sizes.some((variant) => !variant)) {
         return { status: "unknown_variant" as const };
       }
-      if ((candidate.unverifiedVariants || (Array.isArray(candidate.variants) && candidate.variants.length !== storedVariants.length)) && !hasManualProduct && sizes.length === 0) {
+        if (
+          (candidate.unverifiedVariants ||
+            (Array.isArray(candidate.variants) &&
+              candidate.variants.length !== storedVariants.length)) &&
+          !hasManualProduct &&
+          sizes.length === 0
+        ) {
         return { status: "variant_unverified" as const };
       }
-      if (storedVariants.length > 1 && sizes.length === 0 && !hasManualProduct) {
+        if (
+          storedVariants.length > 1 &&
+          sizes.length === 0 &&
+          !hasManualProduct
+        ) {
         // No single product to accept: the server asks which size instead of
         // picking one of the prices for the merchant.
-        return { status: "variant_required" as const, variants: storedVariants };
+          return {
+            status: "variant_required" as const,
+            variants: storedVariants,
+          };
       }
       // Keep the extracted number while validating: a price without currency
       // needs merchant correction because the product table requires both.
@@ -905,6 +1281,16 @@ router.post(
       const baseInput = hasManualProduct
         ? {
             ...manualProduct,
+              // An older client that does not carry the extraction's provenance
+              // still lands on the same product: the suggestion's category and
+              // supplier fill in only when the editor sent neither.
+              ...(manualProduct.supplierId === undefined &&
+              suggestion.supplierId
+                ? { supplierId: suggestion.supplierId }
+                : {}),
+              ...(manualProduct.category === undefined && suggestion.category
+                ? { category: suggestion.category }
+                : {}),
             status: "draft",
           }
         : {
@@ -912,10 +1298,17 @@ router.post(
             name: candidate.name,
             aliases: candidate.aliases ?? [],
             description: candidate.description ?? "",
+              category: suggestion.category ?? null,
+              supplierId: suggestion.supplierId ?? null,
             price: acceptedPrice.price,
             currency: acceptedPrice.currency,
-            availability: supportedAvailability(candidate.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)
-              ? candidate.availability : "unknown",
+              availability: supportedAvailability(
+                candidate.availability,
+                (suggestion.evidence as Record<string, unknown> | null)
+                  ?.availability,
+              )
+                ? candidate.availability
+                : "unknown",
             status: "draft",
             mediaUrls: [],
           };
@@ -944,7 +1337,11 @@ router.post(
         if (!input) {
           const requestedPrice = entry.input.price;
           const requestedCurrency = entry.input.currency;
-          if (requestedPrice != null && String(requestedPrice).trim() && !String(requestedCurrency ?? "").trim()) {
+            if (
+              requestedPrice != null &&
+              String(requestedPrice).trim() &&
+              !String(requestedCurrency ?? "").trim()
+            ) {
             return { status: "currency_required" as const };
           }
           return { status: "incomplete" as const };
@@ -982,11 +1379,17 @@ router.post(
         workspaceId,
         suggestionId,
         transaction,
-        ...(requestedMediaUnion ? { candidateMediaIds: requestedMediaUnion } : {}),
+          ...(requestedMediaUnion
+            ? { candidateMediaIds: requestedMediaUnion }
+            : {}),
       });
       const selectedMediaPerVariant = parsed.map((entry) =>
         useProvidedMedia
-          ? selectedReviewMedia(entry.input.mediaUrls, sourceMedia, existingUploads)
+            ? selectedReviewMedia(
+                entry.input.mediaUrls,
+                sourceMedia,
+                existingUploads,
+              )
           : sourceMedia,
       );
       if (selectedMediaPerVariant.some((media) => !media)) {
@@ -996,7 +1399,11 @@ router.post(
       for (const [variantIndex, entry] of parsed.entries()) {
         const selectedMedia = selectedMediaPerVariant[variantIndex]!;
         // Extraction drafts are never verified here, and `verify` is not a column.
-        const { inventoryReason, verify: _verify, ...productInput } = entry.input;
+          const {
+            inventoryReason,
+            verify: _verify,
+            ...productInput
+          } = entry.input;
         const priceMetadata = reviewedProductPriceMetadata(
           entry.variant
             ? acceptedExtractionProductFields({
@@ -1021,9 +1428,12 @@ router.post(
             sourceTrust:
               suggestion.senderRole === "merchant" ? "merchant" : "customer",
             lastExtractionSuggestionId: suggestionId,
-            updatedReason: overrideReason ? "duplicate_override" : "extraction",
+              updatedReason: overrideReason
+                ? "duplicate_override"
+                : "extraction",
             availability:
-              entry.input.inventoryTracked && (entry.input.stockOnHand ?? 0) <= 0
+                entry.input.inventoryTracked &&
+                (entry.input.stockOnHand ?? 0) <= 0
                 ? "out_of_stock"
                 : entry.input.inventoryTracked
                   ? "in_stock"
@@ -1034,14 +1444,17 @@ router.post(
             // automatic path would have written, not a thinner one. Facts keep
             // their quotes, so the editor can show where each line came from.
             features: legacyFacts.features ?? candidate.features ?? [],
-            specifications: legacyFacts.specifications ?? candidate.specifications ?? [],
-            accessories: legacyFacts.accessories ?? candidate.accessories ?? [],
+              specifications:
+                legacyFacts.specifications ?? candidate.specifications ?? [],
+              accessories:
+                legacyFacts.accessories ?? candidate.accessories ?? [],
             ...priceMetadata,
             verifiedAt: null,
             updatedAt: new Date(),
           })
           .returning();
-        if (!product) throw new Error("PRODUCT_EXTRACTION_DRAFT_CREATE_FAILED");
+          if (!product)
+            throw new Error("PRODUCT_EXTRACTION_DRAFT_CREATE_FAILED");
         if (product.stockOnHand > 0) {
           await transaction.insert(menaInventoryMovements).values({
             id: randomUUID(),
@@ -1056,6 +1469,76 @@ router.post(
         }
         createdProducts.push(product);
       }
+        // Link the extraction's supplier offers to the products they priced.
+        // A variant product takes its own size's offer (label, then price +
+        // currency); the single-price path takes the offer matching the
+        // product price. An offer can become preferred for only one product
+        // per approval, so a used offer is never handed to a sibling size.
+        if (suggestion.supplierId) {
+          const suggestionOffers = await transaction
+            .select()
+            .from(menaProductSupplierOffers)
+            .where(
+              and(
+                eq(menaProductSupplierOffers.workspaceId, workspaceId),
+                eq(menaProductSupplierOffers.suggestionId, suggestion.id),
+                eq(menaProductSupplierOffers.supplierId, suggestion.supplierId),
+              ),
+            );
+          const usedOfferIds = new Set<string>();
+          for (const [index, product] of createdProducts.entries()) {
+            const entry = parsed[index]!;
+            const productSupplierId =
+              entry.input.supplierId ?? product.supplierId ?? null;
+            if (
+              !productSupplierId ||
+              productSupplierId !== suggestion.supplierId
+            ) {
+              continue;
+            }
+            const selected = selectSupplierOfferForProduct(
+              suggestionOffers.filter((offer) => !usedOfferIds.has(offer.id)),
+              {
+                price: entry.variant?.price ?? product.price,
+                currency: product.currency,
+                label: entry.variant?.label ?? null,
+              },
+              new Date(),
+            );
+            if (!selected) continue;
+            if (entry.variant?.label) {
+              const labelMatches =
+                selected.label?.trim().toLowerCase() ===
+                entry.variant.label.trim().toLowerCase();
+              const priceMatches =
+                selected.price !== null &&
+                selected.price !== undefined &&
+                Number(selected.price) === Number(entry.variant.price) &&
+                (selected.currency ?? null) === (product.currency ?? null);
+              if (!labelMatches && !priceMatches) continue;
+            }
+            usedOfferIds.add(selected.id);
+            await transaction
+              .update(menaProductSupplierOffers)
+              .set({ productId: product.id })
+              .where(
+                and(
+                  eq(menaProductSupplierOffers.workspaceId, workspaceId),
+                  eq(menaProductSupplierOffers.id, selected.id),
+                ),
+              );
+            await transaction
+              .update(products)
+              .set({ preferredOfferId: selected.id, updatedAt: new Date() })
+              .where(
+                and(
+                  eq(products.workspaceId, workspaceId),
+                  eq(products.id, product.id),
+                ),
+              );
+            product.preferredOfferId = selected.id;
+          }
+        }
       const createdIds = createdProducts.map((product) => product.id);
       await transaction
         .update(productExtractionSuggestions)
@@ -1097,7 +1580,12 @@ router.post(
       return;
     }
     if (result.status === "superseded") {
-      res.status(409).json({ error: "تغيّر الاقتراح بعد إعادة التحليل؛ حدّث قائمة المراجعة وافتح النتيجة الأحدث." });
+      res
+        .status(409)
+        .json({
+          error:
+            "تغيّر الاقتراح بعد إعادة التحليل؛ حدّث قائمة المراجعة وافتح النتيجة الأحدث.",
+        });
       return;
     }
     if (result.status === "conflict") {
@@ -1107,29 +1595,52 @@ router.post(
       return;
     }
     if (result.status === "invalid_media") {
-      res.status(422).json({ error: "إحدى الوسائط المحددة غير متاحة أو ليست من مصادر الاقتراح أو مساحة العمل." });
+      res
+        .status(422)
+        .json({
+          error:
+            "إحدى الوسائط المحددة غير متاحة أو ليست من مصادر الاقتراح أو مساحة العمل.",
+        });
       return;
     }
     if (result.status === "currency_required") {
-      res.status(422).json({ error: "اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه." });
+      res
+        .status(422)
+        .json({
+          error: "اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه.",
+        });
       return;
     }
     if (result.status === "unknown_variant") {
-      res.status(422).json({ error: "أحد الأحجام المختارة غير موجود في هذا الاقتراح." });
+      res
+        .status(422)
+        .json({ error: "أحد الأحجام المختارة غير موجود في هذا الاقتراح." });
       return;
     }
     if (result.status === "review_required") {
-      res.status(422).json({ code: "REVIEW_REQUIRED", error: "افتح المحرر وراجع الصور وحالة التوفر قبل حفظ المسودة." });
+      res
+        .status(422)
+        .json({
+          code: "REVIEW_REQUIRED",
+          error: "افتح المحرر وراجع الصور وحالة التوفر قبل حفظ المسودة.",
+        });
       return;
     }
     if (result.status === "variant_unverified") {
-      res.status(422).json({ code: "VARIANT_UNVERIFIED", error: "تعذّر إثبات سعر الحجم من الاقتباس. راجع المصدر واكتب بيانات المنتج في المحرر." });
+      res
+        .status(422)
+        .json({
+          code: "VARIANT_UNVERIFIED",
+          error:
+            "تعذّر إثبات سعر الحجم من الاقتباس. راجع المصدر واكتب بيانات المنتج في المحرر.",
+        });
       return;
     }
     if (result.status === "variant_required") {
       res.status(409).json({
         code: "VARIANT_REQUIRED",
-        error: "هذا الإعلان يعرض أكثر من حجم ولكل حجم سعره — اختر الحجم المراد إنشاء مسودته.",
+        error:
+          "هذا الإعلان يعرض أكثر من حجم ولكل حجم سعره — اختر الحجم المراد إنشاء مسودته.",
         variants: result.variants.map(({ label, price }) => ({ label, price })),
       });
       return;
@@ -1142,7 +1653,8 @@ router.post(
     }
     if (result.status === "override_reason_required") {
       res.status(409).json({
-        error: "هذا الاقتراح مطابق لمنتج موجود. اكتب سبباً واضحاً لإنشاء منتج مختلف قبل المتابعة.",
+        error:
+          "هذا الاقتراح مطابق لمنتج موجود. اكتب سبباً واضحاً لإنشاء منتج مختلف قبل المتابعة.",
       });
       return;
     }
@@ -1150,7 +1662,12 @@ router.post(
     // every size created by this request.
     const createdProducts = await Promise.all(
       result.products.map((product) =>
-        catalogProductResponse(product, workspaceId, [], mediaRequestOrigin(req)),
+        catalogProductResponse(
+          product,
+          workspaceId,
+          [],
+          mediaRequestOrigin(req),
+        ),
       ),
     );
     res.status(201).json({
@@ -1175,7 +1692,11 @@ router.post(
     }
     const [updated] = await db
       .update(productExtractionSuggestions)
-      .set({ status: "dismissed", dismissedFromStatus: sql`${productExtractionSuggestions.status}`, updatedAt: new Date() })
+      .set({
+        status: "dismissed",
+        dismissedFromStatus: sql`${productExtractionSuggestions.status}`,
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(productExtractionSuggestions.id, suggestionId),
@@ -1217,33 +1738,43 @@ router.post(
         dismissedFromStatus: productExtractionSuggestions.dismissedFromStatus,
       })
       .from(productExtractionSuggestions)
-      .where(and(
+      .where(
+        and(
         eq(productExtractionSuggestions.id, suggestionId),
         eq(productExtractionSuggestions.workspaceId, workspaceId),
-      ))
+        ),
+      )
       .limit(1);
     if (!target || target.status !== "dismissed") {
       res.status(404).json({ error: "الاقتراح غير موجود أو ليس مستبعداً." });
       return;
     }
     if (target.productId && !target.dismissedFromStatus) {
-      res.status(409).json({ error: "تعذرت استعادة اقتراح قديم مرتبط بمنتج لأن حالته السابقة غير محفوظة." });
+      res
+        .status(409)
+        .json({
+          error:
+            "تعذرت استعادة اقتراح قديم مرتبط بمنتج لأن حالته السابقة غير محفوظة.",
+        });
       return;
     }
     if (target.groupKey) {
       const [newerOrActive] = await db
         .select({ id: productExtractionSuggestions.id })
         .from(productExtractionSuggestions)
-        .where(and(
+        .where(
+          and(
           eq(productExtractionSuggestions.workspaceId, workspaceId),
           eq(productExtractionSuggestions.groupKey, target.groupKey),
           ne(productExtractionSuggestions.id, target.id),
           gt(productExtractionSuggestions.version, target.version),
-        ))
+          ),
+        )
         .limit(1);
       if (newerOrActive) {
         res.status(409).json({
-          error: "توجد نسخة أحدث من تحليل هذه المجموعة، ولا يمكن استعادة النسخة القديمة المستبعدة.",
+          error:
+            "توجد نسخة أحدث من تحليل هذه المجموعة، ولا يمكن استعادة النسخة القديمة المستبعدة.",
         });
         return;
       }
@@ -1252,12 +1783,22 @@ router.post(
       .update(productExtractionSuggestions)
       // Older rows have no saved state. Conservatively require duplicate review
       // for products rather than bypassing the separate-product safeguard.
-      .set({ status: target.dismissedFromStatus ?? (target.classification === "product" ? "possible_duplicate" : "review"), dismissedFromStatus: null, updatedAt: new Date() })
-      .where(and(
+      .set({
+        status:
+          target.dismissedFromStatus ??
+          (target.classification === "product"
+            ? "possible_duplicate"
+            : "review"),
+        dismissedFromStatus: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
         eq(productExtractionSuggestions.id, suggestionId),
         eq(productExtractionSuggestions.workspaceId, workspaceId),
         eq(productExtractionSuggestions.status, "dismissed"),
-      ))
+        ),
+      )
       .returning({ id: productExtractionSuggestions.id });
     if (!restored) {
       res.status(404).json({ error: "الاقتراح غير موجود أو ليس مستبعداً." });
@@ -1302,10 +1843,62 @@ router.post(
       res.status(400).json({ error: "تقييم الاقتراح غير صالح." });
       return;
     }
-    const [updated] = await db
+    const outcome = await db.transaction(async (transaction) => {
+      const [suggestion] = await transaction
+        .select()
+        .from(productExtractionSuggestions)
+        .where(
+          and(
+            eq(productExtractionSuggestions.id, suggestionId),
+            eq(productExtractionSuggestions.workspaceId, workspaceId),
+            ne(productExtractionSuggestions.status, "dismissed"),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!suggestion) return null;
+      const fieldReview = {
+        ...(suggestion.fieldReview ?? {}),
+        [field]: correct,
+      };
+      const extractedData = (suggestion.extractedData ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const storedOverall = Number(
+        (suggestion.confidence as Record<string, unknown> | null)?._overall,
+      );
+      const serverConfidence =
+        Number.isFinite(storedOverall) && storedOverall > 0
+          ? storedOverall
+          : computeExtractionConfidence({
+              data: extractedData as Parameters<
+                typeof computeExtractionConfidence
+              >[0]["data"],
+              evidence: suggestion.evidence ?? {},
+              senderRole: suggestion.senderRole,
+              currencyDerivedFromCountry: Boolean(
+                extractedData.currencyDerivedFromCountry,
+              ),
+              vision:
+                ((extractedData.vision_images as { used?: number } | undefined)
+                  ?.used ?? 0) > 0,
+              generatedSku: Boolean(extractedData.generated_sku),
+            });
+      const complete = isCalibratedCompleteExtraction({
+        data: extractedData as Parameters<
+          typeof isCalibratedCompleteExtraction
+        >[0]["data"],
+        evidence: suggestion.evidence ?? {},
+        modelConfidence: suggestion.confidence ?? {},
+        serverConfidence,
+        fieldReview,
+      });
+      await transaction
       .update(productExtractionSuggestions)
       .set({
-        fieldReview: sql`coalesce(${productExtractionSuggestions.fieldReview}, '{}'::jsonb) || jsonb_build_object(${field}, ${correct})`,
+          fieldReview,
+          complete,
         reviewedBy: ownerId,
         reviewedAt: new Date(),
         updatedAt: new Date(),
@@ -1316,13 +1909,14 @@ router.post(
           eq(productExtractionSuggestions.workspaceId, workspaceId),
           ne(productExtractionSuggestions.status, "dismissed"),
         ),
-      )
-      .returning({ id: productExtractionSuggestions.id });
-    if (!updated) {
+        );
+      return { complete };
+    });
+    if (!outcome) {
       res.status(404).json({ error: "لم يتم العثور على اقتراح قابل للتقييم." });
       return;
     }
-    res.json({ reviewed: true, field, correct });
+    res.json({ reviewed: true, field, correct, complete: outcome.complete });
   },
 );
 
@@ -1373,10 +1967,12 @@ router.post(
     const [suggestion] = await db
       .select()
       .from(productExtractionSuggestions)
-      .where(and(
+      .where(
+        and(
         eq(productExtractionSuggestions.id, suggestionId),
         eq(productExtractionSuggestions.workspaceId, workspaceId),
-      ))
+        ),
+      )
       .limit(1);
     if (!suggestion) {
       res.status(404).json({ error: "لم يتم العثور على الاقتراح." });
@@ -1401,19 +1997,23 @@ router.post(
               ),
             ),
           )
-          .where(and(
+          .where(
+            and(
             eq(productExtractionSources.workspaceId, workspaceId),
             eq(productExtractionSuggestions.groupKey, suggestion.groupKey),
             eq(productExtractionSuggestions.version, suggestion.version),
             ne(productExtractionSuggestions.status, "superseded"),
-          ))
+            ),
+          )
       : await db
           .select({ messageId: productExtractionSources.messageId })
           .from(productExtractionSources)
-          .where(and(
+          .where(
+            and(
             eq(productExtractionSources.workspaceId, workspaceId),
             eq(productExtractionSources.suggestionId, suggestionId),
-          ));
+            ),
+          );
     const currentMembers = new Set(sourceRows.map((row) => row.messageId));
     if (currentMembers.size === 0) {
       res.status(422).json({ error: "لا توجد رسالة مصدر يمكن إعادة تحليلها." });
@@ -1421,15 +2021,28 @@ router.post(
     }
     // Historical versions can contain members that no longer belong together.
     // Never recombine those histories merely because they share a group key.
-    const bundle = await resolveProductGroup(workspaceId, [...currentMembers][0]);
-    if (!bundle || bundle.conflict || [...currentMembers].some((id) => !bundle.memberIds.includes(id))) {
-      res.status(409).json({ error: "تغيّر ربط مصادر الاقتراح؛ أعد التحليل من بطاقة المجموعة الحالية بعد مراجعة الربط." });
+    const bundle = await resolveProductGroup(
+      workspaceId,
+      [...currentMembers][0],
+    );
+    if (
+      !bundle ||
+      bundle.conflict ||
+      [...currentMembers].some((id) => !bundle.memberIds.includes(id))
+    ) {
+      res
+        .status(409)
+        .json({
+          error:
+            "تغيّر ربط مصادر الاقتراح؛ أعد التحليل من بطاقة المجموعة الحالية بعد مراجعة الربط.",
+        });
       return;
     }
     const messageIds = bundle.memberIds;
     if (messageIds.length > GROUP_REOPEN_MEMBER_LIMIT) {
       res.status(422).json({
-        error: "تعذّرت إعادة التحليل لأن مجموعة المصادر تتجاوز 50 رسالة؛ راجع المجموعة قبل المحاولة.",
+        error:
+          "تعذّرت إعادة التحليل لأن مجموعة المصادر تتجاوز 50 رسالة؛ راجع المجموعة قبل المحاولة.",
         code: "WHATSAPP_PRODUCT_GROUP_TOO_LARGE",
       });
       return;
@@ -1437,25 +2050,47 @@ router.post(
     const active = await db
       .select({ status: whatsappProductExtractionJobs.status })
       .from(whatsappProductExtractionJobs)
-      .where(and(
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         inArray(whatsappProductExtractionJobs.messageId, messageIds),
-        inArray(whatsappProductExtractionJobs.status, [...ACTIVE_GROUP_REPROCESS_STATUSES]),
-      ));
-    const activeStatus = ACTIVE_GROUP_REPROCESS_STATUSES.find((status) => active.some((job) => job.status === status));
+          inArray(whatsappProductExtractionJobs.status, [
+            ...ACTIVE_GROUP_REPROCESS_STATUSES,
+          ]),
+        ),
+      );
+    const activeStatus = ACTIVE_GROUP_REPROCESS_STATUSES.find((status) =>
+      active.some((job) => job.status === status),
+    );
     if (activeStatus) {
-      res.status(409).json({ code: "WHATSAPP_REPROCESS_ALREADY_ACTIVE", error: reprocessActiveMessages[activeStatus], status: activeStatus });
+      res
+        .status(409)
+        .json({
+          code: "WHATSAPP_REPROCESS_ALREADY_ACTIVE",
+          error: reprocessActiveMessages[activeStatus],
+          status: activeStatus,
+        });
       return;
     }
-    const reopened = await requestWhatsAppProductGroupReview(workspaceId, messageIds);
+    const reopened = await requestWhatsAppProductGroupReview(
+      workspaceId,
+      messageIds,
+    );
     if (reopened.activeStatus) {
-      res.status(409).json({ code: "WHATSAPP_REPROCESS_ALREADY_ACTIVE", error: reprocessActiveMessages[reopened.activeStatus], status: reopened.activeStatus });
+      res
+        .status(409)
+        .json({
+          code: "WHATSAPP_REPROCESS_ALREADY_ACTIVE",
+          error: reprocessActiveMessages[reopened.activeStatus],
+          status: reopened.activeStatus,
+        });
       return;
     }
     if (reopened.reopened + reopened.deferred + reopened.created === 0) {
       res.status(409).json({
         code: "WHATSAPP_REPROCESS_NO_ELIGIBLE_SOURCES",
-        error: "لا توجد مصادر قابلة لإعادة التحليل لهذا الاقتراح. راجع المنتج المرتبط أو الرسائل الأصلية.",
+        error:
+          "لا توجد مصادر قابلة لإعادة التحليل لهذا الاقتراح. راجع المنتج المرتبط أو الرسائل الأصلية.",
       });
       return;
     }
@@ -1476,7 +2111,8 @@ router.post(
       created: reopened.created,
       // Whether the queue is even running: a job that nobody polls is not a
       // request that will be served, and the screen has to be able to say so.
-      workerEnabled: process.env.WHATSAPP_PRODUCT_EXTRACTION_WORKER_ENABLED !== "false",
+      workerEnabled:
+        process.env.WHATSAPP_PRODUCT_EXTRACTION_WORKER_ENABLED !== "false",
     });
   },
 );
@@ -1496,10 +2132,12 @@ router.post(
     const [suggestion] = await db
       .select()
       .from(productExtractionSuggestions)
-      .where(and(
+      .where(
+        and(
         eq(productExtractionSuggestions.id, suggestionId),
         eq(productExtractionSuggestions.workspaceId, workspaceId),
-      ))
+        ),
+      )
       .limit(1);
     if (!suggestion) {
       res.status(404).json({ error: "لم يتم العثور على الاقتراح." });
@@ -1516,7 +2154,9 @@ router.post(
     const [product] = await db
       .select()
       .from(products)
-      .where(and(eq(products.id, productId), eq(products.workspaceId, workspaceId)))
+      .where(
+        and(eq(products.id, productId), eq(products.workspaceId, workspaceId)),
+      )
       .limit(1);
     if (!product) {
       res.status(404).json({ error: "المنتج المطابق غير موجود في المساحة." });
@@ -1534,19 +2174,27 @@ router.post(
         aliases: product.aliases,
       },
       {
-        name: typeof candidate.name === "string" ? candidate.name : product.name,
+        name:
+          typeof candidate.name === "string" ? candidate.name : product.name,
         description:
           typeof candidate.description === "string"
             ? candidate.description
             : product.description,
-        price: typeof candidate.price === "string" ? candidate.price : product.price,
+        price:
+          typeof candidate.price === "string" ? candidate.price : product.price,
         currency:
-          typeof candidate.currency === "string" ? candidate.currency : product.currency,
-        availability:
-          supportedAvailability(candidate.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)
+          typeof candidate.currency === "string"
+            ? candidate.currency
+            : product.currency,
+        availability: supportedAvailability(
+          candidate.availability,
+          (suggestion.evidence as Record<string, unknown> | null)?.availability,
+        )
             ? candidate.availability
             : product.availability,
-        aliases: Array.isArray(candidate.aliases) ? candidate.aliases : product.aliases,
+        aliases: Array.isArray(candidate.aliases)
+          ? candidate.aliases
+          : product.aliases,
       },
       suggestion.evidence as Record<string, string | null>,
     );
@@ -1555,7 +2203,9 @@ router.post(
       return;
     }
     const proposalId = randomUUID();
-    const [inserted] = await db.insert(menaProductChangeProposals).values({
+    const [inserted] = await db
+      .insert(menaProductChangeProposals)
+      .values({
       id: proposalId,
       workspaceId,
       productId,
@@ -1563,7 +2213,9 @@ router.post(
       diff,
       createdAt: new Date(),
       updatedAt: new Date(),
-    }).onConflictDoNothing().returning({
+      })
+      .onConflictDoNothing()
+      .returning({
       id: menaProductChangeProposals.id,
       diff: menaProductChangeProposals.diff,
     });
@@ -1574,27 +2226,39 @@ router.post(
           diff: menaProductChangeProposals.diff,
         })
         .from(menaProductChangeProposals)
-        .where(and(
+        .where(
+          and(
           eq(menaProductChangeProposals.workspaceId, workspaceId),
           eq(menaProductChangeProposals.productId, productId),
           eq(menaProductChangeProposals.suggestionId, suggestionId),
           eq(menaProductChangeProposals.status, "proposed"),
-        ))
+          ),
+        )
         .limit(1);
       if (existing) {
-        res.status(200).json({ proposalId: existing.id, diff: existing.diff, existing: true });
+        res
+          .status(200)
+          .json({
+            proposalId: existing.id,
+            diff: existing.diff,
+            existing: true,
+          });
         return;
       }
-      res.status(409).json({ error: "يوجد مقترح تحديث قائم بالفعل لهذا الاقتراح." });
+      res
+        .status(409)
+        .json({ error: "يوجد مقترح تحديث قائم بالفعل لهذا الاقتراح." });
       return;
     }
     await db
       .update(productExtractionSuggestions)
       .set({ status: "update_proposed", updatedAt: new Date() })
-      .where(and(
+      .where(
+        and(
         eq(productExtractionSuggestions.id, suggestionId),
         eq(productExtractionSuggestions.workspaceId, workspaceId),
-      ));
+        ),
+      );
     await recordExtractionEvent({
       workspaceId,
       event: "PROPOSAL_CREATED",
@@ -1604,6 +2268,10 @@ router.post(
     res.status(201).json({ proposalId: inserted.id, diff: inserted.diff });
   },
 );
+
+// One-tap merge (Phase 5) lives in its own module to keep this router
+// under the file-size lint; the route itself is unchanged.
+registerProductExtractionMergeRoute(router);
 
 const ALLOWED_PROPOSAL_PATCH_FIELDS = new Set([
   "name",
@@ -1627,7 +2295,8 @@ router.post(
       res.status(400).json({ error: "قرار التحديث غير صالح." });
       return;
     }
-    const outcome = await db.transaction(async (transaction) => {
+    const outcome = await db
+      .transaction(async (transaction) => {
       // Atomically claim the pending proposal so concurrent requests cannot
       // double-apply the diff or emit duplicate audit records.
       const [proposal] = await transaction
@@ -1638,11 +2307,13 @@ router.post(
           decidedAt: new Date(),
           updatedAt: new Date(),
         })
-        .where(and(
+          .where(
+            and(
           eq(menaProductChangeProposals.id, proposalId),
           eq(menaProductChangeProposals.workspaceId, workspaceId),
           eq(menaProductChangeProposals.status, "proposed"),
-        ))
+            ),
+          )
         .returning();
       if (!proposal) {
         return { kind: "not_found" as const };
@@ -1650,26 +2321,38 @@ router.post(
       const [product] = await transaction
         .select()
         .from(products)
-        .where(and(
+          .where(
+            and(
           eq(products.id, proposal.productId),
           eq(products.workspaceId, workspaceId),
-        ))
+            ),
+          )
         .for("update")
         .limit(1);
       if (!product) {
         throw new Error("PROPOSAL_PRODUCT_MISSING");
       }
-      const diff = proposal.diff as Record<string, { before: unknown; after: unknown }>;
+        const diff = proposal.diff as Record<
+          string,
+          { before: unknown; after: unknown }
+        >;
       const allowedEntries = Object.entries(diff).filter(
-        ([field]) => ALLOWED_PROPOSAL_PATCH_FIELDS.has(field) && field in product,
+          ([field]) =>
+            ALLOWED_PROPOSAL_PATCH_FIELDS.has(field) && field in product,
       );
       if (decision === "accepted" && allowedEntries.length > 0) {
         // The proposal's comparison is only valid against the product it was
         // based on. Lock first so a concurrent edit cannot slip between this
         // check and the update; throwing also rolls back the claimed decision.
-        if (allowedEntries.some(([field, change]) =>
-          JSON.stringify((product as Record<string, unknown>)[field] ?? null) !== JSON.stringify(change.before ?? null),
-        )) throw new Error("PROPOSAL_STALE");
+          if (
+            allowedEntries.some(
+              ([field, change]) =>
+                JSON.stringify(
+                  (product as Record<string, unknown>)[field] ?? null,
+                ) !== JSON.stringify(change.before ?? null),
+            )
+          )
+            throw new Error("PROPOSAL_STALE");
         const patch: Record<string, unknown> = {};
         for (const [field, change] of allowedEntries) {
           patch[field] = change.after;
@@ -1687,10 +2370,12 @@ router.post(
         await transaction
           .update(products)
           .set(patch)
-          .where(and(
+            .where(
+              and(
             eq(products.id, product.id),
             eq(products.workspaceId, workspaceId),
-          ));
+              ),
+            );
         await transaction.insert(menaProductChanges).values(
           allowedEntries.map(([field, change]) => ({
             id: randomUUID(),
@@ -1709,20 +2394,27 @@ router.post(
       await transaction
         .update(productExtractionSuggestions)
         .set({
-          status: decision === "accepted" ? "accepted_update" : "rejected_update",
+            status:
+              decision === "accepted" ? "accepted_update" : "rejected_update",
           updatedAt: new Date(),
         })
-        .where(and(
+          .where(
+            and(
           eq(productExtractionSuggestions.id, proposal.suggestionId),
           eq(productExtractionSuggestions.workspaceId, workspaceId),
-        ));
+            ),
+          );
       return {
         kind: "decided" as const,
         proposal,
         changedFields: allowedEntries.map(([field]) => field),
       };
-    }).catch((error: unknown) => {
-      if (error instanceof Error && error.message === "PROPOSAL_PRODUCT_MISSING") {
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          error.message === "PROPOSAL_PRODUCT_MISSING"
+        ) {
         return { kind: "product_missing" as const };
       }
       if (error instanceof Error && error.message === "PROPOSAL_STALE") {
@@ -1731,7 +2423,9 @@ router.post(
       throw error;
     });
     if (outcome.kind === "not_found") {
-      res.status(404).json({ error: "مقترح التحديث غير موجود أو تم البت فيه." });
+      res
+        .status(404)
+        .json({ error: "مقترح التحديث غير موجود أو تم البت فيه." });
       return;
     }
     if (outcome.kind === "product_missing") {
@@ -1739,12 +2433,18 @@ router.post(
       return;
     }
     if (outcome.kind === "stale") {
-      res.status(409).json({ error: "تغيّر المنتج منذ إنشاء المقترح. راجع المنتج، ثم ارفض هذا المقترح وأنشئ مقترحًا جديدًا من الاقتراح المصدر إن لزم." });
+      res
+        .status(409)
+        .json({
+          error:
+            "تغيّر المنتج منذ إنشاء المقترح. راجع المنتج، ثم ارفض هذا المقترح وأنشئ مقترحًا جديدًا من الاقتراح المصدر إن لزم.",
+        });
       return;
     }
     await recordExtractionEvent({
       workspaceId,
-      event: decision === "accepted" ? "PROPOSAL_ACCEPTED" : "PROPOSAL_REJECTED",
+      event:
+        decision === "accepted" ? "PROPOSAL_ACCEPTED" : "PROPOSAL_REJECTED",
       suggestionId: outcome.proposal.suggestionId,
       context: { proposalId, productId: outcome.proposal.productId },
     });
@@ -1765,7 +2465,9 @@ router.get(
     const [product] = await db
       .select({ id: products.id })
       .from(products)
-      .where(and(eq(products.id, productId), eq(products.workspaceId, workspaceId)))
+      .where(
+        and(eq(products.id, productId), eq(products.workspaceId, workspaceId)),
+      )
       .limit(1);
     if (!product) {
       res.status(404).json({ error: "المنتج غير موجود." });
@@ -1774,10 +2476,12 @@ router.get(
     const changes = await db
       .select()
       .from(menaProductChanges)
-      .where(and(
+      .where(
+        and(
         eq(menaProductChanges.workspaceId, workspaceId),
         eq(menaProductChanges.productId, productId),
-      ))
+        ),
+      )
       .orderBy(desc(menaProductChanges.createdAt))
       .limit(200);
     res.json({ changes });
@@ -1796,20 +2500,31 @@ router.get(
         : null;
     const offset = Number(req.query.offset ?? 0);
     const limit = Number(req.query.limit ?? 100);
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
       res.status(400).json({ error: "معلمات الصفحة غير صالحة." });
       return;
     }
     const proposalRows = await db
       .select()
       .from(menaProductChangeProposals)
-      .where(and(
+      .where(
+        and(
         eq(menaProductChangeProposals.workspaceId, workspaceId),
         ...(statusFilter
           ? [eq(menaProductChangeProposals.status, statusFilter)]
           : []),
-      ))
-      .orderBy(desc(menaProductChangeProposals.createdAt), desc(menaProductChangeProposals.id))
+        ),
+      )
+      .orderBy(
+        desc(menaProductChangeProposals.createdAt),
+        desc(menaProductChangeProposals.id),
+      )
       .limit(limit + 1)
       .offset(offset);
     const proposals = proposalRows.slice(0, limit);
@@ -1819,7 +2534,9 @@ router.get(
       return;
     }
     const productIds = [...new Set(proposals.map((item) => item.productId))];
-    const suggestionIds = [...new Set(proposals.map((item) => item.suggestionId))];
+    const suggestionIds = [
+      ...new Set(proposals.map((item) => item.suggestionId)),
+    ];
     const [productRows, suggestionRows] = await Promise.all([
       db
         .select({
@@ -1829,10 +2546,12 @@ router.get(
           status: products.status,
         })
         .from(products)
-        .where(and(
+        .where(
+          and(
           eq(products.workspaceId, workspaceId),
           inArray(products.id, productIds),
-        )),
+          ),
+        ),
       db
         .select({
           id: productExtractionSuggestions.id,
@@ -1840,13 +2559,17 @@ router.get(
           senderRole: productExtractionSuggestions.senderRole,
         })
         .from(productExtractionSuggestions)
-        .where(and(
+        .where(
+          and(
           eq(productExtractionSuggestions.workspaceId, workspaceId),
           inArray(productExtractionSuggestions.id, suggestionIds),
-        )),
+          ),
+        ),
     ]);
     const productById = new Map(productRows.map((item) => [item.id, item]));
-    const suggestionById = new Map(suggestionRows.map((item) => [item.id, item]));
+    const suggestionById = new Map(
+      suggestionRows.map((item) => [item.id, item]),
+    );
     res.json({
       nextOffset,
       proposals: proposals.map((proposal) => ({
@@ -1878,10 +2601,12 @@ router.get(
         total: sql<number>`count(*)::int`,
       })
       .from(menaProductExtractionEvents)
-      .where(and(
+      .where(
+        and(
         eq(menaProductExtractionEvents.workspaceId, workspaceId),
         gte(menaProductExtractionEvents.createdAt, since),
-      ))
+        ),
+      )
       .groupBy(menaProductExtractionEvents.event);
     const suggestions = await db
       .select({
@@ -1890,10 +2615,12 @@ router.get(
         total: sql<number>`count(*)::int`,
       })
       .from(productExtractionSuggestions)
-      .where(and(
+      .where(
+        and(
         eq(productExtractionSuggestions.workspaceId, workspaceId),
         gte(productExtractionSuggestions.createdAt, since),
-      ))
+        ),
+      )
       .groupBy(
         productExtractionSuggestions.status,
         productExtractionSuggestions.classification,
@@ -1905,19 +2632,23 @@ router.get(
         total: sql<number>`count(*)::int`,
       })
       .from(menaProductExtractionEvents)
-      .where(and(
+      .where(
+        and(
         eq(menaProductExtractionEvents.workspaceId, workspaceId),
         gte(menaProductExtractionEvents.createdAt, since),
         inArray(menaProductExtractionEvents.event, [
           "EXTRACTION_SUCCEEDED",
           "EXTRACTION_FAILED",
         ]),
-      ))
+        ),
+      )
       .groupBy(
         sql`date_trunc('day', ${menaProductExtractionEvents.createdAt})`,
         menaProductExtractionEvents.event,
       )
-      .orderBy(sql`date_trunc('day', ${menaProductExtractionEvents.createdAt})`);
+      .orderBy(
+        sql`date_trunc('day', ${menaProductExtractionEvents.createdAt})`,
+      );
     // Why jobs ended the way they did, and which instruction produced which
     // answer. A count of failures without their reasons is a number you cannot
     // act on, and a prompt change with no version on the rows it produced cannot
@@ -1929,10 +2660,12 @@ router.get(
         total: sql<number>`count(*)::int`,
       })
       .from(whatsappProductExtractionJobs)
-      .where(and(
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         gte(whatsappProductExtractionJobs.updatedAt, since),
-      ))
+        ),
+      )
       .groupBy(
         whatsappProductExtractionJobs.reasonCode,
         whatsappProductExtractionJobs.status,
@@ -1940,14 +2673,20 @@ router.get(
       .orderBy(sql`count(*)::int desc`);
     // No raw model output or SQL error text in metrics: just an actionable,
     // privacy-preserving count for this known rejection class.
-    const [sharedSourceFailures] = await db.select({ total: sql<number>`count(*)::int` })
+    const [sharedSourceFailures] = await db
+      .select({ total: sql<number>`count(*)::int` })
       .from(whatsappProductExtractionJobs)
-      .where(and(
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         eq(whatsappProductExtractionJobs.status, "failed"),
-        eq(whatsappProductExtractionJobs.lastError, "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE"),
+          eq(
+            whatsappProductExtractionJobs.lastError,
+            "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE",
+          ),
         gte(whatsappProductExtractionJobs.updatedAt, since),
-      ));
+        ),
+      );
     const promptVersions = await db
       .select({
         promptVersion: productExtractionSuggestions.promptVersion,
@@ -1961,11 +2700,38 @@ router.get(
         withFacts: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product' and (coalesce(jsonb_array_length(${productExtractionSuggestions.extractedData}->'features'), 0) + coalesce(jsonb_array_length(${productExtractionSuggestions.extractedData}->'specifications'), 0) + coalesce(jsonb_array_length(${productExtractionSuggestions.extractedData}->'accessories'), 0)) > 0)::int`,
       })
       .from(productExtractionSuggestions)
-      .where(and(
+      .where(
+        and(
         eq(productExtractionSuggestions.workspaceId, workspaceId),
         gte(productExtractionSuggestions.createdAt, since),
-      ))
+        ),
+      )
       .groupBy(productExtractionSuggestions.promptVersion);
+    // Link quality (strict plan Phase 6): how the association layer is
+    // doing next to extraction — decided in the window, plus what still
+    // waits on the merchant right now.
+    const links = await db
+      .select({
+        status: menaWhatsAppLinkCandidates.status,
+        total: sql<number>`count(*)::int`,
+      })
+      .from(menaWhatsAppLinkCandidates)
+      .where(
+        and(
+        eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
+        gte(menaWhatsAppLinkCandidates.updatedAt, since),
+        ),
+      )
+      .groupBy(menaWhatsAppLinkCandidates.status);
+    const [pendingLinksNow] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(menaWhatsAppLinkCandidates)
+      .where(
+        and(
+        eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
+        eq(menaWhatsAppLinkCandidates.status, "pending"),
+        ),
+      );
     const countEvent = (name: string) =>
       events.find((item) => item.event === name)?.total ?? 0;
     const created = suggestions
@@ -1981,6 +2747,13 @@ router.get(
       extractionFailed: countEvent("EXTRACTION_FAILED"),
       reprocessed: countEvent("EXTRACTION_REPROCESSED"),
       proposalsAccepted: countEvent("PROPOSAL_ACCEPTED"),
+      merges: countEvent("SUGGESTION_MERGED"),
+      links,
+      pendingLinksNow: pendingLinksNow?.total ?? 0,
+      // Provider isolation is only real if it is visible: a provider inside
+      // its throttle cooldown never pauses the other one, and this snapshot
+      // is where that separation shows up for the operator.
+      providers: aiProviderCooldownSnapshot(),
       conversionRate: created ? activated / created : 0,
       failureReasons: failureReasons.map((row) => ({
         ...row,

@@ -36,12 +36,14 @@ import {
   listProductChangeProposals,
   listProductChanges,
   proposeProductUpdate as generatedProposeProductUpdate,
+  mergeProductExtraction as generatedMergeProductExtraction,
   publishCatalogProducts as generatedPublishCatalogProducts,
   reprocessProductExtraction as generatedReprocessProductExtraction,
   restoreProductExtractionSuggestion,
   retryProductPublicationJobs as generatedRetryProductPublicationJobs,
   reviewProductExtractionSuggestion,
   setProductPostText as generatedSetProductPostText,
+  setSupplierPreferredPriceLabel as generatedSetSupplierPreferredPriceLabel,
   updateCatalogProduct as generatedUpdateCatalogProduct,
   uploadProductMedia as generatedUploadProductMedia,
   verifyCatalogProduct as generatedVerifyCatalogProduct,
@@ -66,11 +68,17 @@ import {
   type ProductExtractionSuggestion,
   type ProductExtractionSuggestionCounts,
   type ProductFieldKey,
+  type ProductMatchCandidate,
+  type ProductSupplierOffer,
+  type ProductSupplierOfferSummary,
+  type ProductSupplierSummary,
+  type SupplierPreferredPriceLabelResponse,
   type ProductPublicationHistory,
   type ProductPublicationJob,
   type ProductPublicationRetryResponse,
   type ProductPublicationSnapshot,
   type ProductUpdateProposalResponse,
+  type ProductExtractionMergeResponse,
   type ScannedPostExtraction,
   type ScannedPostExtractionInput,
 } from "@workspace/api-client-react";
@@ -104,11 +112,17 @@ export type {
   ProductExtractionQueueCounts,
   ProductExtractionSuggestionCounts,
   ProductExtractionPagination,
+  ProductMatchCandidate,
+  ProductSupplierOffer,
+  ProductSupplierOfferSummary,
+  ProductSupplierSummary,
+  SupplierPreferredPriceLabelResponse,
   ProductExtractionReviewInputField,
 };
 
 /** The statuses the review queue can be filtered by. */
-export type ProductExtractionListStatus = GetWhatsAppProductExtractionsStatusItem;
+export type ProductExtractionListStatus =
+  GetWhatsAppProductExtractionsStatusItem;
 
 /**
  * A Meta post turned into a product. The contract requires every field, but the
@@ -153,6 +167,17 @@ export type ProductInput = Omit<
   // the stored cost alone. Re-typed below for the same reason as the stock
   // fields, whose defaults a product save must not reset either.
   | "costPrice"
+  | "priceNorth"
+  | "currencyNorth"
+  | "priceSouth"
+  | "currencySouth"
+  | "category"
+  | "supplierId"
+  // Server-resolved supplier provenance is read-only on the wire: a product
+  // save must never send a summary or preferred offer back as if it were input.
+  | "supplier"
+  | "preferredOffer"
+  | "preferredOfferId"
   | "createdAt"
   | "updatedAt"
   | "verifiedAt"
@@ -169,6 +194,12 @@ export type ProductInput = Omit<
   | "lowStockThreshold"
 > & {
   costPrice?: string | null;
+  priceNorth?: string | null;
+  currencyNorth?: string | null;
+  priceSouth?: string | null;
+  currencySouth?: string | null;
+  category?: string | null;
+  supplierId?: string | null;
   inventoryTracked?: boolean;
   stockOnHand?: number;
   lowStockThreshold?: number;
@@ -218,8 +249,12 @@ export function publishableAccountsFrom(
   connections: SocialConnectionsResponse,
 ): PublishableAccount[] {
   return [
-    connections.facebook ? { ...connections.facebook, channel: "facebook" } : null,
-    connections.instagram ? { ...connections.instagram, channel: "instagram" } : null,
+    connections.facebook
+      ? { ...connections.facebook, channel: "facebook" }
+      : null,
+    connections.instagram
+      ? { ...connections.instagram, channel: "instagram" }
+      : null,
   ].filter((account): account is PublishableAccount => account !== null);
 }
 
@@ -240,16 +275,19 @@ export async function publishCatalogProducts(input: {
  * on the product — so this call both generates and saves.
  */
 export type ProductPostTone =
-  | "professional"
-  | "friendly"
-  | "promotional"
-  | "concise";
+  "professional" | "friendly" | "promotional" | "concise";
 
 export async function generateProductPostText(input: {
   productId: string;
   channels: Array<PublishableAccount["channel"]>;
   tone?: ProductPostTone;
-}): Promise<{ text: string; source: "ai"; provider?: string; model?: string; generatedAt?: string }> {
+}): Promise<{
+  text: string;
+  source: "ai";
+  provider?: string;
+  model?: string;
+  generatedAt?: string;
+}> {
   return generatedGenerateProductPostText(
     input.productId,
     {
@@ -456,6 +494,16 @@ export async function proposeProductUpdate(
   );
 }
 
+export async function mergeProductExtraction(
+  suggestionId: string,
+  productId?: string,
+): Promise<ProductExtractionMergeResponse> {
+  return generatedMergeProductExtraction(
+    suggestionId,
+    productId ? { productId } : {},
+  );
+}
+
 export async function decideProductChangeProposal(
   proposalId: string,
   decision: "accepted" | "rejected",
@@ -521,6 +569,20 @@ export async function verifyCatalogProduct(
   productId: string,
 ): Promise<CatalogProduct> {
   return (await generatedVerifyCatalogProduct(productId)).product;
+}
+
+/**
+ * Stores the merchant's preferred supplier price label on the server. The
+ * catalog screen keeps the same choice locally as a fallback for older
+ * suggestions that arrived before a supplier identity was resolved.
+ */
+export async function setSupplierPreferredPriceLabel(
+  supplierId: string,
+  preferredPriceLabel: string | null,
+): Promise<SupplierPreferredPriceLabelResponse> {
+  return generatedSetSupplierPreferredPriceLabel(supplierId, {
+    preferredPriceLabel,
+  });
 }
 
 export async function importProductCandidate(
@@ -602,8 +664,9 @@ export async function uploadProductMedia(asset: {
   // query. Pinning `image/*` instead — what the contract used to say — was
   // rejected by the server's `express.raw` filter, because a wildcard is not a
   // content type.
-  return (await generatedUploadProductMedia(file, { mediaType: asset.mimeType }))
-    .media;
+  return (
+    await generatedUploadProductMedia(file, { mediaType: asset.mimeType })
+  ).media;
 }
 
 function toGeneratedImportedMetaPost(

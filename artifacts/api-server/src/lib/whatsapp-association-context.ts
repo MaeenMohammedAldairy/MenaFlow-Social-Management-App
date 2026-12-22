@@ -31,6 +31,7 @@ import {
   summarizeWhatsAppAssociationMediaRows,
   type WhatsAppAssociationMediaSummary,
 } from "./whatsapp-association-media-summary.ts";
+import { computeWhatsAppContentKey } from "./whatsapp-content-identity.ts";
 
 export type WhatsAppSuggestionContextSource = {
   id: string;
@@ -69,6 +70,8 @@ export async function summarizeWhatsAppMediaByMessage(
       messageId: menaWhatsAppMessageMedia.messageId,
       downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
       failureReason: menaWhatsAppMessageMedia.failureReason,
+      sha256: menaWhatsAppMessageMedia.sha256,
+      mediaType: menaWhatsAppMessageMedia.mediaType,
     })
     .from(menaWhatsAppMessageMedia)
     .where(and(
@@ -119,6 +122,11 @@ export function toWhatsAppSuggestionMessage(
     pendingMediaCount: mediaSummary.pendingMediaCount,
     failedMediaCount: mediaSummary.failedMediaCount,
     expiredMediaCount: mediaSummary.expiredMediaCount,
+    imageSha256s: mediaSummary.imageSha256s,
+    contentKey: computeWhatsAppContentKey({
+      text: message.caption?.trim() ? message.caption : message.textBody,
+      imageSha256s: mediaSummary.imageSha256s,
+    }),
     workspaceId: message.workspaceId,
     instanceName: message.instanceName,
     groupId: message.groupId,

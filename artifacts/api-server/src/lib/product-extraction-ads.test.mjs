@@ -536,7 +536,7 @@ test("kitchen ad: a price with no currency and no availability is kept, and noth
   );
 });
 
-test("kitchen ad: a guessed currency, a guessed availability and a paraphrased name are refused", () => {
+test("kitchen ad: a guessed currency and availability are refused; a paraphrased name falls back to the literal title", () => {
   const response = {
     products: [
       {
@@ -585,8 +585,13 @@ test("kitchen ad: a guessed currency, a guessed availability and a paraphrased n
     { workspaceCountry: "YE" },
   );
 
-  // «طقم» is not a word of the merchant's title.
-  assert.equal(candidate.data.name, null);
+  // «طقم» is not a word of the merchant's title, so the paraphrase is refused
+  // — and the literal title the merchant wrote becomes the name instead of
+  // the field being thrown away.
+  assert.equal(
+    candidate.data.name,
+    "مجموعة ادوات مطبخ من 12 قطعة مصنوعة من السيليكون",
+  );
   assert.equal(candidate.data.currency, null);
   assert.equal(candidate.data.availability, null);
   assert.equal(candidate.data.price, "3500");
@@ -689,4 +694,228 @@ test("retain both correction and wholesale price tiers without guessing a prefer
     assert.equal(result.status, "ambiguous");
     assert.equal(result.price, null);
   }
+});
+
+test("a delivery fee beside the price is not a second price (A1)", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
+  const result = resolveExtractedPrice({
+    sourceText: "شنطة سفر جلد — السعر 4500 ريال، التوصيل 1000 ريال",
+    claimed: "4500",
+    evidenceQuote: "4500 ريال",
+  });
+  assert.equal(result.price, "4500");
+  assert.equal(result.status, "confirmed");
+  assert.deepEqual(
+    result.options.map((o) => o.price),
+    ["4500"],
+  );
+  assert.equal(result.options[0].preferred, true);
+});
+
+test("a deposit beside the price is not a price candidate (A1)", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
+  const result = resolveExtractedPrice({
+    sourceText: "السعر 5000 ريال، والعربون 500 ريال قبل الشحن",
+    claimed: "5000",
+    evidenceQuote: "5000 ريال",
+  });
+  assert.equal(result.price, "5000");
+  assert.equal(result.status, "confirmed");
+  assert.deepEqual(
+    result.options.map((o) => o.price),
+    ["5000"],
+  );
+});
+
+test("«مع التوصيل بـ» keeps the amount a price (A1 guard)", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
+  const result = resolveExtractedPrice({
+    sourceText: "حقيبة مع التوصيل بـ 5000 ريال فقط",
+    claimed: "5000",
+    evidenceQuote: "5000 ريال",
+  });
+  assert.equal(result.price, "5000");
+  assert.equal(result.status, "confirmed");
+});
+
+test("a truncated claim recovers the written amount without confirmation", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
+  const result = resolveExtractedPrice({
+    sourceText: "شنطة بسعر 195000 ريال",
+    claimed: "19",
+    evidenceQuote: "19",
+  });
+  assert.equal(result.price, "195000");
+  assert.equal(result.status, "unquoted");
+  assert.equal(result.options[0].preferred, true);
+});
+
+test("an implausibly small claim beside a large amount loses confirmation", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
+  const result = resolveExtractedPrice({
+    sourceText: "سماعة بلوتوث بسعر 19 ريال، بطارية 5000mAh",
+    claimed: "19",
+    evidenceQuote: "19 ريال",
+  });
+  assert.equal(result.price, "19");
+  assert.equal(result.status, "unquoted");
+});
+
+test("the description is derived from the merchant's lines when the model quoted none", () => {
+  const text = [
+    "جهاز تدليك كهربائي للرقبة والظهر قابل للشحن",
+    "يعمل بثلاث سرعات وله بطارية تدوم يومين كاملين",
+    "السعر 4500 ريال",
+    "للطلب 778899001",
+  ].join("\n");
+  const response = {
+    products: [
+      {
+        sourceMessageIds: ["m1"],
+        evidence_spans: {},
+        data: {
+          name: "جهاز تدليك كهربائي",
+          sku: null,
+          aliases: [],
+          description: "وصف مختلق لا وجود له",
+          price: "4500",
+          currency: "YER",
+          availability: null,
+          variants: [],
+          features: [],
+          specifications: [],
+          accessories: [],
+        },
+        evidence: {
+          name: "جهاز تدليك كهربائي للرقبة والظهر",
+          sku: null,
+          aliases: null,
+          description: null,
+          price: "السعر 4500 ريال",
+          currency: null,
+          availability: null,
+        },
+        confidence: {
+          name: 0.9,
+          sku: 0,
+          aliases: 0,
+          description: 0.9,
+          price: 0.95,
+          currency: 0.9,
+          availability: 0.9,
+        },
+      },
+    ],
+    nonProductMessageIds: [],
+  };
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(response), [
+    source("m1", text),
+  ]);
+  assert.equal(
+    candidate.data.description,
+    "جهاز تدليك كهربائي للرقبة والظهر قابل للشحن يعمل بثلاث سرعات وله بطارية تدوم يومين كاملين",
+  );
+  // Derived text is not model evidence: confidence and completeness stay put.
+  assert.equal(candidate.confidence.description, 0);
+  assert.equal(candidate.complete, false);
+});
+
+test("availability is derived from the ad's own words when the model quoted none", async () => {
+  const { deriveAvailabilityFromText } =
+    await import("./product-extraction-evidence.ts");
+  assert.equal(
+    deriveAvailabilityFromText("حقيبة سفر جلد فاخر\nمتوفر الآن بكميات محدودة"),
+    "in_stock",
+  );
+  assert.equal(
+    deriveAvailabilityFromText("المنتج غير متوفر حاليًا"),
+    "out_of_stock",
+  );
+  assert.equal(
+    deriveAvailabilityFromText("الحجز مسبق الطلب المسبق"),
+    "preorder",
+  );
+  // A customer asking derives nothing; saying both derives nothing.
+  assert.equal(deriveAvailabilityFromText("هل هذا متوفر؟"), null);
+  assert.equal(
+    deriveAvailabilityFromText("متوفر الآن\nونفس القطعة غير متوفرة"),
+    null,
+  );
+});
+
+test("size variants are paired from the merchant's line when quotes split label and price", () => {
+  const text =
+    "دولاب تخزين ملابس بحجمين 6فتحات بـ 5500 ريال و8 فتحات بـ 6700 ريال";
+  const response = {
+    products: [
+      {
+        sourceMessageIds: ["m1"],
+        evidence_spans: {},
+        data: {
+          name: "دولاب تخزين ملابس",
+          sku: null,
+          aliases: [],
+          description: text,
+          price: null,
+          currency: null,
+          availability: null,
+          variants: [
+            { label: "6 فتحات", price: "5500", evidence: "6فتحات" },
+            { label: "8 فتحات", price: "6700", evidence: "8 فتحات" },
+          ],
+          features: [],
+          specifications: [],
+          accessories: [],
+        },
+        evidence: {
+          name: "دولاب تخزين ملابس",
+          sku: null,
+          aliases: null,
+          description: text,
+          price: null,
+          currency: null,
+          availability: null,
+        },
+        confidence: {
+          name: 0.9,
+          sku: 0,
+          aliases: 0,
+          description: 0.9,
+          price: 0,
+          currency: 0,
+          availability: 0,
+        },
+      },
+    ],
+    nonProductMessageIds: [],
+  };
+  const {
+    candidates: [candidate],
+  } = normalizeProductExtractionResponse(JSON.stringify(response), [
+    source("m1", text),
+  ]);
+  assert.deepEqual(
+    candidate.data.variants.map((variant) => [variant.label, variant.price]),
+    [
+      ["6 فتحات", "5500"],
+      ["8 فتحات", "6700"],
+    ],
+  );
+  assert.equal(candidate.data.unverifiedVariants, undefined);
+});
+
+test("generated SKUs distinguish products read from the same messages", async () => {
+  const { generatedProductSku } = await import("./product-extraction.ts");
+  const ids = ["msg-a", "msg-b"];
+  assert.equal(
+    generatedProductSku(ids, "حقيبة سفر|4500"),
+    generatedProductSku(ids, "حقيبة سفر|4500"),
+  );
+  assert.notEqual(
+    generatedProductSku(ids, "حقيبة سفر|4500"),
+    generatedProductSku(ids, "حقيبة يد|4500"),
+  );
+  assert.match(generatedProductSku(ids, "حقيبة سفر|4500"), /^MF-[0-9A-F]{16}$/);
 });

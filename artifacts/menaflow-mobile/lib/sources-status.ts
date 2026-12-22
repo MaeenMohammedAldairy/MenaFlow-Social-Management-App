@@ -29,6 +29,8 @@ export type SourceConnectionState = {
   connectionState?: string | null;
   accountName?: string | null;
   phoneNumber?: string | null;
+  /** WhatsApp: when the connection was last deliberately unlinked. */
+  unlinkedAt?: string | null;
 };
 
 export type SourceConnections = {
@@ -131,8 +133,14 @@ export function sourceStatus(
     if (!connection) return "غير مربوط";
     if (isSourceConnected(connections, "whatsapp")) return "متصل";
     if (connection.connectionState === "connecting") return "جارٍ التحقق…";
-    // Every saved-but-not-working state is repaired in the background. The
-    // merchant only needs to know that the system is on it.
+    // A disconnected connection stays disconnected until the merchant
+    // re-links it: no background repair can re-pair a phone that was
+    // deliberately unlinked (stamped server-side as `unlinkedAt`, absent on
+    // legacy rows — the label is the same either way). Promising "جارٍ
+    // الإصلاح" there was the misleading claim this branch fixes; the repair
+    // promise now covers only the transient provider faults (failed /
+    // missing / unavailable) that the background self-heal actually works on.
+    if (connection.connectionState === "disconnected") return "غير مربوط";
     return "جارٍ الإصلاح";
   }
   return "غير مربوط";
@@ -184,6 +192,12 @@ export function sourceDetail(
     }
     if (connection.connectionState === "connecting") {
       return "يتم التحقق من الاتصال تلقائيًا.";
+    }
+    if (connection.connectionState === "disconnected") {
+      // Unlinked on purpose (or provider-confirmed close): say nothing on
+      // the detail line rather than promising an automatic repair that
+      // cannot happen without the merchant re-linking the phone.
+      return null;
     }
     return WHATSAPP_REPAIRING_MESSAGE;
   }

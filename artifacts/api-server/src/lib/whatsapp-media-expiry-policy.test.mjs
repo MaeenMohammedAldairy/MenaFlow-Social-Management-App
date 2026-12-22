@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  FAILED_MEDIA_REVIVAL_COOLDOWN_MS,
   MEDIA_UPSTREAM_EXPIRED_REASON,
   MEDIA_UPSTREAM_EXPIRY_AGE_MS,
   mediaDownloadAttemptLimit,
   mediaDownloadFailureReason,
   isExpiredWhatsAppMediaFailure,
   messageAgeMs,
+  shouldReviveFailedMedia,
 } from "./whatsapp-media-expiry-policy.ts";
 
 const now = new Date("2026-11-25T12:00:00Z");
@@ -157,4 +159,53 @@ test("policy rejection reasons are never rewritten to expired regardless of mess
       errorCode,
     );
   }
+});
+
+test("a failed download revives only when retryable, fresh enough, and rested", () => {
+  const rested = FAILED_MEDIA_REVIVAL_COOLDOWN_MS + 1;
+  // The outage case: retryable reason, object still served, failure rested.
+  assert.equal(
+    shouldReviveFailedMedia({
+      retryable: true,
+      messageAgeMs: days(3),
+      failedForMs: rested,
+    }),
+    true,
+  );
+  // Unknown age behaves like a fresh message, as everywhere else here.
+  assert.equal(
+    shouldReviveFailedMedia({
+      retryable: true,
+      messageAgeMs: null,
+      failedForMs: rested,
+    }),
+    true,
+  );
+  // Past the upstream window the object is gone; revival would burn calls.
+  assert.equal(
+    shouldReviveFailedMedia({
+      retryable: true,
+      messageAgeMs: days(24),
+      failedForMs: rested,
+    }),
+    false,
+  );
+  // A non-retryable reason (policy rejection, expiry) never revives.
+  assert.equal(
+    shouldReviveFailedMedia({
+      retryable: false,
+      messageAgeMs: days(1),
+      failedForMs: rested,
+    }),
+    false,
+  );
+  // Too soon: the cooldown spaces revivals of the same message.
+  assert.equal(
+    shouldReviveFailedMedia({
+      retryable: true,
+      messageAgeMs: days(1),
+      failedForMs: 60_000,
+    }),
+    false,
+  );
 });

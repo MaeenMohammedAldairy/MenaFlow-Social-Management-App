@@ -518,6 +518,22 @@ export function WhatsAppMessageGroupCard({
     formatArabicRelativeTime(group.messageTimestamp) ??
     formatArabicDateTime(group.messageTimestamp) ??
     "";
+  // Re-post badge (strict plan Phase 4): one card stands for every
+  // occurrence of this content; the label says how often it was posted and
+  // when last. Source-message-groups folds the duplicates in.
+  const lastRepostTimestamp = group.occurrences
+    .map((occurrence) => occurrence.messageTimestamp)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+  const lastRepostLabel = lastRepostTimestamp
+    ? (formatArabicRelativeTime(lastRepostTimestamp) ??
+      formatArabicDateTime(lastRepostTimestamp))
+    : null;
+  const occurrenceLabel =
+    group.occurrenceCount > 1
+      ? `${group.occurrenceCount === 2 ? "نُشر هذا العرض مرتين" : `نُشر هذا العرض ${formatArabicNumber(group.occurrenceCount)} مرات`}${lastRepostLabel ? ` · آخر نشر ${lastRepostLabel}` : ""}`
+      : null;
   const senderBadgeLabel =
     group.senderRole === "merchant"
       ? "من رقمي"
@@ -893,6 +909,11 @@ export function WhatsAppMessageGroupCard({
       {skippedVideos ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>مزامنة الفيديو معطّلة في إعدادات الاتصال.</Text> : null}
       {unsupportedMediaLabel ? <Text style={[styles.savedAssociationPreview,{color:colors.mutedForeground}]}>{unsupportedMediaLabel}</Text> : null}
       {correction ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>تعديل سعر محتمل · راجع المنتج السابق قبل إنشاء منتج جديد.</Text> : null}
+      {occurrenceLabel ? (
+        <Text style={[styles.savedAssociationPreview, { color: colors.mutedForeground }]}>
+          {occurrenceLabel}
+        </Text>
+      ) : null}
       {/* Layer 2: Adaptive Visual Media Grid (Photos + Videos) */}
 
       {visualMedia.length === 1 ? (

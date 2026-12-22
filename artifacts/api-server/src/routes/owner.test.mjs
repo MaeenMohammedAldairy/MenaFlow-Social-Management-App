@@ -47,7 +47,7 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
     });`,
     "drizzle-orm": `
       const op = (...a) => a;
-      export const and = op, count = () => "count", desc = op, eq = op, gte = op,
+      export const and = op, count = () => "count", desc = op, eq = op, ne = op, gte = op,
         ilike = op, inArray = op, isNotNull = op, like = op, lt = op, lte = op, or = op, sql = op;
     `,
     "@workspace/db": `

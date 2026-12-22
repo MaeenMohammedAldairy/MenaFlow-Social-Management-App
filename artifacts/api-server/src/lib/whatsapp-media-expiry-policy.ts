@@ -120,6 +120,40 @@ export function mediaDownloadFailureReason(input: {
  * written before the reason existed falls back to the message's age, which is
  * the same evidence the original download attempt used.
  */
+/** How long a failed download rests before the worker may revive it. */
+export const FAILED_MEDIA_REVIVAL_COOLDOWN_MS = 6 * 60 * 60_000;
+
+/**
+ * Whether a permanently-failed download earns one more bounded cycle.
+ *
+ * A download that exhausted its attempts during a transient outage (the
+ * connection down for an afternoon) used to stay `failed` forever: the worker
+ * only selects `pending` messages, so 408 live media rows never revived even
+ * though their recorded reason was retryable and WhatsApp still served the
+ * object. Revival is bounded three ways: the recorded reason must be
+ * retryable, the message must still be inside the upstream serving window
+ * (past it, the object is gone and revival is five wasted calls), and the
+ * failure must have rested for the cooldown (which also spaces revivals of
+ * the same message, since a revival stamps `updated_at`).
+ */
+export function shouldReviveFailedMedia(input: {
+  retryable: boolean;
+  messageAgeMs: number | null;
+  failedForMs: number;
+  cooldownMs?: number;
+}): boolean {
+  if (!input.retryable) return false;
+  if (
+    input.messageAgeMs !== null &&
+    input.messageAgeMs > MEDIA_UPSTREAM_EXPIRY_AGE_MS
+  ) {
+    return false;
+  }
+  return (
+    input.failedForMs >= (input.cooldownMs ?? FAILED_MEDIA_REVIVAL_COOLDOWN_MS)
+  );
+}
+
 export function isExpiredWhatsAppMediaFailure(input: {
   downloadStatus?: string | null;
   failureReason?: string | null;
@@ -136,4 +170,101 @@ export function isExpiredWhatsAppMediaFailure(input: {
   if (input.failureReason === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
   const age = messageAgeMs(input.messageTimestamp, input.now ?? new Date());
   return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
+}
+
+/** Base delay before the first retry, doubled per attempt. */
+export const MEDIA_DOWNLOAD_RETRY_BASE_MS = 30_000;
+/** Hard cap on the exponential part of a retry delay. */
+export const MEDIA_DOWNLOAD_RETRY_MAX_MS = 15 * 60_000;
+/** Reserved jitter is added on top of the exponential delay. */
+export const MEDIA_DOWNLOAD_RETRY_JITTER_RATIO = 0.25;
+/** One batch never spreads by more than this per row. */
+export const MEDIA_DOWNLOAD_RETRY_JITTER_MAX_MS = 60_000;
+
+/**
+ * Exponential retry delay with bounded reserved jitter.
+ *
+ * Production passes `Math.random`; tests may omit it for exact schedules. The
+ * jitter only delays, never advances, a retry, and is capped both as a ratio
+ * of the exponential delay and in absolute milliseconds so a long backoff does
+ * not become an unbounded second schedule.
+ */
+export function mediaDownloadRetryDelayMs(
+  attempt: number,
+  random?: () => number,
+): number {
+  const exponent = Math.max(
+    0,
+    Math.floor(Number.isFinite(attempt) ? attempt : 0) - 1,
+  );
+  const exponential = Math.min(
+    MEDIA_DOWNLOAD_RETRY_MAX_MS,
+    MEDIA_DOWNLOAD_RETRY_BASE_MS * 2 ** exponent,
+  );
+  if (!random) return exponential;
+  const roll = random();
+  const unit = Number.isFinite(roll) ? Math.min(1, Math.max(0, roll)) : 0;
+  const spread = Math.min(
+    MEDIA_DOWNLOAD_RETRY_JITTER_MAX_MS,
+    exponential * MEDIA_DOWNLOAD_RETRY_JITTER_RATIO,
+  );
+  return exponential + Math.floor(unit * spread);
+}
+
+export function mediaDownloadRetryAt(
+  attempt: number,
+  now: Date = new Date(),
+  random?: () => number,
+): Date {
+  return new Date(now.getTime() + mediaDownloadRetryDelayMs(attempt, random));
+}
+
+export type WhatsAppMediaUrgencyRow = {
+  id: string;
+  messageTimestamp?: Date | string | null;
+  createdAt?: Date | string | null;
+  updatedAt?: Date | string | null;
+};
+
+function urgencyTime(value: Date | string | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const time =
+    value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(time) ? time : null;
+}
+
+/**
+ * Orders pending media by upstream expiry urgency.
+ *
+ * The oldest known message timestamp goes first because WhatsApp stops serving
+ * it soonest. Unknown timestamps keep import order (`updatedAt`, then
+ * `createdAt`) after every known-age row; without that, a just-imported
+ * twenty-day-old photo could wait behind a day of newly imported history.
+ */
+export function compareWhatsAppMediaUrgency(
+  a: WhatsAppMediaUrgencyRow,
+  b: WhatsAppMediaUrgencyRow,
+): number {
+  const aSent = urgencyTime(a.messageTimestamp);
+  const bSent = urgencyTime(b.messageTimestamp);
+  if (aSent !== null && bSent !== null && aSent !== bSent) return aSent - bSent;
+  if (aSent !== null && bSent === null) return -1;
+  if (aSent === null && bSent !== null) return 1;
+  const aTouched = urgencyTime(a.updatedAt) ?? urgencyTime(a.createdAt);
+  const bTouched = urgencyTime(b.updatedAt) ?? urgencyTime(b.createdAt);
+  if (aTouched !== null && bTouched !== null && aTouched !== bTouched) {
+    return aTouched - bTouched;
+  }
+  if (aTouched !== null && bTouched === null) return -1;
+  if (aTouched === null && bTouched !== null) return 1;
+  // Equal keys keep the caller's DB/import order: Array.prototype.sort is
+  // stable, and an id tiebreak would lexicographically reorder old-2 after
+  // old-10, defeating the oldest-first backlog the caller already selected.
+  return 0;
+}
+
+export function sortWhatsAppMediaByUrgency<T extends WhatsAppMediaUrgencyRow>(
+  rows: readonly T[],
+): T[] {
+  return [...rows].sort(compareWhatsAppMediaUrgency);
 }

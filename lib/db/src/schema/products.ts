@@ -13,7 +13,7 @@ import {
   integer,
 } from "drizzle-orm/pg-core";
 import { posts } from "./posts.ts";
-import { menaWhatsAppMessages } from "./social.ts";
+import { menaWhatsAppGroups, menaWhatsAppMessages } from "./social.ts";
 import { workspaces } from "./workspaces.ts";
 
 /**
@@ -31,10 +31,7 @@ export type ProductFactRecord = {
 };
 
 export type ProductPriceStatus =
-  | "confirmed"
-  | "unquoted"
-  | "ambiguous"
-  | "missing";
+  "confirmed" | "unquoted" | "ambiguous" | "missing";
 
 /**
  * Why an extraction job ended, mirrored from
@@ -62,6 +59,262 @@ export type ProductExtractionReasonCode =
   | "PAUSED_AI_QUOTA"
   | "FAILED_PERSISTENCE";
 
+export type ProductSupplierRole = "supplier" | "buyer" | "unknown";
+export type ProductSupplierTrust = "trusted" | "normal" | "muted";
+export type ProductSupplierOfferStatus = "active" | "superseded" | "expired";
+export type ProductExtractionIntent =
+  "offer" | "inquiry" | "complaint" | "chat" | "unknown";
+export type ProductMatchSignal =
+  | "exact_sku"
+  | "exact_name"
+  | "alias_match"
+  | "category_match"
+  | "supplier_match"
+  | "price_match"
+  | "fuzzy_match";
+
+/**
+ * A supplier is a workspace-level identity, not one sender row inside one
+ * group. Group memberships below retain the concrete WhatsApp sender key
+ * (including its phone/LID twin) that proved this supplier was present.
+ */
+export const menaProductSuppliers = pgTable(
+  "mena_product_suppliers",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    identityKey: text("identity_key").notNull(),
+    phoneDigits: text("phone_digits"),
+    lidId: text("lid_id"),
+    displayName: text("display_name"),
+    role: text("role")
+      .$type<ProductSupplierRole>()
+      .notNull()
+      .default("unknown"),
+    trust: text("trust")
+      .$type<ProductSupplierTrust>()
+      .notNull()
+      .default("normal"),
+    preferredPriceLabel: text("preferred_price_label"),
+    productMessageCount: integer("product_message_count").notNull().default(0),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_product_suppliers_workspace_id_key").on(
+      table.workspaceId,
+      table.id,
+    ),
+    uniqueIndex("mena_product_suppliers_workspace_identity_key").on(
+      table.workspaceId,
+      table.identityKey,
+    ),
+    index("mena_product_suppliers_workspace_phone_idx").on(
+      table.workspaceId,
+      table.phoneDigits,
+    ),
+    index("mena_product_suppliers_workspace_lid_idx").on(
+      table.workspaceId,
+      table.lidId,
+    ),
+    check(
+      "mena_product_suppliers_role_check",
+      sql`${table.role} IN ('supplier', 'buyer', 'unknown')`,
+    ),
+    check(
+      "mena_product_suppliers_trust_check",
+      sql`${table.trust} IN ('trusted', 'normal', 'muted')`,
+    ),
+  ],
+);
+
+export const menaProductSupplierGroupMemberships = pgTable(
+  "mena_product_supplier_group_memberships",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    supplierId: text("supplier_id").notNull(),
+    instanceName: text("instance_name").notNull(),
+    groupId: text("group_id").notNull(),
+    senderKey: text("sender_key").notNull(),
+    senderId: text("sender_id"),
+    phoneDigits: text("phone_digits"),
+    lidId: text("lid_id"),
+    displayName: text("display_name"),
+    role: text("role")
+      .$type<ProductSupplierRole>()
+      .notNull()
+      .default("unknown"),
+    trust: text("trust")
+      .$type<ProductSupplierTrust>()
+      .notNull()
+      .default("normal"),
+    productMessageCount: integer("product_message_count").notNull().default(0),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_product_supplier_memberships_workspace_id_key").on(
+      table.workspaceId,
+      table.id,
+    ),
+    uniqueIndex("mena_product_supplier_memberships_identity_key").on(
+      table.workspaceId,
+      table.supplierId,
+      table.instanceName,
+      table.groupId,
+      table.senderKey,
+    ),
+    index("mena_product_supplier_memberships_group_idx").on(
+      table.workspaceId,
+      table.instanceName,
+      table.groupId,
+    ),
+    index("mena_product_supplier_memberships_sender_idx").on(
+      table.workspaceId,
+      table.senderKey,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.supplierId],
+      foreignColumns: [
+        menaProductSuppliers.workspaceId,
+        menaProductSuppliers.id,
+      ],
+      name: "mena_product_supplier_memberships_supplier_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.groupId, table.workspaceId, table.instanceName],
+      foreignColumns: [
+        menaWhatsAppGroups.id,
+        menaWhatsAppGroups.workspaceId,
+        menaWhatsAppGroups.instanceName,
+      ],
+      name: "mena_product_supplier_memberships_group_fk",
+    })
+      .onDelete("restrict")
+      .onUpdate("cascade"),
+    check(
+      "mena_product_supplier_memberships_role_check",
+      sql`${table.role} IN ('supplier', 'buyer', 'unknown')`,
+    ),
+    check(
+      "mena_product_supplier_memberships_trust_check",
+      sql`${table.trust} IN ('trusted', 'normal', 'muted')`,
+    ),
+  ],
+);
+
+/**
+ * One supplier's offer for a product. `product_id` stays nullable until the
+ * merchant creates the draft because extraction currently forces review;
+ * `suggestion_id` is the durable provenance that lets approval link the offer.
+ */
+export const menaProductSupplierOffers = pgTable(
+  "mena_product_supplier_offers",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    supplierId: text("supplier_id").notNull(),
+    productId: text("product_id").references(() => products.id, {
+      onDelete: "cascade",
+    }),
+    suggestionId: text("suggestion_id"),
+    label: text("label"),
+    price: numeric("price", { precision: 12, scale: 2 }),
+    currency: text("currency"),
+    rawPriceText: text("raw_price_text"),
+    status: text("status")
+      .$type<ProductSupplierOfferStatus>()
+      .notNull()
+      .default("active"),
+    confidence: numeric("confidence", { precision: 5, scale: 4 }),
+    observedAt: timestamp("observed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_product_supplier_offers_workspace_id_key").on(
+      table.workspaceId,
+      table.id,
+    ),
+    index("mena_product_supplier_offers_product_status_observed_idx").on(
+      table.workspaceId,
+      table.productId,
+      table.status,
+      table.observedAt,
+    ),
+    index("mena_product_supplier_offers_supplier_product_idx").on(
+      table.workspaceId,
+      table.supplierId,
+      table.productId,
+    ),
+    index("mena_product_supplier_offers_suggestion_idx").on(
+      table.workspaceId,
+      table.suggestionId,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.supplierId],
+      foreignColumns: [
+        menaProductSuppliers.workspaceId,
+        menaProductSuppliers.id,
+      ],
+      name: "mena_product_supplier_offers_supplier_fk",
+    }).onDelete("cascade"),
+    // The product FK is declared on `product_id` above with a lazy column
+    // reference for the same mutual-reference reason as the preferred offer.
+    check(
+      "mena_product_supplier_offers_price_check",
+      sql`${table.price} IS NULL OR ${table.price} >= 0`,
+    ),
+    check(
+      "mena_product_supplier_offers_currency_check",
+      sql`${table.currency} IS NULL OR ${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "mena_product_supplier_offers_price_currency_check",
+      sql`${table.price} IS NULL OR ${table.currency} IS NOT NULL`,
+    ),
+    check(
+      "mena_product_supplier_offers_status_check",
+      sql`${table.status} IN ('active', 'superseded', 'expired')`,
+    ),
+    check(
+      "mena_product_supplier_offers_confidence_check",
+      sql`${table.confidence} IS NULL OR (${table.confidence} >= 0 AND ${table.confidence} <= 1)`,
+    ),
+    check(
+      "mena_product_supplier_offers_expiry_check",
+      sql`${table.expiresAt} IS NULL OR ${table.expiresAt} >= ${table.observedAt}`,
+    ),
+  ],
+);
+
 export const products = pgTable(
   "mena_products",
   {
@@ -73,6 +326,14 @@ export const products = pgTable(
     sku: text("sku"),
     name: text("name").notNull(),
     normalizedName: text("normalized_name"),
+    category: text("category"),
+    supplierId: text("supplier_id"),
+    // No Drizzle FK here: products and supplier offers reference each other,
+    // and modelling both directions makes TypeScript infer both tables as
+    // `any`. The migration installs `mena_products_preferred_offer_fk`
+    // (set null); the application only ever writes an offer from the same
+    // workspace and clears it through that constraint.
+    preferredOfferId: text("preferred_offer_id"),
     sourceTrust: text("source_trust")
       .$type<"merchant" | "customer" | "unknown">()
       .notNull()
@@ -93,6 +354,20 @@ export const products = pgTable(
      * shows as such rather than as a 100% margin.
      */
     costPrice: numeric("cost_price", { precision: 12, scale: 2 }),
+    /**
+     * Native north/south prices (strict plan Phase 5). Yemeni merchants
+     * quote one price for الشمال (usually YER) and another for الجنوب/عدن,
+     * often in different currencies; until now the second price could only
+     * live as a review-time price option and the merchant had to choose one
+     * to keep. These are first-class fields next to `price`, with the same
+     * null-means-unknown semantics. NOTE: columns land via
+     * supabase/migrations/20261222016000_product_regional_prices.sql (local
+     * until the owner applies it with this batch).
+     */
+    priceNorth: numeric("price_north", { precision: 12, scale: 2 }),
+    currencyNorth: text("currency_north"),
+    priceSouth: numeric("price_south", { precision: 12, scale: 2 }),
+    currencySouth: text("currency_south"),
     /** The merchant's own words for the number («25 ألف»), never rewritten. */
     rawPriceText: text("raw_price_text"),
     priceStatus: text("price_status").$type<ProductPriceStatus>(),
@@ -136,7 +411,9 @@ export const products = pgTable(
       generatedAt?: string;
       promptVersion?: string;
     }>(),
-    postTextUpdatedAt: timestamp("post_text_updated_at", { withTimezone: true }),
+    postTextUpdatedAt: timestamp("post_text_updated_at", {
+      withTimezone: true,
+    }),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -201,6 +478,22 @@ export const products = pgTable(
       sql`${table.currency} IS NULL OR ${table.currency} ~ '^[A-Z]{3}$'`,
     ),
     check(
+      "mena_products_price_north_check",
+      sql`${table.priceNorth} IS NULL OR (${table.priceNorth} >= 0 AND ${table.currencyNorth} IS NOT NULL)`,
+    ),
+    check(
+      "mena_products_currency_north_check",
+      sql`${table.currencyNorth} IS NULL OR ${table.currencyNorth} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "mena_products_price_south_check",
+      sql`${table.priceSouth} IS NULL OR (${table.priceSouth} >= 0 AND ${table.currencySouth} IS NOT NULL)`,
+    ),
+    check(
+      "mena_products_currency_south_check",
+      sql`${table.currencySouth} IS NULL OR ${table.currencySouth} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
       "mena_products_price_currency_check",
       sql`${table.price} IS NULL OR ${table.currency} IS NOT NULL`,
     ),
@@ -208,6 +501,25 @@ export const products = pgTable(
       "mena_products_price_status_check",
       sql`${table.priceStatus} IS NULL OR ${table.priceStatus} IN ('confirmed', 'unquoted', 'ambiguous', 'missing')`,
     ),
+    check(
+      "mena_products_category_check",
+      sql`${table.category} IS NULL OR (char_length(${table.category}) > 0 AND char_length(${table.category}) <= 120)`,
+    ),
+    check(
+      "mena_products_preferred_offer_pair_check",
+      sql`${table.preferredOfferId} IS NULL OR ${table.supplierId} IS NOT NULL`,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.supplierId],
+      foreignColumns: [
+        menaProductSuppliers.workspaceId,
+        menaProductSuppliers.id,
+      ],
+      name: "mena_products_supplier_fk",
+    }).onDelete("set null"),
+    // The preferred-offer FK lives only in the SQL migration (see the column
+    // above): modelling both directions of the products/supplier-offers
+    // reference in Drizzle makes TypeScript infer both tables as `any`.
   ],
 );
 
@@ -353,6 +665,12 @@ export const productExtractionSuggestions = pgTable(
       .$type<"product" | "not_product">()
       .notNull()
       .default("product"),
+    category: text("category"),
+    intent: text("intent")
+      .$type<ProductExtractionIntent>()
+      .notNull()
+      .default("unknown"),
+    supplierId: text("supplier_id"),
     extractedData: jsonb("extracted_data")
       .$type<Record<string, unknown>>()
       .notNull(),
@@ -365,6 +683,12 @@ export const productExtractionSuggestions = pgTable(
       .notNull()
       .default({}),
     aiModel: text("ai_model").notNull(),
+    /**
+     * Whether the extraction met the completeness licence (every required
+     * field present, quoted, and at high confidence) when it was stored.
+     * Persisted so filters and metrics never recompute it from JSON.
+     */
+    complete: boolean("complete").notNull().default(false),
     status: text("status")
       .$type<
         | "review"
@@ -379,7 +703,14 @@ export const productExtractionSuggestions = pgTable(
       .notNull()
       .default("review"),
     /** Status retained when a suggestion is dismissed so recovery preserves duplicate/update safeguards. */
-    dismissedFromStatus: text("dismissed_from_status").$type<"review" | "possible_duplicate" | "superseded" | "update_proposed" | "accepted_update" | "rejected_update">(),
+    dismissedFromStatus: text("dismissed_from_status").$type<
+      | "review"
+      | "possible_duplicate"
+      | "superseded"
+      | "update_proposed"
+      | "accepted_update"
+      | "rejected_update"
+    >(),
     fieldReview: jsonb("field_review")
       .$type<Record<string, boolean>>()
       .notNull()
@@ -439,6 +770,22 @@ export const productExtractionSuggestions = pgTable(
       "mena_product_extraction_sender_role_check",
       sql`${table.senderRole} IN ('merchant', 'customer', 'unknown')`,
     ),
+    check(
+      "mena_product_extraction_category_check",
+      sql`${table.category} IS NULL OR (char_length(${table.category}) > 0 AND char_length(${table.category}) <= 120)`,
+    ),
+    check(
+      "mena_product_extraction_intent_check",
+      sql`${table.intent} IN ('offer', 'inquiry', 'complaint', 'chat', 'unknown')`,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.supplierId],
+      foreignColumns: [
+        menaProductSuppliers.workspaceId,
+        menaProductSuppliers.id,
+      ],
+      name: "mena_product_extraction_suggestions_supplier_fk",
+    }).onDelete("set null"),
     /**
      * One predecessor per item per version. The item's place is part of the key
      * because a group may answer with several products at one version, and a
@@ -516,11 +863,7 @@ export const whatsappProductExtractionJobs = pgTable(
       .default("pending"),
     stage: text("stage")
       .$type<
-        | "received"
-        | "media"
-        | "association"
-        | "extraction"
-        | "persistence"
+        "received" | "media" | "association" | "extraction" | "persistence"
       >()
       .notNull()
       .default("received"),
@@ -543,8 +886,10 @@ export const whatsappProductExtractionJobs = pgTable(
      * What the model actually returned, for the handful of seconds it matters:
      * a rejected answer cannot be diagnosed from a thrown error message alone.
      */
-    rawExtractionResponse: jsonb("raw_extraction_response")
-      .$type<Record<string, unknown> | null>(),
+    rawExtractionResponse: jsonb("raw_extraction_response").$type<Record<
+      string,
+      unknown
+    > | null>(),
     dedupeKey: text("dedupe_key"),
     idempotencyKey: text("idempotency_key"),
     lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
@@ -611,11 +956,15 @@ export const productPublicationJobs = pgTable(
     channel: text("channel").$type<"facebook" | "instagram">().notNull(),
     accountId: text("account_id").notNull(),
     status: text("status")
-      .$type<"queued" | "processing" | "published" | "failed" | "action_required">()
+      .$type<
+        "queued" | "processing" | "published" | "failed" | "action_required"
+      >()
       .notNull()
       .default("queued"),
     attempts: integer("attempts").notNull().default(0),
-    postId: text("post_id").references(() => posts.id, { onDelete: "set null" }),
+    postId: text("post_id").references(() => posts.id, {
+      onDelete: "set null",
+    }),
     permalink: text("permalink"),
     lastError: text("last_error"),
     nextRunAt: timestamp("next_run_at", { withTimezone: true })
@@ -770,6 +1119,10 @@ export const menaProductMatchCandidates = pgTable(
     strategy: text("strategy").notNull(),
     score: numeric("score", { precision: 5, scale: 4 }).notNull(),
     reasons: jsonb("reasons").$type<string[]>().notNull().default([]),
+    signals: jsonb("signals")
+      .$type<ProductMatchSignal[]>()
+      .notNull()
+      .default([]),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -805,7 +1158,10 @@ export const menaProductExtractionEvents = pgTable(
     jobId: text("job_id"),
     suggestionId: text("suggestion_id"),
     event: text("event").notNull(),
-    context: jsonb("context").$type<Record<string, unknown>>().notNull().default({}),
+    context: jsonb("context")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

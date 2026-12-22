@@ -54,6 +54,12 @@ export const emptyDraft: ProductDraft = {
   price: null,
   currency: null,
   costPrice: null,
+  priceNorth: null,
+  currencyNorth: null,
+  priceSouth: null,
+  currencySouth: null,
+  category: null,
+  supplierId: null,
   availability: "unknown",
   status: "draft",
   mediaUrls: [],
@@ -84,6 +90,12 @@ export function draftFromProduct(product: CatalogProduct): ProductDraft {
     price: normalizeProductPriceInput(product.price),
     currency: product.currency,
     costPrice: normalizeProductPriceInput(product.costPrice),
+    priceNorth: normalizeProductPriceInput(product.priceNorth ?? null),
+    currencyNorth: product.currencyNorth ?? null,
+    priceSouth: normalizeProductPriceInput(product.priceSouth ?? null),
+    currencySouth: product.currencySouth ?? null,
+    category: product.category,
+    supplierId: product.supplierId,
     availability: product.availability,
     status: product.status,
     mediaUrls: [...product.mediaUrls],
@@ -120,6 +132,8 @@ export function draftFromExtraction(
     aliases: [...extractedData.aliases],
     description: extractedData.description ?? "",
     ...extractionEditorPrice(extractedData),
+    category: suggestion.category ?? null,
+    supplierId: suggestion.supplierId ?? suggestion.supplier?.id ?? null,
     availability: extractedData.availability ?? "unknown",
     status: "draft",
     mediaUrls: [],
@@ -163,6 +177,46 @@ function normalizedDraftForSave(
       costPrice: value.costPrice?.trim()
         ? normalizeMoneyForSave(value.costPrice)
         : null,
+      // Regional pairs travel together (strict plan Phase 5): undefined
+      // keeps the server value on older autosaved drafts; blank clears.
+      priceNorth:
+        value.priceNorth === undefined
+          ? undefined
+          : value.priceNorth?.trim()
+            ? normalizeMoneyForSave(value.priceNorth)
+            : null,
+      currencyNorth:
+        value.currencyNorth === undefined
+          ? undefined
+          : value.currencyNorth?.trim()
+            ? value.currencyNorth.trim()
+            : null,
+      priceSouth:
+        value.priceSouth === undefined
+          ? undefined
+          : value.priceSouth?.trim()
+            ? normalizeMoneyForSave(value.priceSouth)
+            : null,
+      currencySouth:
+        value.currencySouth === undefined
+          ? undefined
+          : value.currencySouth?.trim()
+            ? value.currencySouth.trim()
+            : null,
+      // Undefined keeps the server value (an older autosaved draft that
+      // predates these fields); an explicit null/blank clears it.
+      category:
+        value.category === undefined
+          ? undefined
+          : value.category?.trim()
+            ? value.category.trim()
+            : null,
+      supplierId:
+        value.supplierId === undefined
+          ? undefined
+          : value.supplierId?.trim()
+            ? value.supplierId.trim()
+            : null,
       inventoryReason: hasStockQuantityChange(value, baseline)
         ? (value.inventoryReason ?? "")
         : "",

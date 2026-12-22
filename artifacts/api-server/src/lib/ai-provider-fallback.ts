@@ -113,6 +113,60 @@ export function applyProviderCooldown(
     : cooldowns;
 }
 
+export const DEFAULT_AI_PROVIDER_COOLDOWN_MAX_MS = 45 * 60_000;
+
+/**
+ * Circuit-breaker escalation (strict plan Phase 3). A provider that keeps
+ * answering 429/503 across consecutive attempts is telling us its quota or
+ * capacity will not heal in one base window; re-probing it every five minutes
+ * all night just burns latency and metered attempts. So the cooldown grows
+ * with the failure streak: 1x, 3x, 9x the base, capped. Credential failures
+ * keep their fixed long window (retrying cannot heal them, but lengthening
+ * would only delay the operator's fix taking effect), and brief 502/504
+ * gateway glitches keep their short window (they are usually gone by the
+ * next call).
+ */
+export function providerCooldownMsForStreak(
+  reason: string | undefined,
+  streak: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const base = providerCooldownMs(reason, env);
+  if (base <= 0) return 0;
+  if (
+    /^(?:OPENAI|GEMINI)_HTTP_4(?:01|03)$/.test(reason ?? "") ||
+    /^(?:OPENAI|GEMINI)_HTTP_50(?:2|4)$/.test(reason ?? "")
+  ) {
+    return base;
+  }
+  const max = positiveInteger(
+    env.AI_PROVIDER_COOLDOWN_MAX_MS,
+    DEFAULT_AI_PROVIDER_COOLDOWN_MAX_MS,
+  );
+  const exponent = Math.max(
+    0,
+    Math.min(2, Number.isFinite(streak) ? Math.floor(streak) - 1 : 0),
+  );
+  return Math.min(max, base * 3 ** exponent);
+}
+
+/** Like {@link applyProviderCooldown} but escalated by the failure streak. */
+export function applyProviderCooldownWithStreak(
+  cooldowns: AiProviderCooldowns,
+  provider: AiProviderName,
+  reason: string | undefined,
+  streak: number,
+  now: number,
+  env: NodeJS.ProcessEnv = process.env,
+): AiProviderCooldowns {
+  const cooldownMs = providerCooldownMsForStreak(reason, streak, env);
+  if (cooldownMs <= 0) return cooldowns;
+  const until = now + cooldownMs;
+  return until > (cooldowns[provider] ?? 0)
+    ? { ...cooldowns, [provider]: until }
+    : cooldowns;
+}
+
 export function providerCooldownRemainingMs(
   cooldowns: AiProviderCooldowns,
   provider: AiProviderName,
@@ -141,6 +195,12 @@ export type AiProviderAvailability = {
    * different model than the one the operator asked for.
    */
   ignoreCooldowns?: boolean;
+  /**
+   * When true and `preferredProvider` is set, the other provider stays in the
+   * plan behind it: a transient failure of the preferred one (429/503/
+   * network) falls through within the same call instead of failing it.
+   */
+  allowProviderFallback?: boolean;
 };
 
 /**
@@ -178,8 +238,13 @@ export function planAiProviders(input: AiProviderAvailability): AiProviderPlan {
     if (usable(preferred)) order.push(preferred);
     // A forced provider keeps the other one as a safety net only when the
     // forced one is unusable right now; the caller asked for quality, not for
-    // a different model behind its back.
-    if (order.length === 0 && usable(other)) order.push(other);
+    // a different model behind its back. Callers that explicitly allow the
+    // fallback (extraction's alternate-provider retry) keep the other
+    // provider behind the preferred one, so a transient failure of the
+    // preferred provider falls through in the same call.
+    if ((order.length === 0 || input.allowProviderFallback) && usable(other)) {
+      order.push(other);
+    }
     return { order, skipped };
   }
 

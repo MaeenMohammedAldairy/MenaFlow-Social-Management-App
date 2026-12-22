@@ -344,3 +344,118 @@ test("cooldown refusal exposes its deadline without making another request", asy
     else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
   }
 });
+
+test("provider isolation: an OpenAI 429 cools OpenAI alone and Gemini answers", async () => {
+  const { aiProviderCooldownSnapshot, resetAiProviderCooldowns } =
+    await import("./ai-provider.ts");
+  const oldOpen = process.env.OPENAI_API_KEY;
+  const oldGemini = process.env.GEMINI_API_KEY;
+  const oldCooldown = process.env.AI_PROVIDER_COOLDOWN_MS;
+  const originalFetch = globalThis.fetch;
+  const hosts = [];
+  try {
+    resetAiProviderCooldowns();
+    process.env.OPENAI_API_KEY = "test-key";
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.AI_PROVIDER_COOLDOWN_MS = "90000";
+    globalThis.fetch = async (url) => {
+      const host = new URL(String(url)).host;
+      hosts.push(host);
+      if (host === "api.openai.com") {
+        return new Response(null, { status: 429 });
+      }
+      return Response.json({
+        candidates: [
+          { content: { parts: [{ text: "gemini answer" }] }, finishReason: "STOP" },
+        ],
+      });
+    };
+    const options = {
+      openAiMessages: [{ role: "user", content: "test" }],
+      geminiContents: [{ parts: [{ text: "test" }] }],
+    };
+    const result = await callAiProvider(options);
+    assert.equal(result.provider, "gemini");
+    assert.equal(result.content, "gemini answer");
+
+    // The 429 marked OpenAI only: its streak and window moved, Gemini's did
+    // not, and the very next call skips OpenAI without burning a request.
+    let snapshot = aiProviderCooldownSnapshot();
+    assert.equal(snapshot.openai.coolingDown, true);
+    assert.equal(snapshot.openai.failureStreak, 1);
+    assert.equal(snapshot.openai.lastReason, "OPENAI_HTTP_429");
+    assert.equal(snapshot.gemini.coolingDown, false);
+    assert.equal(snapshot.gemini.failureStreak, 0);
+    assert.equal(snapshot.gemini.lastReason, null);
+
+    hosts.length = 0;
+    const second = await callAiProvider(options);
+    assert.equal(second.provider, "gemini");
+    assert.deepEqual(hosts, ["generativelanguage.googleapis.com"]);
+    snapshot = aiProviderCooldownSnapshot();
+    assert.equal(snapshot.openai.failureStreak, 1);
+    assert.equal(snapshot.gemini.failureStreak, 0);
+  } finally {
+    resetAiProviderCooldowns();
+    globalThis.fetch = originalFetch;
+    if (oldOpen === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldOpen;
+    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = oldGemini;
+    if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS;
+    else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
+  }
+});
+
+test("provider isolation: a Gemini credential failure cools Gemini alone and OpenAI answers", async () => {
+  const { aiProviderCooldownSnapshot, resetAiProviderCooldowns } =
+    await import("./ai-provider.ts");
+  const oldOpen = process.env.OPENAI_API_KEY;
+  const oldGemini = process.env.GEMINI_API_KEY;
+  const oldCooldown = process.env.AI_PROVIDER_COOLDOWN_MS;
+  const originalFetch = globalThis.fetch;
+  try {
+    resetAiProviderCooldowns();
+    process.env.OPENAI_API_KEY = "test-key";
+    process.env.GEMINI_API_KEY = "bad-key";
+    process.env.AI_PROVIDER_COOLDOWN_MS = "90000";
+    globalThis.fetch = async (url) => {
+      const host = new URL(String(url)).host;
+      if (host === "generativelanguage.googleapis.com") {
+        return new Response(null, { status: 401 });
+      }
+      return Response.json({
+        choices: [
+          { message: { content: "openai answer" }, finish_reason: "stop" },
+        ],
+      });
+    };
+    const result = await callAiProvider({
+      openAiMessages: [{ role: "user", content: "test" }],
+      geminiContents: [{ parts: [{ text: "test" }] }],
+      preferredProvider: "gemini",
+      allowProviderFallback: true,
+    });
+    assert.equal(result.provider, "openai");
+    assert.equal(result.content, "openai answer");
+
+    const snapshot = aiProviderCooldownSnapshot();
+    assert.equal(snapshot.gemini.coolingDown, true);
+    assert.equal(snapshot.gemini.failureStreak, 1);
+    assert.equal(snapshot.gemini.lastReason, "GEMINI_HTTP_401");
+    // Credential windows are the long ones (6x base), and they stay Gemini's.
+    assert.ok(snapshot.gemini.remainingMs > 90_000);
+    assert.equal(snapshot.openai.coolingDown, false);
+    assert.equal(snapshot.openai.failureStreak, 0);
+    assert.equal(snapshot.openai.lastReason, null);
+  } finally {
+    resetAiProviderCooldowns();
+    globalThis.fetch = originalFetch;
+    if (oldOpen === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = oldOpen;
+    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = oldGemini;
+    if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS;
+    else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
+  }
+});

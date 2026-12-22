@@ -129,6 +129,13 @@ export const menaWhatsAppConnections = pgTable(
     connectedAt: timestamp("connected_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // When this connection was last deliberately unlinked; distinguishes an
+    // intentional disconnect from a broken one (migration
+    // 20261222014000, applied live as 20261222193624). Declared here now
+    // that the column exists; reads still go through
+    // lib/whatsapp-connection-unlinked.ts, which probes information_schema
+    // and no-ops against older databases without it.
+    unlinkedAt: timestamp("unlinked_at", { withTimezone: true }),
   },
   (table) => [
     uniqueIndex("mena_whatsapp_connections_owner_workspace_key").on(
@@ -145,6 +152,10 @@ export const menaWhatsAppConnections = pgTable(
     // Multiple workspaces may share one WhatsApp number: they all point to the
     // same phone-derived Evolution instance. The partial unique index that used
     // to enforce single ownership was dropped in the shared-instance migration.
+    check(
+      "mena_whatsapp_connections_status_check",
+      sql`${table.status} IN ('connecting', 'connected', 'disconnected', 'failed')`,
+    ),
   ],
 );
 
@@ -570,9 +581,13 @@ export const menaWhatsAppGroupSelections = pgTable(
     groupId: text("group_id"),
     groupName: text("group_name").notNull(),
     selected: boolean("selected").notNull().default(true),
+    // Default ON (strict plan Phase 5, owner decision 2026-12-21): a group
+    // the merchant selected for product work gets automatic extraction
+    // unless he explicitly turns it off. Existing rows keep their stored
+    // choice; the migration only changes the default for new rows.
     productAutoExtract: boolean("product_auto_extract")
       .notNull()
-      .default(false),
+      .default(true),
     /**
      * Per-group linking automation:
      * `auto` (default, current behaviour): auto-link unambiguous + suggest rest;

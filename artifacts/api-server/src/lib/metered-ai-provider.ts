@@ -7,6 +7,13 @@ import {
 } from "./ai-provider.ts";
 
 /**
+ * Read-only per-provider throttle snapshot (strict plan Phase 6 provider
+ * isolation). Re-exported here because routes may not import the dispatcher
+ * directly; a snapshot charges no quota and calls no model.
+ */
+export { aiProviderCooldownSnapshot } from "./ai-provider.ts";
+
+/**
  * One text conversation, in both providers' shapes.
  *
  * Every feature that asks the model something in prose — the two automatic

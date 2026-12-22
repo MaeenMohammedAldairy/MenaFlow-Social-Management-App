@@ -4,11 +4,13 @@ import path from "node:path";
 import {
   and,
   eq,
+  gte,
   isNull,
   isNotNull,
   like,
   asc,
   gt,
+  lt,
   lte,
   ne,
   notExists,
@@ -36,9 +38,14 @@ import {
 } from "./whatsapp-sync-options";
 import { assertWorkspaceContext } from "./workspace-record-access";
 import {
+  FAILED_MEDIA_REVIVAL_COOLDOWN_MS,
+  MEDIA_UPSTREAM_EXPIRY_AGE_MS,
   mediaDownloadAttemptLimit,
   mediaDownloadFailureReason,
+  mediaDownloadRetryAt,
   messageAgeMs,
+  shouldReviveFailedMedia,
+  sortWhatsAppMediaByUrgency,
 } from "./whatsapp-media-expiry-policy.ts";
 import {
   createMediaThumbnail,
@@ -60,8 +67,6 @@ import {
 
 const MEDIA_ROOT = resolveWhatsAppMediaStorageRoot();
 const MAX_DOWNLOAD_ATTEMPTS = 5;
-const RETRY_BASE_MS = 30_000;
-const RETRY_MAX_MS = 15 * 60_000;
 const MAX_WHATSAPP_MEDIA_BYTES = 20 * 1024 * 1024;
 const MAX_EVOLUTION_MEDIA_RESPONSE_BYTES = 32 * 1024 * 1024;
 
@@ -319,11 +324,7 @@ export function isRetryableMediaError(errorCode: string): boolean {
 }
 
 function nextRetryAt(attempt: number, now: Date): Date {
-  const delay = Math.min(
-    RETRY_MAX_MS,
-    RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1),
-  );
-  return new Date(now.getTime() + delay);
+  return mediaDownloadRetryAt(attempt, now, Math.random);
 }
 
 async function hasUsableFile(
@@ -1541,13 +1542,19 @@ export async function processWhatsAppDirectMediaDownloadQueue(): Promise<number>
 
 // Interleave three live starts and one oldest start. Deduplicate overlapping
 // pages and backfill spare capacity without increasing peak concurrency.
-export function prioritizeMediaBatch<T extends { id: string }>(
-  oldest: T[],
-  live: T[],
-): T[] {
+export function prioritizeMediaBatch<
+  T extends {
+    id: string;
+    messageTimestamp?: Date | string | null;
+    createdAt?: Date | string | null;
+    updatedAt?: Date | string | null;
+  },
+>(oldest: T[], live: T[]): T[] {
   const recent = live.slice(0, 18);
   const freshIds = new Set(recent.map((row) => row.id));
-  const backlog = oldest.filter((row) => !freshIds.has(row.id));
+  const backlog = sortWhatsAppMediaByUrgency(
+    oldest.filter((row) => !freshIds.has(row.id)),
+  );
   const selected: T[] = [];
   for (let i = 0; i < recent.length; i += 3) {
     selected.push(...recent.slice(i, i + 3));
@@ -1555,6 +1562,120 @@ export function prioritizeMediaBatch<T extends { id: string }>(
     if (reserved) selected.push(reserved);
   }
   return [...selected, ...backlog].slice(0, 24);
+}
+
+/**
+ * One more bounded cycle for downloads that failed permanently on a
+ * retryable reason (C4). The worker otherwise only ever selects `pending`
+ * messages, so a media row that exhausted its attempts during an outage
+ * stayed `failed` forever — and every extraction job waiting on it died with
+ * `FAILED_MEDIA_UNRECOVERABLE`. Eligibility is `shouldReviveFailedMedia`:
+ * retryable recorded reason, message still inside WhatsApp's serving window,
+ * failure rested past the cooldown. A revival stamps `updated_at`, which is
+ * what spaces the next revival of the same message.
+ */
+export async function reviveDueFailedGroupMedia(
+  now = new Date(),
+  limit = 24,
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - FAILED_MEDIA_REVIVAL_COOLDOWN_MS);
+  const windowStart = new Date(now.getTime() - MEDIA_UPSTREAM_EXPIRY_AGE_MS);
+  const candidates = await db
+    .select({
+      id: menaWhatsAppMessages.id,
+      workspaceId: menaWhatsAppMessages.workspaceId,
+      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+      mediaDownloadError: menaWhatsAppMessages.mediaDownloadError,
+      updatedAt: menaWhatsAppMessages.updatedAt,
+    })
+    .from(menaWhatsAppMessages)
+    .where(
+      and(
+        ne(menaWhatsAppMessages.messageStatus, "deleted"),
+        eq(menaWhatsAppMessages.mediaAvailable, true),
+        eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
+        isNotNull(menaWhatsAppMessages.groupId),
+        isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+        lt(menaWhatsAppMessages.updatedAt, cutoff),
+        or(
+          isNull(menaWhatsAppMessages.messageTimestamp),
+          gte(menaWhatsAppMessages.messageTimestamp, windowStart),
+        ),
+      ),
+    )
+    .orderBy(asc(menaWhatsAppMessages.updatedAt), asc(menaWhatsAppMessages.id))
+    .limit(limit * 2);
+  let revived = 0;
+  for (const message of candidates) {
+    if (revived >= limit) break;
+    const rows = await db
+      .select({
+        downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+        failureReason: menaWhatsAppMessageMedia.failureReason,
+        lastError: menaWhatsAppMessageMedia.lastError,
+      })
+      .from(menaWhatsAppMessageMedia)
+      .where(
+        and(
+          eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessageMedia.messageId, message.id),
+          eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
+        ),
+      );
+    const retryable =
+      rows.some((row) =>
+        isRetryableMediaError(row.failureReason ?? row.lastError ?? ""),
+      ) || isRetryableMediaError(message.mediaDownloadError ?? "");
+    if (
+      !retryable ||
+      !shouldReviveFailedMedia({
+        retryable,
+        messageAgeMs: messageAgeMs(message.messageTimestamp, now),
+        failedForMs: now.getTime() - message.updatedAt.getTime(),
+      })
+    ) {
+      continue;
+    }
+    await db
+      .update(menaWhatsAppMessageMedia)
+      .set({
+        downloadStatus: "pending",
+        downloadAttempts: 0,
+        failureReason: null,
+        nextAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessageMedia.messageId, message.id),
+          eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
+        ),
+      );
+    const [updated] = await db
+      .update(menaWhatsAppMessages)
+      .set({
+        mediaDownloadStatus: "pending",
+        mediaDownloadError: null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(menaWhatsAppMessages.id, message.id),
+          eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
+        ),
+      )
+      .returning({ id: menaWhatsAppMessages.id });
+    if (updated) {
+      revived += 1;
+      logger.info(
+        { workspaceId: message.workspaceId, messageId: message.id },
+        "Revived failed WhatsApp media download for another cycle",
+      );
+    }
+  }
+  return revived;
 }
 
 export async function selectDueGroupMedia(now = new Date()) {
@@ -1585,7 +1706,11 @@ export async function selectDueGroupMedia(now = new Date()) {
     .select()
     .from(menaWhatsAppMessages)
     .where(eligible)
-    .orderBy(asc(menaWhatsAppMessages.updatedAt), asc(menaWhatsAppMessages.id))
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.updatedAt),
+      asc(menaWhatsAppMessages.id),
+    )
     .limit(24);
   // Only a full page can hide a live offer behind a history import. Reuse
   // the lease filter for both lanes; never reset an attachment's attempt.
@@ -1634,6 +1759,13 @@ export async function processWhatsAppMediaDownloadQueue(): Promise<number> {
   const startedAt = performance.now();
 
   try {
+    // Failed-but-retryable downloads earn one more bounded cycle before the
+    // pending selection runs; a revival failure must never block the queue.
+    try {
+      await reviveDueFailedGroupMedia();
+    } catch (error) {
+      logger.warn({ error }, "WHATSAPP_MEDIA_REVIVAL_FAILED");
+    }
     const { messages, livePriority, oldestPendingMs } =
       await selectDueGroupMedia();
 

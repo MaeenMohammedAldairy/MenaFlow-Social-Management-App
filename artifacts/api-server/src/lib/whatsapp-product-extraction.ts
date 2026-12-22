@@ -1,4 +1,7 @@
-import { storedPhotoEvidence, bundleConflict } from "./whatsapp-bundle-quality.ts";
+import {
+  storedPhotoEvidence,
+  bundleConflict,
+} from "./whatsapp-bundle-quality.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   and,
@@ -26,6 +29,7 @@ import {
   menaWhatsAppMessages,
   menaProductExtractionEvents,
   menaProductMatchCandidates,
+  menaProductSupplierOffers,
   productExtractionSources,
   productExtractionSuggestions,
   products,
@@ -40,16 +44,11 @@ import {
 import {
   AUTOQUEUE_WORKSPACE_BATCH_SIZE,
   planAutoQueuePass,
-  settledJobQueuePolicy,
-  type ProductQueueIntent,
 } from "./whatsapp-product-autoqueue-policy.ts";
-import { queueEligibilityPolicy } from "./product-extraction-queue-eligibility.ts";
 import { createLogThrottle } from "./log-throttle.ts";
 import {
   isEmptyWhatsAppAlbumContainer,
   resolveAlbumArrivalQuietGate,
-  buildInitialWhatsAppProductExtractionJobValues,
-  resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
   resolveWhatsAppWindowSettledGate,
 } from "./whatsapp-product-bundle-settle.ts";
@@ -64,7 +63,10 @@ import {
 } from "./whatsapp-album-vision-folding.ts";
 import { autoAcceptWhatsAppAssociationsForWorkspace } from "./whatsapp-association-auto-accept.ts";
 import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts";
-import { hasActiveExtractionQuotaPause, recoverStaleExtractionQuotaPauses } from "./whatsapp-extraction-quota-recovery.ts";
+import {
+  hasActiveExtractionQuotaPause,
+  recoverStaleExtractionQuotaPauses,
+} from "./whatsapp-extraction-quota-recovery.ts";
 export { hasActiveExtractionQuotaPause } from "./whatsapp-extraction-quota-recovery.ts";
 import {
   decideWhatsAppExtractionMediaState,
@@ -74,11 +76,9 @@ import {
   isWhatsAppVideoOnlyMedia,
   whatsAppAlbumEvidenceFrom,
   type ProductExtractionAlbumCompletion,
-  shouldResetMediaForRequeue,
   WHATSAPP_ALBUM_SEAL_AFTER_MS,
   type ProductExtractionMediaState,
 } from "./product-extraction-media-policy.ts";
-import { resetFailedWhatsAppMedia } from "./whatsapp-media-reset.ts";
 import {
   CLAIMABLE_JOB_STATUSES,
   deadLetterAtForJobTransition,
@@ -89,7 +89,6 @@ import {
   detectGroupDisagreement,
   extractWhatsAppProductCandidates,
   generatedProductSku,
-  isCompleteProductExtraction,
   productExtractionSourceKey,
   type ProductExtractionCandidate,
   type ProductExtractionContext,
@@ -132,11 +131,18 @@ import { PRODUCT_EXTRACTION_PROMPT_VERSION } from "./product-extraction-prompt-v
 import type { AiImage } from "./ai-image-validation.ts";
 import { isPriceReadyForDraft } from "./product-price-parsing.ts";
 import {
+  classifySenderRole,
   computeExtractionConfidence,
   extractionConfidenceReasons,
+  isCalibratedCompleteExtraction,
   matchProductCandidate,
   type SenderRole,
 } from "./product-intake-policy.ts";
+import { buildSupplierOfferDrafts } from "./product-supplier-policy.ts";
+import {
+  resolveOrCreateProductSupplier,
+  selectPrimaryProductOfferSender,
+} from "./product-supplier-service.ts";
 import { recordExtractionEvent } from "./product-intake-service.ts";
 import {
   getWhatsAppContentAssociationDecisions,
@@ -158,8 +164,6 @@ import { logger } from "./logger.ts";
 import { isMissingSchemaError } from "./schema-readiness.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
-import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
-import { requestWhatsAppProductGroupsReview } from "./whatsapp-product-group-request.ts";
 import {
   analyzedMessageIds,
   contentFingerprintForMessages,
@@ -168,7 +172,6 @@ import {
   mediaSnapshotChanged,
   messageTextForExtraction as messageText,
 } from "./whatsapp-extraction-coverage.ts";
-import { resolveWhatsAppExtractionBatch } from "./whatsapp-extraction-batch.ts";
 import { claimWhatsAppProductGroupExtraction } from "./whatsapp-product-group-claim.ts";
 import {
   photoOnlyReview,
@@ -181,6 +184,9 @@ import {
   collectStoredVisionImages,
   workspaceExtractionContext,
 } from "./whatsapp-product-extraction-vision.ts";
+import { queueUnprocessedWhatsAppProductMessages } from "./whatsapp-product-queue.ts";
+
+export { queueUnprocessedWhatsAppProductMessages };
 
 export {
   photoOnlyReview,
@@ -198,7 +204,10 @@ export {
  * question; the auto-created product row answers «unknown» until answered.
  */
 
-export function extractionProductInput(candidate: ProductExtractionCandidate) {
+export function extractionProductInput(
+  candidate: ProductExtractionCandidate,
+  supplierId?: string | null,
+) {
   // A price without a currency cannot be a product: the catalog checks it. The
   // number is still on the suggestion, with the merchant's words for it.
   const hasVerifiedPricePair = Boolean(
@@ -211,13 +220,16 @@ export function extractionProductInput(candidate: ProductExtractionCandidate) {
     // that keeps an invented price out of the catalog.
     isPriceReadyForDraft(candidate.data.priceStatus);
   return {
-    sku: candidate.data.sku ? sanitizePostgresText(candidate.data.sku) : candidate.data.sku,
+    sku: candidate.data.sku
+      ? sanitizePostgresText(candidate.data.sku)
+      : candidate.data.sku,
     name: sanitizePostgresText(candidate.data.name ?? ""),
     aliases: sanitizeJsonbValue(candidate.data.aliases),
     description: sanitizePostgresText(candidate.data.description ?? ""),
     price: priceGrounded ? candidate.data.price : null,
     currency: priceGrounded ? candidate.data.currency : null,
-    rawPriceText: priceGrounded && candidate.data.rawPriceText
+    rawPriceText:
+      priceGrounded && candidate.data.rawPriceText
       ? sanitizePostgresText(candidate.data.rawPriceText)
       : null,
     priceStatus: candidate.data.priceStatus ?? null,
@@ -225,6 +237,10 @@ export function extractionProductInput(candidate: ProductExtractionCandidate) {
     specifications: sanitizeJsonbValue(candidate.facts.specifications),
     accessories: sanitizeJsonbValue(candidate.facts.accessories),
     availability: automationSafeAvailability(candidate.data.availability),
+    category: candidate.data.category
+      ? sanitizePostgresText(candidate.data.category)
+      : null,
+    supplierId: supplierId ?? null,
     status: "draft" as const,
   };
 }
@@ -520,316 +536,6 @@ export async function requeueWhatsAppProductBundle(
   return released + 1;
 }
 
-export async function queueUnprocessedWhatsAppProductMessages(
-  workspaceId: string,
-  target?: string | readonly string[],
-  intent: ProductQueueIntent = "manual",
-  onResolvedGroups?: (sourceIds: string[]) => void,
-): Promise<number> {
-  const targetIds = typeof target === "string" ? [target] : target;
-  const targetedManual = Boolean(targetIds && intent === "manual");
-  const batch = targetIds !== undefined && typeof target !== "string";
-  if (targetIds?.length === 0) return 0;
-  const [connection] = await db
-    .select({ id: menaWhatsAppGroupSelections.id })
-    .from(menaWhatsAppGroupSelections)
-    .where(
-      and(
-        eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
-        eq(menaWhatsAppGroupSelections.selected, true),
-      ),
-    )
-    .limit(1);
-  if (!connection) {
-    if (batch) throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
-    return 0;
-  }
-
-  const settledJobs = settledJobQueuePolicy(intent);
-  const eligibility = queueEligibilityPolicy({
-    visionExtractionEnabled: visionProductExtractionEnabled(),
-  });
-  const messages = await db
-    .selectDistinct({
-      id: menaWhatsAppMessages.id,
-      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-      ownerId: menaWhatsAppMessages.ownerId,
-      textBody: menaWhatsAppMessages.textBody,
-      caption: menaWhatsAppMessages.caption,
-      mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-      mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-      // Selected because this is a DISTINCT query and PostgreSQL requires every
-      // ORDER BY expression to appear in the select list. The column is part of
-      // the order, not of what the caller reads from the row.
-      mediaGroupIndex: menaWhatsAppMessages.mediaGroupIndex,
-    })
-    .from(menaWhatsAppMessages)
-    .innerJoin(
-      menaWhatsAppGroups,
-      and(
-        eq(menaWhatsAppGroups.id, menaWhatsAppMessages.groupId),
-        eq(menaWhatsAppGroups.workspaceId, workspaceId),
-        eq(menaWhatsAppGroups.instanceName, menaWhatsAppMessages.instanceName),
-      ),
-    )
-    .innerJoin(
-      menaWhatsAppGroupSelections,
-      and(
-        eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
-        eq(
-          menaWhatsAppGroupSelections.instanceName,
-          menaWhatsAppMessages.instanceName,
-        ),
-        or(
-          eq(menaWhatsAppGroupSelections.groupId, menaWhatsAppMessages.groupId),
-          eq(
-            menaWhatsAppGroupSelections.groupId,
-            menaWhatsAppGroups.parentGroupId,
-          ),
-        ),
-        eq(menaWhatsAppGroupSelections.selected, true),
-        ...(intent === "automatic"
-          ? [eq(menaWhatsAppGroupSelections.productAutoExtract, true)]
-          : []),
-      ),
-    )
-    .where(
-      and(
-        eq(menaWhatsAppMessages.workspaceId, workspaceId),
-        ...(targetIds ? [inArray(menaWhatsAppMessages.id, targetIds)] : []),
-        eq(menaWhatsAppMessages.messageStatus, "received"),
-        ...(intent === "automatic" ? [ne(menaWhatsAppMessages.source, "archive")] : []),
-        ...(targetedManual
-          ? []
-          : [
-              or(
-                sql`length(trim(coalesce(${menaWhatsAppMessages.textBody}, ''))) > 0`,
-                sql`length(trim(coalesce(${menaWhatsAppMessages.caption}, ''))) > 0`,
-                // A photo with nothing written on it is worth queueing only when
-                // something downstream can read it. With vision extraction off, such a
-                // job could only finish as `PRODUCT_TEXT_REQUIRED`; with it on, refusing
-                // the message would mean the stored image is never looked at by anything.
-                // `media_available` also covers a `failed` download, which is the point:
-                // queueing the message is what resets its media and hands the download
-                // worker a fresh set of attempts.
-                ...(eligibility.admitMediaOnlyMessages
-                  ? [eq(menaWhatsAppMessages.mediaAvailable, true)]
-                  : []),
-              ),
-            ]),
-        ...(targetedManual
-          ? []
-          : [
-              notExists(
-                db
-                  .select({ messageId: productExtractionSources.messageId })
-                  .from(productExtractionSources)
-                  .where(
-                    and(
-                      eq(productExtractionSources.workspaceId, workspaceId),
-                      eq(
-                        productExtractionSources.messageId,
-                        menaWhatsAppMessages.id,
-                      ),
-                    ),
-                  ),
-              ),
-            ]),
-        // The timer only ever looks at messages nobody has queued yet, so it
-        // cannot revive a settled job or keep re-selecting the same oldest page.
-        // Bulk manual queueing excludes jobs that are already active or finished
-        // cleanly (retaining only failed / NEEDS_TEXT jobs for revival) so
-        // `limit(200)` advances through the backlog instead of re-reading the
-        // same oldest 200 already-queued rows.
-        ...(settledJobs.excludeMessagesWithJobs
-          ? [
-              notExists(
-                db
-                  .select({
-                    messageId: whatsappProductExtractionJobs.messageId,
-                  })
-                  .from(whatsappProductExtractionJobs)
-                  .where(
-                    and(
-                      eq(
-                        whatsappProductExtractionJobs.workspaceId,
-                        workspaceId,
-                      ),
-                      eq(
-                        whatsappProductExtractionJobs.messageId,
-                        menaWhatsAppMessages.id,
-                      ),
-                    ),
-                  ),
-              ),
-            ]
-          : !targetedManual
-            ? [
-                notExists(
-                  db
-                    .select({
-                      messageId: whatsappProductExtractionJobs.messageId,
-                    })
-                    .from(whatsappProductExtractionJobs)
-                    .where(
-                      and(
-                        eq(
-                          whatsappProductExtractionJobs.workspaceId,
-                          workspaceId,
-                        ),
-                        eq(
-                          whatsappProductExtractionJobs.messageId,
-                          menaWhatsAppMessages.id,
-                        ),
-                        or(
-                          inArray(whatsappProductExtractionJobs.status, [
-                            "pending",
-                            "processing",
-                            "waiting_media",
-                            "waiting_association",
-                          ]),
-                          and(
-                            eq(
-                              whatsappProductExtractionJobs.status,
-                              "complete",
-                            ),
-                            sql`${whatsappProductExtractionJobs.lastError} is distinct from 'PRODUCT_TEXT_REQUIRED'`,
-                          ),
-                        ),
-                      ),
-                    ),
-                ),
-              ]
-            : []),
-      ),
-    )
-    // A timestamp alone is not an order: several messages of one album share the
-    // same second, and PostgreSQL is free to return them in any order it finds
-    // convenient — so the same bundle could be numbered differently on every
-    // re-read. The album index is the provider's own statement about which photo
-    // came first; the primary key is the fallback when it is absent (a plain
-    // photo, or a provider that sent no index). Together they make the reading
-    // reproducible, which is what a version number is supposed to mean.
-    .orderBy(
-      asc(menaWhatsAppMessages.messageTimestamp),
-      asc(menaWhatsAppMessages.mediaGroupIndex),
-      asc(menaWhatsAppMessages.id),
-    )
-    .limit(200);
-  if (batch && messages.length !== new Set(targetIds).size) {
-    throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
-  }
-  const eligibleMessages = targetedManual
-    ? messages
-    : messages.filter((message) => !isEmptyWhatsAppAlbumContainer(message));
-  if (eligibleMessages.length === 0) return 0;
-
-  if (targetedManual && targetIds) {
-    const groups = await resolveWhatsAppExtractionBatch(
-      targetIds,
-      (id) => resolveProductGroup(workspaceId, id),
-      GROUP_REOPEN_MEMBER_LIMIT,
-    );
-    const messagesById = new Map(messages.map((item) => [item.id, item]));
-    // Never enqueue an orphan empty provider album container (0 children, no
-    // text, no media) — it has nothing readable and would only record a noisy
-    // PRODUCT_TEXT_REQUIRED job. A container that actually has album siblings
-    // resolves with `members.length > 1` and passes through normally.
-    const actionableGroups = groups.filter((members) => {
-      if (members.length !== 1) return true;
-      const single = messagesById.get(members[0]);
-      return !single || !isEmptyWhatsAppAlbumContainer(single);
-    });
-    if (actionableGroups.length === 0) return 0;
-    const results = await requestWhatsAppProductGroupsReview(
-      workspaceId,
-      actionableGroups,
-    );
-    onResolvedGroups?.(
-      actionableGroups.map(
-        (members) => targetIds.find((id) => members.includes(id)) ?? members[0],
-      ),
-    );
-    return results.reduce(
-      (count, result) =>
-        count + result.reopened + result.deferred + result.created,
-      0,
-    );
-  }
-  // Legacy bulk and automatic paths keep their existing per-message reset.
-  const resettable = eligibleMessages
-    .filter((message) => shouldResetMediaForRequeue(message))
-    .map((message) => message.id);
-  if (resettable.length > 0)
-    await resetFailedWhatsAppMedia(workspaceId, resettable);
-  const now = new Date();
-  const settleMs = resolveProductBundleSettleMs();
-  const albumSettleMs = resolveWhatsAppAlbumSettleMs();
-  const inserted = await db
-    .insert(whatsappProductExtractionJobs)
-    .values(
-      eligibleMessages.map((message) =>
-        buildInitialWhatsAppProductExtractionJobValues({
-          ownerId: message.ownerId,
-          workspaceId,
-          messageId: message.id,
-          intent,
-          now,
-          messageTimestamp: message.messageTimestamp,
-          hasText: Boolean(message.textBody?.trim() || message.caption?.trim()),
-          mediaAvailable: Boolean(message.mediaAvailable),
-          mediaGroupId: message.mediaGroupId,
-          mediaGroupSource: message.mediaGroupSource,
-          settleMs,
-          albumSettleMs,
-        }),
-      ),
-    )
-    .onConflictDoNothing()
-    .returning({ id: whatsappProductExtractionJobs.id });
-  let revivedCount = 0;
-  if (settledJobs.reviveSettledJobs) {
-    // Pressing «استخراج المنتجات» again means "try these once more", so a job
-    // that failed — or that ended with no text to read — is put back in the
-    // queue with its attempts reset. The timer never reaches this branch.
-    const revived = await db
-      .update(whatsappProductExtractionJobs)
-      .set({
-        status: "pending",
-        stage: "received",
-        attempts: 0,
-        lastError: null,
-        deadLetterAt: null,
-        nextRunAt: now,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-          or(
-            eq(whatsappProductExtractionJobs.status, "failed"),
-            and(
-              eq(whatsappProductExtractionJobs.status, "complete"),
-              eq(
-                whatsappProductExtractionJobs.lastError,
-                "PRODUCT_TEXT_REQUIRED",
-              ),
-            ),
-          ),
-          inArray(
-            whatsappProductExtractionJobs.messageId,
-            eligibleMessages.map((message) => message.id),
-          ),
-        ),
-      )
-      .returning({ id: whatsappProductExtractionJobs.id });
-    revivedCount = revived.length;
-  }
-  return inserted.length + revivedCount;
-}
-
 async function hasUnresolvedAssociation(
   message: {
     id: string;
@@ -849,9 +555,17 @@ async function hasUnresolvedAssociation(
     WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
   );
   const suggestions = findWhatsAppProductBundleSuggestions(rows);
-  const candidates = selectAutoAcceptableProductBundleSuggestions(
-    suggestions,
-  ).concat([...suggestions.values()].flat().filter(item => item.reason === WHATSAPP_BUNDLE_REASON.reply && item.evidence?.autoAcceptable === false)).filter(
+  const candidates = selectAutoAcceptableProductBundleSuggestions(suggestions)
+    .concat(
+      [...suggestions.values()]
+        .flat()
+        .filter(
+          (item) =>
+            item.reason === WHATSAPP_BUNDLE_REASON.reply &&
+            item.evidence?.autoAcceptable === false,
+        ),
+    )
+    .filter(
     (suggestion) =>
       suggestion.sourceMessageId === message.id ||
       suggestion.candidateMessageId === message.id,
@@ -1005,6 +719,38 @@ async function updateJob(
  * added to a merchant's offer for no protection.
  */
 const PRODUCT_MEDIA_WAIT_INTERVAL_MS = 60_000;
+
+const PRODUCT_MEDIA_WAIT_INTERVALS_MS = [
+  PRODUCT_MEDIA_WAIT_INTERVAL_MS,
+  120_000,
+  300_000,
+] as const;
+
+/**
+ * Backoff for a job parked on media that has not landed yet.
+ *
+ * The first waits stay at the queue pace (60s): healthy albums settle within
+ * the first couple of checks, so a merchant sees no added delay. A wait that
+ * has already burned several minutes is almost certainly an album whose
+ * declared photos will never all arrive (or a download that gave up), so
+ * re-checking it every minute only churns the log and the claim queue.
+ * Widening to 2m then 5m cuts those no-hope checks from ~60/hour to ~12/hour
+ * while the ten-minute idle seal in the album completion evidence still ends
+ * the wait on the same schedule as before.
+ */
+export function resolveProductMediaWaitIntervalMs(elapsedWaitingMs: number): number {
+  const elapsed = Number.isFinite(elapsedWaitingMs) ? Math.max(0, elapsedWaitingMs) : 0;
+  if (elapsed < 2 * 60_000) return PRODUCT_MEDIA_WAIT_INTERVALS_MS[0];
+  if (elapsed < 6 * 60_000) return PRODUCT_MEDIA_WAIT_INTERVALS_MS[1];
+  return PRODUCT_MEDIA_WAIT_INTERVALS_MS[2];
+}
+
+function productMediaWaitIntervalForJob(job: { createdAt: Date | string }): number {
+  const createdMs = new Date(job.createdAt).getTime();
+  return resolveProductMediaWaitIntervalMs(
+    Number.isFinite(createdMs) ? Date.now() - createdMs : 0,
+  );
+}
 
 /**
  * What a product group already has stored, so a group is read once per version
@@ -1313,12 +1059,23 @@ export async function processProductExtractionJob(
       asc(menaWhatsAppMessages.mediaGroupIndex),
       asc(menaWhatsAppMessages.id),
     );
-  if (sourceMessages.length > 1 || sourceMessages.some(row => row.mediaAvailable && (row.caption || row.textBody))) {
-    const categories = await storedPhotoEvidence(db, job.workspaceId, sourceMessageIds);
+  if (
+    sourceMessages.length > 1 ||
+    sourceMessages.some(
+      (row) => row.mediaAvailable && (row.caption || row.textBody),
+    )
+  ) {
+    const categories = await storedPhotoEvidence(
+      db,
+      job.workspaceId,
+      sourceMessageIds,
+    );
     const issue = bundleConflict(sourceMessages, categories, false);
     if (issue) {
       await updateJob(job, {
-        status: "waiting_association", stage: "association", reasonCode: "WAITING_ASSOCIATION",
+        status: "waiting_association",
+        stage: "association",
+        reasonCode: "WAITING_ASSOCIATION",
         lastError: `WHATSAPP_BUNDLE_${issue.toUpperCase()}`,
         nextRunAt: waitingAssociationNextRunAt(job.createdAt),
         attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
@@ -1329,17 +1086,26 @@ export async function processProductExtractionJob(
   }
   // A live album may gain a read-only archive sibling. Never send that
   // sibling as implicit context until the merchant has queued it explicitly.
-  const archived = sourceMessages.filter(m => m.source === "archive").map(m => m.id);
+  const archived = sourceMessages
+    .filter((m) => m.source === "archive")
+    .map((m) => m.id);
   if (archived.length) {
-    const queued = await db.select({id: whatsappProductExtractionJobs.messageId})
-      .from(whatsappProductExtractionJobs).where(and(
+    const queued = await db
+      .select({ id: whatsappProductExtractionJobs.messageId })
+      .from(whatsappProductExtractionJobs)
+      .where(
+        and(
         eq(whatsappProductExtractionJobs.workspaceId, job.workspaceId),
         inArray(whatsappProductExtractionJobs.messageId, archived),
-      ));
+        ),
+      );
     if (queued.length < archived.length) {
       await updateJob(job, {
-        status: "waiting_association", stage: "association", reasonCode: "WAITING_ASSOCIATION",
-        lastError: "ARCHIVE_REQUIRES_MANUAL_REVIEW", nextRunAt: waitingAssociationNextRunAt(job.createdAt),
+        status: "waiting_association",
+        stage: "association",
+        reasonCode: "WAITING_ASSOCIATION",
+        lastError: "ARCHIVE_REQUIRES_MANUAL_REVIEW",
+        nextRunAt: waitingAssociationNextRunAt(job.createdAt),
         attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       });
       return;
@@ -1634,8 +1400,14 @@ export async function processProductExtractionJob(
       .filter((item) =>
         isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource),
       )
-      .map((item) => group?.transferredIds?.includes(item.id) ? 0 :
-        (item.mediaGroupExpectedCount ?? 0) - (item.mediaGroupId ? group?.excludedAlbumCounts?.[item.mediaGroupId] ?? 0 : 0)),
+      .map((item) =>
+        group?.transferredIds?.includes(item.id)
+          ? 0
+          : (item.mediaGroupExpectedCount ?? 0) -
+            (item.mediaGroupId
+              ? (group?.excludedAlbumCounts?.[item.mediaGroupId] ?? 0)
+              : 0),
+      ),
   );
   // The album's arrival state, kept for the reason code at the end of the run:
   // «complete» is evidence that every declared photo arrived; «sealed_partial»
@@ -1787,7 +1559,7 @@ export async function processProductExtractionJob(
           stage: "media",
           reasonCode: "WAITING_MEDIA",
           lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
-          nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+          nextRunAt: new Date(Date.now() + productMediaWaitIntervalForJob(job)),
           attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
         });
         return;
@@ -1846,7 +1618,7 @@ export async function processProductExtractionJob(
       stage: "media",
       reasonCode: "WAITING_MEDIA",
       lastError: mediaGate.reason,
-      nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+      nextRunAt: new Date(Date.now() + productMediaWaitIntervalForJob(job)),
       // The claim spent an attempt to answer "not yet"; give it back. The quota
       // path already refunds this way, and for the same reason: a job must not
       // exhaust its retries on something that is not its failure. Without it,
@@ -1886,8 +1658,13 @@ export async function processProductExtractionJob(
   }
   // Prefer the merchant's ad when reading a new generation. Leave chronology
   // intact for conflict checks, timestamps and coverage fingerprints.
-  const orderedSources = group?.primaryAdId ? [...sourceMessages].sort((a,b)=>
-    Number(b.id===group.primaryAdId)-Number(a.id===group.primaryAdId)) : sourceMessages;
+  const orderedSources = group?.primaryAdId
+    ? [...sourceMessages].sort(
+        (a, b) =>
+          Number(b.id === group.primaryAdId) -
+          Number(a.id === group.primaryAdId),
+      )
+    : sourceMessages;
   const sources: ProductExtractionSource[] = orderedSources.map((item) => ({
     id: item.id,
     // One group identity for the whole bundle, so the model reads the caption
@@ -2043,17 +1820,34 @@ export async function processProductExtractionJob(
   }
   // A confirmed bundle is already the boundary. Never group independent
   // posts by proximity here, or overwrite a multi-product model answer.
-  if (visionUsed && visionImages.sent === visionImages.used && sources.every((source) => !source.text?.trim()) &&
-      extraction.candidates.length && extraction.candidates.every((c) => c.classification === "not_product")) {
-    const readings = await db.select({ fingerprint: menaWhatsAppImageFingerprints.fingerprint })
-      .from(menaWhatsAppImageFingerprints).where(and(
+  if (
+    visionUsed &&
+    visionImages.sent === visionImages.used &&
+    visionImages.unread === 0 &&
+    sources.every((source) => !source.text?.trim()) &&
+    extraction.candidates.length &&
+    extraction.candidates.every((c) => c.classification === "not_product")
+  ) {
+    const readings = await db
+      .select({ fingerprint: menaWhatsAppImageFingerprints.fingerprint })
+      .from(menaWhatsAppImageFingerprints)
+      .where(
+        and(
         eq(menaWhatsAppImageFingerprints.workspaceId, job.workspaceId),
         inArray(menaWhatsAppImageFingerprints.mediaId, visionImages.mediaIds),
-      ));
+        ),
+      );
     const photos = readings.map((row) =>
       (row.fingerprint as { isProduct?: boolean } | null)?.isProduct === true
-        ? parseStoredWhatsAppImageFingerprint(row.fingerprint) : null);
-    const candidate = photoOnlyReview(extraction.candidates, photos, sourceMessageIds, visionImages.mediaIds.length);
+        ? parseStoredWhatsAppImageFingerprint(row.fingerprint)
+        : null,
+    );
+    const candidate = photoOnlyReview(
+      extraction.candidates,
+      photos,
+      sourceMessageIds,
+      visionImages.mediaIds.length,
+    );
     if (candidate) extraction.candidates = [candidate];
   }
   // The group's answer is kept as the model structured it: one item per product,
@@ -2095,6 +1889,7 @@ export async function processProductExtractionJob(
           used: visionImages.used,
           folded: foldedStoredImages,
           pending: visionImages.pending,
+          unread: visionImages.unread,
         })
       : mediaGate.outcome === "ready" && mediaGate.failedMediaSkipped.length > 0
         ? "lost"
@@ -2131,13 +1926,11 @@ export async function processProductExtractionJob(
                 ? "RECORDED_ALBUM_COMPLETE"
                 : "RECORDED";
 
-  const senderRole: SenderRole = sourceMessages.some(
-    (message) => message.fromMe,
-  )
-    ? "merchant"
-    : sourceMessages.some((message) => message.senderId)
-      ? "customer"
-      : "unknown";
+  const senderRole: SenderRole = classifySenderRole({
+    fromMe: sourceMessages.some((message) => message.fromMe),
+    senderId:
+      sourceMessages.find((message) => message.senderId)?.senderId ?? null,
+  });
   const persisted = await db.transaction(async (transaction) => {
     await transaction.execute(sql`
       SELECT pg_advisory_xact_lock(
@@ -2338,6 +2131,10 @@ export async function processProductExtractionJob(
         sku: products.sku,
         aliases: products.aliases,
         normalizedName: products.normalizedName,
+        category: products.category,
+        supplierId: products.supplierId,
+        price: products.price,
+        currency: products.currency,
       })
       .from(products)
       .where(eq(products.workspaceId, job.workspaceId));
@@ -2364,10 +2161,34 @@ export async function processProductExtractionJob(
         ? normalizedProductName(candidate.data.name)
         : "";
       const sku = candidate.data.sku?.toUpperCase() ?? null;
+      const candidateSourceMessages = sourceMessages.filter((message) =>
+        candidate.sourceMessageIds.includes(message.id),
+      );
+      const primaryOfferSender =
+        candidate.classification === "product"
+          ? selectPrimaryProductOfferSender(candidateSourceMessages)
+          : null;
+      const resolvedSupplier = primaryOfferSender
+        ? await resolveOrCreateProductSupplier(transaction, {
+            ownerId: job.ownerId,
+            workspaceId: job.workspaceId,
+            instanceName: primaryOfferSender.instanceName,
+            groupId: primaryOfferSender.groupId,
+            senderId: primaryOfferSender.senderId,
+            senderName: primaryOfferSender.senderName,
+            seenAt: primaryOfferSender.seenAt,
+            productMessageCount: primaryOfferSender.productMessageCount,
+          })
+        : null;
+      const supplierId = resolvedSupplier?.supplierId ?? null;
       const match = matchProductCandidate({
         name: candidate.data.name,
         sku: candidate.data.sku,
         aliases: candidate.data.aliases,
+        category: candidate.data.category,
+        supplierId,
+        price: candidate.data.price,
+        currency: candidate.data.currency,
         products: existingProducts,
       });
       const hasGeneratedSku =
@@ -2382,10 +2203,16 @@ export async function processProductExtractionJob(
         vision: visionUsed,
         generatedSku: hasGeneratedSku,
       });
+      const calibratedComplete = isCalibratedCompleteExtraction({
+        data: candidate.data,
+        evidence: candidate.evidence,
+        modelConfidence: candidate.confidence,
+        serverConfidence: computedConfidence,
+      });
       const draftCandidate = {
         classification: candidate.classification,
         data: candidate.data,
-        complete: isCompleteProductExtraction(candidate),
+        complete: calibratedComplete,
         seenNames,
         seenSkus,
         manualReviewRequired:
@@ -2437,10 +2264,13 @@ export async function processProductExtractionJob(
           id: productId,
           ownerId: job.ownerId,
           workspaceId: job.workspaceId,
-          ...extractionProductInput(candidate),
+          ...extractionProductInput(candidate, supplierId),
           sku:
             candidate.data.sku ??
-            generatedProductSku(candidate.sourceMessageIds),
+            generatedProductSku(
+              candidate.sourceMessageIds,
+              `${candidate.data.name ?? ""}|${candidate.data.price ?? ""}`,
+            ),
           normalizedName: name || null,
           sourceTrust: senderRole,
           lastExtractionSuggestionId: suggestionId,
@@ -2457,6 +2287,10 @@ export async function processProductExtractionJob(
           sku: candidate.data.sku ?? null,
           aliases: candidate.data.aliases,
           normalizedName: name || null,
+          category: candidate.data.category ?? null,
+          supplierId,
+          price: candidate.data.price,
+          currency: candidate.data.currency,
         });
       }
       const normalizedMatchScore = normalizeMatchScore(match.score);
@@ -2492,9 +2326,16 @@ export async function processProductExtractionJob(
         rulesetVersion: job.rulesetVersion,
         modelVersion: extraction.model,
         classification: candidate.classification,
+        category: candidate.data.category
+          ? sanitizePostgresText(candidate.data.category)
+          : null,
+        intent: candidate.data.intent ?? "unknown",
+        supplierId,
         extractedData: sanitizeJsonbValue({
           ...candidate.data,
-          ...(sourceMessages.some((m) => !m.senderId) ? { unknownSender: true } : {}),
+          ...(sourceMessages.some((m) => !m.senderId)
+            ? { unknownSender: true }
+            : {}),
           // The parts of the offer that are not a name, a price or a paragraph:
           // each with the quote that proves it, so «12 رأس تدليك» is a fact a
           // publication can use instead of a phrase buried in a description.
@@ -2522,6 +2363,8 @@ export async function processProductExtractionJob(
             used: visionImages.used,
             folded: foldedStoredImages,
             pending: visionImages.pending,
+            unread: visionImages.unread,
+            videoThumbnails: visionImages.videoThumbnails,
           },
           // Which rial came from the country rather than from the message. The
           // review card asks the merchant to confirm it before one-tap approval.
@@ -2562,21 +2405,105 @@ export async function processProductExtractionJob(
           _overall: computedConfidence,
         }),
         aiModel: extraction.model,
+        complete: calibratedComplete,
         status,
         productId,
         updatedAt: new Date(),
       });
+      if (supplierId && candidate.classification === "product") {
+        const observedAt =
+          primaryOfferSender?.seenAt ??
+          candidateSourceMessages.at(-1)?.messageTimestamp ??
+          new Date();
+        const offerDrafts = buildSupplierOfferDrafts({
+          supplierId,
+          suggestionId,
+          observedAt,
+          confidence: candidate.confidence.price ?? null,
+          data: {
+            price: candidate.data.price,
+            currency: candidate.data.currency,
+            rawPriceText: candidate.data.rawPriceText,
+            priceOptions: candidate.data.priceOptions,
+            variants: candidate.data.variants?.map((variant) => ({
+              label: variant.label,
+              price: variant.price,
+              rawPriceText: variant.rawPriceText,
+              evidence: variant.quote,
+            })),
+          },
+        }).filter(
+          (draft) =>
+            draft.price === null ||
+            (draft.currency !== null &&
+              Number.isFinite(Number(draft.price)) &&
+              Number(draft.price) >= 0),
+        );
+        if (offerDrafts.length > 0) {
+          await transaction.insert(menaProductSupplierOffers).values(
+            offerDrafts.map((draft) => ({
+              id: randomUUID(),
+              ownerId: job.ownerId,
+              workspaceId: job.workspaceId,
+              supplierId: draft.supplierId,
+              productId: productId ?? null,
+              suggestionId: draft.suggestionId,
+              label: draft.label,
+              price: draft.price,
+              currency: draft.currency,
+              rawPriceText: draft.rawPriceText
+                ? sanitizePostgresText(draft.rawPriceText)
+                : null,
+              status: draft.status,
+              confidence: draft.confidence,
+              observedAt: draft.observedAt,
+              expiresAt: draft.expiresAt,
+            })),
+          );
+        }
+      }
       // `mena_product_match_candidates.score` is NOT NULL in the schema, so skip
       // inserting a row with an invalid score instead of fabricating `0` or `1`.
-      if (normalizedMatchScore.formatted !== null) {
+      // Every ranked candidate is stored with its signals; the single legacy
+      // `unmatched` row remains only when there was no candidate at all.
+      const matchCandidateRows =
+        match.candidates.length > 0
+          ? match.candidates
+          : [
+              {
+                productId: match.productId ?? productId ?? "unmatched",
+                strategy: match.strategy,
+                score: match.score,
+                reasons: match.reasons,
+                signals: [],
+              },
+            ];
+      for (const matchCandidate of matchCandidateRows) {
+        const candidateScore = normalizeMatchScore(matchCandidate.score);
+        if (candidateScore.formatted === null) {
+          logger.warn(
+            {
+              workspaceId: job.workspaceId,
+              jobId: job.id,
+              suggestionId,
+              productId: matchCandidate.productId,
+              strategy: matchCandidate.strategy,
+              rawScore: String(matchCandidate.score),
+              reason: candidateScore.reason,
+            },
+            "PRODUCT_EXTRACTION_INVALID_MATCH_SCORE",
+          );
+          continue;
+        }
         await transaction.insert(menaProductMatchCandidates).values({
           id: randomUUID(),
           workspaceId: job.workspaceId,
           suggestionId,
-          productId: match.productId ?? productId ?? "unmatched",
-          strategy: match.strategy,
-          score: normalizedMatchScore.formatted,
-          reasons: sanitizeJsonbValue(match.reasons),
+          productId: matchCandidate.productId,
+          strategy: matchCandidate.strategy,
+          score: candidateScore.formatted,
+          reasons: sanitizeJsonbValue(matchCandidate.reasons),
+          signals: sanitizeJsonbValue(matchCandidate.signals ?? []),
         });
       }
       for (const messageId of candidate.sourceMessageIds) {
@@ -2735,7 +2662,8 @@ function getWorkspaceProviderBackoffUntilMs(
 ): number | null {
   const deadline = workspaceProviderBackoffUntil.get(workspaceId);
   if (deadline === undefined || deadline <= nowMs) {
-    if (deadline !== undefined) workspaceProviderBackoffUntil.delete(workspaceId);
+    if (deadline !== undefined)
+      workspaceProviderBackoffUntil.delete(workspaceId);
     return null;
   }
   return deadline;
@@ -2918,7 +2846,9 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
  * worker on a pre-M1 schema claims exactly as before, matching the rolling-
  * deploy posture of the enqueue gate.
  */
-async function whatsappGroupTrustClaimGate(): Promise<ReturnType<typeof sql> | null> {
+async function whatsappGroupTrustClaimGate(): Promise<ReturnType<
+  typeof sql
+> | null> {
   const probe = await db.execute(sql`
     SELECT (to_regclass('mena_whatsapp_group_jids') IS NOT NULL
       AND EXISTS (
@@ -3052,6 +2982,8 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
             workspaceBackoffUntilMs: getWorkspaceProviderBackoffUntilMs(
               job.workspaceId,
             ),
+            // A batch that fails together must not be rescheduled together.
+            random: Math.random,
           });
           if (plan.kind === "provider_backoff") {
             recordWorkspaceProviderBackoff(

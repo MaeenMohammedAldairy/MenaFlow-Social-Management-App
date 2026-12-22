@@ -363,6 +363,7 @@ export const GetSocialConnectionsResponse = zod.object({
   "connectionState": zod.enum(['connected', 'connecting', 'disconnected', 'failed', 'missing', 'unavailable']).optional(),
   "instanceName": zod.string().optional(),
   "phoneNumber": zod.string().optional(),
+  "unlinkedAt": zod.string().datetime({"offset":true}).nullish().describe('WhatsApp. When the connection was last deliberately unlinked (merchant disconnect or provider-confirmed close). Null while linked, and null until the backing column exists — clients must treat null as "unknown", never as a state of its own.'),
   "authorizationStatus": zod.enum(['ready', 'needs_reauthorization']).optional(),
   "authorizationReason": zod.union([zod.enum(['token_expired', 'token_invalid', 'permissions_unverified', 'permissions_missing']),zod.null()]).optional(),
   "missingPermissions": zod.array(zod.string()).optional(),
@@ -376,6 +377,7 @@ export const GetSocialConnectionsResponse = zod.object({
   "connectionState": zod.enum(['connected', 'connecting', 'disconnected', 'failed', 'missing', 'unavailable']).optional(),
   "instanceName": zod.string().optional(),
   "phoneNumber": zod.string().optional(),
+  "unlinkedAt": zod.string().datetime({"offset":true}).nullish().describe('WhatsApp. When the connection was last deliberately unlinked (merchant disconnect or provider-confirmed close). Null while linked, and null until the backing column exists — clients must treat null as "unknown", never as a state of its own.'),
   "authorizationStatus": zod.enum(['ready', 'needs_reauthorization']).optional(),
   "authorizationReason": zod.union([zod.enum(['token_expired', 'token_invalid', 'permissions_unverified', 'permissions_missing']),zod.null()]).optional(),
   "missingPermissions": zod.array(zod.string()).optional(),
@@ -389,12 +391,43 @@ export const GetSocialConnectionsResponse = zod.object({
   "connectionState": zod.enum(['connected', 'connecting', 'disconnected', 'failed', 'missing', 'unavailable']).optional(),
   "instanceName": zod.string().optional(),
   "phoneNumber": zod.string().optional(),
+  "unlinkedAt": zod.string().datetime({"offset":true}).nullish().describe('WhatsApp. When the connection was last deliberately unlinked (merchant disconnect or provider-confirmed close). Null while linked, and null until the backing column exists — clients must treat null as "unknown", never as a state of its own.'),
   "authorizationStatus": zod.enum(['ready', 'needs_reauthorization']).optional(),
   "authorizationReason": zod.union([zod.enum(['token_expired', 'token_invalid', 'permissions_unverified', 'permissions_missing']),zod.null()]).optional(),
   "missingPermissions": zod.array(zod.string()).optional(),
   "accessTokenExpiresAt": zod.union([zod.string().datetime({"offset":true}),zod.null()]).optional()
 }),zod.null()]).optional()
 })
+
+
+/**
+ * @summary WhatsApp pipeline stage counts for the workspace (funnel strip)
+ */
+export const getSocialWhatsappPipelineSummaryResponseMessagesReceivedMin = 0;
+
+export const getSocialWhatsappPipelineSummaryResponseMediaStoredMin = 0;
+
+export const getSocialWhatsappPipelineSummaryResponseMediaFailedMin = 0;
+
+export const getSocialWhatsappPipelineSummaryResponsePendingLinksMin = 0;
+
+export const getSocialWhatsappPipelineSummaryResponseSuggestionsAwaitingReviewMin = 0;
+
+export const getSocialWhatsappPipelineSummaryResponseDraftsCreatedMin = 0;
+
+export const getSocialWhatsappPipelineSummaryResponseExtractionJobsOpenMin = 0;
+
+
+
+export const GetSocialWhatsappPipelineSummaryResponse = zod.object({
+  "messagesReceived": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMessagesReceivedMin).describe('Messages stored from the connected WhatsApp account.'),
+  "mediaStored": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMediaStoredMin).describe('Media items downloaded and stored.'),
+  "mediaFailed": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseMediaFailedMin).describe('Media items whose download settled as failed.'),
+  "pendingLinks": zod.number().int().min(getSocialWhatsappPipelineSummaryResponsePendingLinksMin).describe('Suggested message links awaiting the merchant\'s review.'),
+  "suggestionsAwaitingReview": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseSuggestionsAwaitingReviewMin).describe('Product extraction suggestions in review (incl. possible duplicates).'),
+  "draftsCreated": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseDraftsCreatedMin).describe('Suggestions already turned into catalog drafts.'),
+  "extractionJobsOpen": zod.number().int().min(getSocialWhatsappPipelineSummaryResponseExtractionJobsOpenMin).describe('Extraction jobs not yet in a terminal state.')
+}).describe('Stage counts of the WhatsApp intake pipeline for one workspace, rendered as the funnel strip on the sources screen so a stalled stage is visible without opening each tool.')
 
 
 /**
@@ -751,7 +784,9 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "stored": zod.number().int().optional(),
   "used": zod.number().int().optional(),
   "folded": zod.number().int().optional(),
-  "pending": zod.number().int().optional()
+  "pending": zod.number().int().optional(),
+  "unread": zod.number().int().optional().describe('Stored images or used video thumbnails that were not represented in the model call.'),
+  "videoThumbnails": zod.number().int().optional().describe('Stored video thumbnails represented in the model call.')
 }).optional().describe('What happened to the group\'s photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading.'),
   "createdProductIds": zod.array(zod.string().uuid()).optional().describe('Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product.')
 }).passthrough().describe('The extracted values, plus the extraction\'s own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.'),
@@ -761,7 +796,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).optional(),
   "missingFieldMessages": zod.array(zod.string()).optional(),
   "reviewReasons": zod.array(zod.object({
-  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'variant_unverified', 'missing_currency', 'currency_from_country', 'missing_availability', 'vision_unverified', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku']),
+  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'variant_unverified', 'missing_currency', 'currency_from_country', 'missing_availability', 'vision_unverified', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku', 'missing_category']),
   "message": zod.string().describe('The sentence to show, written by the server.'),
   "field": zod.string().nullable().describe('Which answer the reason asks for, or null when there is nothing to fill.'),
   "blocking": zod.boolean().describe('True while a draft cannot be created with one tap until this is answered.')
@@ -771,6 +806,70 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "aiModel": zod.string().describe('Model that produced the suggestion. A `+vision` suffix means the values were read from the message images rather than from its text, and the suggestion always needs a human review.'),
   "status": zod.enum(['review', 'draft_created', 'possible_duplicate', 'dismissed', 'superseded', 'update_proposed', 'accepted_update', 'rejected_update']),
   "productId": zod.string().uuid().nullish(),
+  "category": zod.string().nullish().describe('Grounded category read from the source messages, when one was quoted.'),
+  "intent": zod.enum(['offer', 'inquiry', 'complaint', 'chat', 'unknown']).optional().describe('Deterministic intent derived alongside the extraction.'),
+  "supplierId": zod.string().nullish().describe('Workspace supplier resolved from the primary message sender, when known.'),
+  "complete": zod.boolean().optional().describe('Whether the extraction met the calibrated completeness licence when stored or last reviewed.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).optional().describe('Summary of the supplier resolved for this suggestion, when known.'),
+  "matchCandidates": zod.array(zod.object({
+  "id": zod.string(),
+  "workspaceId": zod.string(),
+  "suggestionId": zod.string().uuid(),
+  "productId": zod.string().describe('Catalog product id, or `unmatched` on the no-candidate row.'),
+  "strategy": zod.string(),
+  "score": zod.string().describe('Decimal as a string, 0-1.'),
+  "reasons": zod.array(zod.string()),
+  "signals": zod.array(zod.enum(['exact_sku', 'exact_name', 'alias_match', 'category_match', 'supplier_match', 'price_match', 'fuzzy_match'])),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "product": zod.union([zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "sku": zod.string().nullable(),
+  "status": zod.enum(['draft', 'active', 'archived']),
+  "description": zod.string(),
+  "price": zod.string().nullable(),
+  "currency": zod.string().nullable(),
+  "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
+  "category": zod.string().nullable(),
+  "supplierId": zod.string().nullable()
+}).describe('A trimmed catalog product attached to a ranked match candidate.'),zod.null()])
+}).describe('One ranked candidate the server considered for a suggestion. Identity signals create a candidate; supporting signals such as category, supplier, and price only raise its score. The `unmatched` row is the explicit no-candidate outcome.')).optional().describe('Every ranked match candidate considered for this suggestion, strongest first.'),
+  "supplierOffers": zod.array(zod.object({
+  "id": zod.string(),
+  "ownerId": zod.string(),
+  "workspaceId": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "effectiveStatus": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true}),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()])
+}).describe('One observed supplier offer. `effectiveStatus` is computed by the server at read time, so an active offer past its expiry reads as expired without a background sweep having to rewrite the row.')).optional().describe('Supplier offers observed for this suggestion or its created products.'),
   "possibleDuplicateProducts": zod.array(zod.object({
   "id": zod.string(),
   "name": zod.string(),
@@ -882,6 +981,10 @@ export const CreateProductExtractionDraftParams = zod.object({
   "suggestionId": zod.coerce.string().regex(createProductExtractionDraftPathSuggestionIdRegExp).describe('Identifier of the extraction suggestion')
 })
 
+export const createProductExtractionDraftBodyProductOneCategoryMax = 120;
+
+export const createProductExtractionDraftBodyProductOneSupplierIdMax = 120;
+
 export const createProductExtractionDraftBodyProductOneVerifyDefault = false;
 export const createProductExtractionDraftBodyVariantsMax = 20;
 
@@ -896,6 +999,12 @@ export const CreateProductExtractionDraftBody = zod.object({
   "price": zod.string().nullish(),
   "currency": zod.string().nullish(),
   "costPrice": zod.string().nullish().describe('Unit cost, decimal string. Null clears it. Refused when there is no price, because a cost with nothing to subtract it from can never produce a margin.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencyNorth`.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencySouth`.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
+  "category": zod.string().max(createProductExtractionDraftBodyProductOneCategoryMax).nullish().describe('Product category. Omit to leave it unchanged; null or blank clears it.'),
+  "supplierId": zod.string().max(createProductExtractionDraftBodyProductOneSupplierIdMax).nullish().describe('Workspace supplier id. Omit to leave it unchanged; null or blank clears it.'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "status": zod.enum(['draft', 'active', 'archived']),
   "mediaUrls": zod.array(zod.string()),
@@ -924,6 +1033,9 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -933,6 +1045,10 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -968,7 +1084,30 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
   "products": zod.array(zod.object({
   "id": zod.string(),
@@ -977,6 +1116,9 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -986,6 +1128,10 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -1021,7 +1167,30 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.')).describe('Every product this request created, in creation order. `product` is the first of them, so a client that creates one size can read either.')
 })
 
@@ -2396,6 +2565,9 @@ export const ListCatalogProductsResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -2405,6 +2577,10 @@ export const ListCatalogProductsResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -2440,7 +2616,30 @@ export const ListCatalogProductsResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'))
 })
 
@@ -2449,6 +2648,10 @@ export const ListCatalogProductsResponse = zod.object({
  * Creates the product, records an opening-balance movement if it starts with stock, and optionally links a Meta post that is already live. Sending `importedMetaPost` for a post that was published through MenaFlow reuses that post instead of creating a second one.
  * @summary Add a product to the catalog
  */
+export const createCatalogProductBodyOneCategoryMax = 120;
+
+export const createCatalogProductBodyOneSupplierIdMax = 120;
+
 export const createCatalogProductBodyOneVerifyDefault = false;
 export const createCatalogProductBodyTwoImportedMetaPostOneIdMax = 500;
 
@@ -2466,6 +2669,12 @@ export const CreateCatalogProductBody = zod.object({
   "price": zod.string().nullish(),
   "currency": zod.string().nullish(),
   "costPrice": zod.string().nullish().describe('Unit cost, decimal string. Null clears it. Refused when there is no price, because a cost with nothing to subtract it from can never produce a margin.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencyNorth`.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencySouth`.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
+  "category": zod.string().max(createCatalogProductBodyOneCategoryMax).nullish().describe('Product category. Omit to leave it unchanged; null or blank clears it.'),
+  "supplierId": zod.string().max(createCatalogProductBodyOneSupplierIdMax).nullish().describe('Workspace supplier id. Omit to leave it unchanged; null or blank clears it.'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "status": zod.enum(['draft', 'active', 'archived']),
   "mediaUrls": zod.array(zod.string()),
@@ -2498,6 +2707,9 @@ export const CreateCatalogProductResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -2507,6 +2719,10 @@ export const CreateCatalogProductResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -2542,7 +2758,30 @@ export const CreateCatalogProductResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
   "postIds": zod.array(zod.string())
 }).describe('The product as the server stored it, with the posts it is linked to.')
@@ -2627,6 +2866,28 @@ export const ExtractScannedPostProductResponse = zod.object({
 
 
 /**
+ * Stores the merchant's preferred price label on the workspace supplier row, so every product and future offer from that supplier resolves the same price. A null or blank label clears the preference.
+ * @summary Remember which supplier price label the catalog should prefer
+ */
+export const SetSupplierPreferredPriceLabelParams = zod.object({
+  "supplierId": zod.coerce.string()
+})
+
+export const setSupplierPreferredPriceLabelBodyPreferredPriceLabelMax = 120;
+
+
+
+export const SetSupplierPreferredPriceLabelBody = zod.object({
+  "preferredPriceLabel": zod.string().max(setSupplierPreferredPriceLabelBodyPreferredPriceLabelMax).nullish().describe('Null or blank clears the stored preference.')
+})
+
+export const SetSupplierPreferredPriceLabelResponse = zod.object({
+  "supplierId": zod.string(),
+  "preferredPriceLabel": zod.string().nullable()
+})
+
+
+/**
  * Explicitly verifies the product's current facts so auto-replies, order intake, and Meta publishing may treat them as merchant-reviewed.
  * @summary Mark a product's facts as reviewed and active
  */
@@ -2646,6 +2907,9 @@ export const VerifyCatalogProductResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -2655,6 +2919,10 @@ export const VerifyCatalogProductResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -2690,7 +2958,30 @@ export const VerifyCatalogProductResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
   "postIds": zod.array(zod.string())
 }).describe('The product as the server stored it, with the posts it is linked to.')
@@ -2716,6 +3007,9 @@ export const ImportPostAsProductResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -2725,6 +3019,10 @@ export const ImportPostAsProductResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -2760,7 +3058,30 @@ export const ImportPostAsProductResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
   "postIds": zod.array(zod.string())
 }).describe('The product as the server stored it, with the posts it is linked to.')
@@ -2851,6 +3172,9 @@ export const GetCatalogProductResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -2860,6 +3184,10 @@ export const GetCatalogProductResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -2895,7 +3223,30 @@ export const GetCatalogProductResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.')
 }).describe('One product with the publication history the list also carries. Same item shape as the catalog list, so a detail screen can seed itself from a cached list entry and replace it with this without knowing two types.')
 
@@ -2908,6 +3259,10 @@ export const UpdateCatalogProductParams = zod.object({
   "id": zod.coerce.string().describe('Identifier of the product')
 })
 
+export const updateCatalogProductBodyCategoryMax = 120;
+
+export const updateCatalogProductBodySupplierIdMax = 120;
+
 export const updateCatalogProductBodyVerifyDefault = false;
 
 export const UpdateCatalogProductBody = zod.object({
@@ -2918,6 +3273,12 @@ export const UpdateCatalogProductBody = zod.object({
   "price": zod.string().nullish(),
   "currency": zod.string().nullish(),
   "costPrice": zod.string().nullish().describe('Unit cost, decimal string. Null clears it. Refused when there is no price, because a cost with nothing to subtract it from can never produce a margin.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencyNorth`.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencySouth`.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
+  "category": zod.string().max(updateCatalogProductBodyCategoryMax).nullish().describe('Product category. Omit to leave it unchanged; null or blank clears it.'),
+  "supplierId": zod.string().max(updateCatalogProductBodySupplierIdMax).nullish().describe('Workspace supplier id. Omit to leave it unchanged; null or blank clears it.'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "status": zod.enum(['draft', 'active', 'archived']),
   "mediaUrls": zod.array(zod.string()),
@@ -2940,6 +3301,9 @@ export const UpdateCatalogProductResponse = zod.object({
   "sku": zod.string().nullable(),
   "name": zod.string(),
   "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "category": zod.string().nullable().describe('Merchant-facing product category, when one was extracted or entered.'),
+  "supplierId": zod.string().nullable().describe('Workspace supplier this product is stocked from, when known.'),
+  "preferredOfferId": zod.string().nullable().describe('Supplier offer this product\'s price came from, when linked.'),
   "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
   "lastExtractionSuggestionId": zod.string().nullable(),
   "updatedBy": zod.string().nullable(),
@@ -2949,6 +3313,10 @@ export const UpdateCatalogProductResponse = zod.object({
   "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "currency": zod.string().nullable(),
   "costPrice": zod.string().nullable().describe('Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.'),
+  "priceNorth": zod.string().nullish().describe('Native الشمال price as a decimal string; null when not set.'),
+  "currencyNorth": zod.string().nullish().describe('Currency of `priceNorth` (ISO 4217 alpha-3).'),
+  "priceSouth": zod.string().nullish().describe('Native الجنوب/عدن price as a decimal string; null when not set.'),
+  "currencySouth": zod.string().nullish().describe('Currency of `priceSouth` (ISO 4217 alpha-3).'),
   "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
   "inventoryTracked": zod.boolean(),
   "stockOnHand": zod.number().int(),
@@ -2984,7 +3352,30 @@ export const UpdateCatalogProductResponse = zod.object({
   "permalink": zod.string().nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
-}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.'),
+  "supplier": zod.union([zod.object({
+  "id": zod.string(),
+  "displayName": zod.string().nullable(),
+  "preferredPriceLabel": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant\'s server-side answer to which of this supplier\'s prices the catalog should show.'),zod.null()]).describe('Resolved supplier summary for this product, when known.'),
+  "preferredOffer": zod.union([zod.object({
+  "id": zod.string(),
+  "supplierId": zod.string(),
+  "productId": zod.string().nullable(),
+  "suggestionId": zod.string().nullable(),
+  "label": zod.string().nullable(),
+  "price": zod.string().nullable().describe('Decimal as a string.'),
+  "currency": zod.string().nullable(),
+  "rawPriceText": zod.string().nullable(),
+  "status": zod.enum(['active', 'superseded', 'expired']),
+  "confidence": zod.string().nullable().describe('Decimal as a string, 0-1.'),
+  "observedAt": zod.string().datetime({"offset":true}),
+  "expiresAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('The supplier offer a product currently prefers, with its observed price and provenance.'),zod.null()]).describe('The supplier offer attached to this product, when one is linked.')
 }).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
   "postIds": zod.array(zod.string())
 }).describe('The product as the server stored it, with the posts it is linked to.')
@@ -3159,6 +3550,32 @@ export const ProposeProductUpdateResponse = zod.object({
 
 
 /**
+ * One-tap fill-only merge: writes fields the product does not have yet (empty description/category/price/availability, new aliases) and appends the suggestion's source media. Never overwrites an existing merchant value — corrections belong in the proposal flow. The suggestion closes as accepted_update with the merge in its evidence.
+ * @summary Merge a duplicate suggestion into its matching catalog product
+ */
+export const mergeProductExtractionPathSuggestionIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const MergeProductExtractionParams = zod.object({
+  "suggestionId": zod.coerce.string().regex(mergeProductExtractionPathSuggestionIdRegExp).describe('Identifier of the extraction suggestion')
+})
+
+export const MergeProductExtractionBody = zod.object({
+  "productId": zod.string().optional().describe('Defaults to the suggestion\'s own match. Send it when the merchant picked a different product than the one the matcher chose.')
+})
+
+export const mergeProductExtractionResponseMediaAttachedMin = 0;
+
+
+
+export const MergeProductExtractionResponse = zod.object({
+  "productId": zod.string(),
+  "mergedFields": zod.array(zod.string()).describe('Fields the merge filled on the product (fill-only; nothing overwritten).'),
+  "mediaAttached": zod.number().int().min(mergeProductExtractionResponseMediaAttachedMin).describe('Source media items newly attached to the product.')
+})
+
+
+/**
  * How many messages were read, how many became products, and how many proposed updates were accepted. The window is fixed at seven days: this is a health glance for the review screen, not reporting.
  * @summary Extraction counters for the last seven days
  */
@@ -3176,6 +3593,26 @@ export const GetProductExtractionMetricsResponse = zod.object({
   "extractionFailed": zod.number().int(),
   "reprocessed": zod.number().int(),
   "proposalsAccepted": zod.number().int(),
+  "merges": zod.number().int().optional().describe('Suggestions folded into a matched product by the one-tap merge.'),
+  "links": zod.array(zod.object({
+  "status": zod.string(),
+  "total": zod.number().int()
+})).optional().describe('Link candidates updated in the window, by status.'),
+  "pendingLinksNow": zod.number().int().optional().describe('Link candidates still awaiting review right now.'),
+  "providers": zod.object({
+  "openai": zod.object({
+  "coolingDown": zod.boolean(),
+  "remainingMs": zod.number().int().describe('Milliseconds until the provider is attempted again.'),
+  "lastReason": zod.string().nullable().describe('Last failure reason recorded for this provider.'),
+  "failureStreak": zod.number().int().describe('Consecutive throttle failures driving the circuit breaker.')
+}).optional().describe('Live throttle state of one AI provider. Cooldowns are kept per provider (strict plan Phase 6): one provider cooling down never pauses the other, and a failure streak on it escalates only its own window.'),
+  "gemini": zod.object({
+  "coolingDown": zod.boolean(),
+  "remainingMs": zod.number().int().describe('Milliseconds until the provider is attempted again.'),
+  "lastReason": zod.string().nullable().describe('Last failure reason recorded for this provider.'),
+  "failureStreak": zod.number().int().describe('Consecutive throttle failures driving the circuit breaker.')
+}).optional().describe('Live throttle state of one AI provider. Cooldowns are kept per provider (strict plan Phase 6): one provider cooling down never pauses the other, and a failure streak on it escalates only its own window.')
+}).optional().describe('Per-provider AI throttle state right now, so an operator can see that a cooling provider has isolated to itself while its fallback keeps answering.'),
   "conversionRate": zod.number().describe('Products activated over product suggestions read, 0-1.'),
   "failureReasons": zod.array(zod.object({
   "reasonCode": zod.string().nullish(),
@@ -3458,6 +3895,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "messageType": zod.string(),
   "textBody": zod.string().nullish(),
   "caption": zod.string().nullish(),
+  "contentKey": zod.string().nullish().describe('Content identity of this message, derived server-side from its stored-image fingerprints and normalized text. Messages sharing a key are re-posts of one offer and are grouped together by the client. Null when the message has no strong identity (no stored images and fewer than three normalized words).'),
   "mediaAvailable": zod.boolean(),
   "mediaGroupId": zod.string().nullish(),
   "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
@@ -3481,6 +3919,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "sizeBytes": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemContentBundleMediaItemSizeBytesMin).nullish(),
   "downloadStatus": zod.string().nullish(),
   "failureReason": zod.string().nullish(),
+  "sha256": zod.string().nullish().describe('Content fingerprint of the stored object. Lets the client recognize re-posted photos across albums. Null until the download pipeline has hashed the object.'),
   "accessError": zod.string().nullish(),
   "url": zod.string().nullish(),
   "thumbnailUrl": zod.string().nullish(),
@@ -3508,6 +3947,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "sizeBytes": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaItemSizeBytesMin).nullish(),
   "downloadStatus": zod.string().nullish(),
   "failureReason": zod.string().nullish(),
+  "sha256": zod.string().nullish().describe('Content fingerprint of the stored object. Lets the client recognize re-posted photos across albums. Null until the download pipeline has hashed the object.'),
   "accessError": zod.string().nullish(),
   "url": zod.string().nullish(),
   "thumbnailUrl": zod.string().nullish(),
@@ -3548,6 +3988,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "messageType": zod.string(),
   "textBody": zod.string().nullish(),
   "caption": zod.string().nullish(),
+  "contentKey": zod.string().nullish().describe('Content identity of this message, derived server-side from its stored-image fingerprints and normalized text. Messages sharing a key are re-posts of one offer and are grouped together by the client. Null when the message has no strong identity (no stored images and fewer than three normalized words).'),
   "mediaAvailable": zod.boolean(),
   "mediaGroupId": zod.string().nullish(),
   "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
@@ -3571,6 +4012,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "sizeBytes": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemContentBundleMediaItemSizeBytesMin).nullish(),
   "downloadStatus": zod.string().nullish(),
   "failureReason": zod.string().nullish(),
+  "sha256": zod.string().nullish().describe('Content fingerprint of the stored object. Lets the client recognize re-posted photos across albums. Null until the download pipeline has hashed the object.'),
   "accessError": zod.string().nullish(),
   "url": zod.string().nullish(),
   "thumbnailUrl": zod.string().nullish(),
@@ -3598,6 +4040,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "sizeBytes": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemMediaItemSizeBytesMin).nullish(),
   "downloadStatus": zod.string().nullish(),
   "failureReason": zod.string().nullish(),
+  "sha256": zod.string().nullish().describe('Content fingerprint of the stored object. Lets the client recognize re-posted photos across albums. Null until the download pipeline has hashed the object.'),
   "accessError": zod.string().nullish(),
   "url": zod.string().nullish(),
   "thumbnailUrl": zod.string().nullish(),

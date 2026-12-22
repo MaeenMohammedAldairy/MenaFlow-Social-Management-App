@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { logger } from "./logger.ts";
 import { asRecord as record } from "./value-utils.ts";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -131,6 +132,18 @@ export async function evolutionRequest(
     if (!response.ok) {
       if (response.status === 404) {
         throw new EvolutionApiError(404, "EVOLUTION_INSTANCE_NOT_FOUND");
+      }
+      if (response.status === 401) {
+        // WhatsApp drops Baileys sessions with 401 "logged out" when the
+        // companion browser identity is rejected — most often a
+        // non-standard platform name in the Evolution instance config, which
+        // makes numeric pairing codes fail instantly while QR keeps working.
+        // Surface it distinctly so operators can alert on this log event
+        // instead of debugging it as a user-side code-entry problem.
+        logger.warn(
+          { path, statusCode: response.status },
+          "Evolution API returned 401; instance may be logged out or its browser identity rejected by WhatsApp",
+        );
       }
       // Preserve the upstream status so confirmation/auto-reply queues can
       // distinguish permanent 4xx rejections from retryable 429/5xx failures.

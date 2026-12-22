@@ -195,6 +195,15 @@ test(
         // M1 group trust tri-state (B1a): status lifecycle columns, the
         // transition audit table, and the grandfathering update.
         "20261217120000_whatsapp_group_status_tristate.sql",
+        // Persists the extraction completeness licence as its own column so
+        // review filters do not recompute it from extracted_data.
+        "20261221210000_extraction_suggestion_complete.sql",
+        // Workspace product suppliers, group memberships and supplier offers
+        // (applied live as 20261222002948 after review).
+        "20261222001000_product_suppliers_offers.sql",
+        // Connection lifecycle CHECK on mena_whatsapp_connections.status
+        // (applied live as 20261222012901 after review).
+        "20261222013000_whatsapp_connection_status_check.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

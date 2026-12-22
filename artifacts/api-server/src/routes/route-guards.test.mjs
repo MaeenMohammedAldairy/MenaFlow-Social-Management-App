@@ -348,6 +348,14 @@ const EXEMPT = new Map([
   ["routes/owner.ts GET /workers", "owner console token"],
   ["routes/owner.ts GET /workspaces", "owner console token"],
   ["routes/owner.ts GET /workspaces/:id", "owner console token"],
+  [
+    "routes/owner.ts GET /extraction/jobs",
+    "owner console token; cross-workspace operational queue read",
+  ],
+  [
+    "routes/owner.ts POST /extraction/jobs/:id/requeue",
+    "owner console token; audited cross-workspace extraction-job requeue",
+  ],
   // The one write on this surface: manual plan activation. The workspace comes
   // from the path because the operator acts on a merchant's workspace on
   // purpose — that is the console's job — and the change is recorded in
@@ -425,6 +433,10 @@ const SANCTIONED_WRITERS = new Set([
   // owner's Clerk id) and recorded in mena_operator_audit_events with the
   // previous row values. It is the sanctioned way to change a plan by hand.
   "routes/owner.ts POST /workspaces/:id/subscription",
+  // Privileged operator write behind the same console credential. The job is
+  // locked, a processing job is refused, and the reset plus its audit row
+  // commit in one transaction.
+  "routes/owner.ts POST /extraction/jobs/:id/requeue",
 ]);
 
 const registrations = collectRegistrations();

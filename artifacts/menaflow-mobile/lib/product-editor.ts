@@ -62,6 +62,14 @@ export type ProductDraftValues = {
   price: string | null;
   currency: string | null;
   costPrice?: string | null;
+  // Native north/south prices (strict plan Phase 5), same absent/null
+  // convention as costPrice.
+  priceNorth?: string | null;
+  currencyNorth?: string | null;
+  priceSouth?: string | null;
+  currencySouth?: string | null;
+  category?: string | null;
+  supplierId?: string | null;
   availability: ProductAvailabilityValue;
   status: ProductStatusValue;
   mediaUrls: string[];
@@ -96,6 +104,10 @@ export type ProductEditField =
   | "price"
   | "currency"
   | "costPrice"
+  | "priceNorth"
+  | "currencyNorth"
+  | "priceSouth"
+  | "currencySouth"
   | "availability"
   | "description"
   | "sku"
@@ -367,6 +379,30 @@ export function diffProductDraft(
     afterCost ?? "غير محدد",
   );
 
+  // Regional prices diff like the main price: a change is a fact change.
+  const regionalPair = (
+    field: "priceNorth" | "priceSouth",
+    currencyField: "currencyNorth" | "currencySouth",
+    label: string,
+  ) => {
+    const beforeAmount = comparableAmount(baseline[field]);
+    const afterAmount = comparableAmount(draft[field]);
+    const beforeCurr = baseline[currencyField]?.trim() || null;
+    const afterCurr = draft[currencyField]?.trim() || null;
+    push(
+      field,
+      label,
+      beforeAmount !== afterAmount || beforeCurr !== afterCurr,
+      beforeAmount
+        ? `${beforeAmount} ${beforeCurr ?? ""}`.trim()
+        : "غير محدد",
+      afterAmount ? `${afterAmount} ${afterCurr ?? ""}`.trim() : "غير محدد",
+      true,
+    );
+  };
+  regionalPair("priceNorth", "currencyNorth", "سعر الشمال");
+  regionalPair("priceSouth", "currencySouth", "سعر الجنوب");
+
   const beforeAvailability = effectiveDraftAvailability(
     baseline,
     beforeReserved,
@@ -563,6 +599,42 @@ export function productDraftIssues(
       message: "أدخل تكلفة صحيحة موجبة أو صفرًا، بحد أقصى خانتين عشريتين.",
     });
   }
+  // Regional prices travel as pairs, like price+currency: an amount without
+  // its currency (or the reverse) is refused here instead of failing the save.
+  const regional = (
+    amount: string | null | undefined,
+    currency: string | null | undefined,
+    amountField: "priceNorth" | "priceSouth",
+    currencyField: "currencyNorth" | "currencySouth",
+    label: string,
+  ) => {
+    const parsed = amount?.trim() ? normalizeMoneyForSave(amount) : null;
+    if (parsed !== null && !isValidMoneyAmount(parsed)) {
+      issues.push({
+        field: amountField,
+        message: `أدخل ${label} صحيحًا موجبًا أو صفرًا، بحد أقصى خانتين عشريتين.`,
+      });
+    } else if (parsed !== null && !currency?.trim()) {
+      issues.push({
+        field: currencyField,
+        message: `اختر عملة ${label}، أو احذف ${label} إذا أردت حفظ المسودة بدونه.`,
+      });
+    }
+  };
+  regional(
+    draft.priceNorth,
+    draft.currencyNorth,
+    "priceNorth",
+    "currencyNorth",
+    "سعر الشمال",
+  );
+  regional(
+    draft.priceSouth,
+    draft.currencySouth,
+    "priceSouth",
+    "currencySouth",
+    "سعر الجنوب",
+  );
   if (draft.mediaUrls.length > PRODUCT_MEDIA_LIMIT) {
     issues.push({
       field: "media",
@@ -664,6 +736,25 @@ export function draftReadiness(
     blockers.push({ field: "media", label: "صورة أو فيديو واحد على الأقل" });
   }
   const advisory = draft.description.trim() ? [] : ["وصف المنتج"];
+  // A unit cost above the selling price is almost always a typo (an extra
+  // zero), and the save used to succeed in silence while the margin panel
+  // read the stored values. Warn live, without blocking a deliberate
+  // below-cost clearance save.
+  const readinessPrice = draft.price?.trim()
+    ? normalizeMoneyForSave(draft.price)
+    : null;
+  const readinessCost = draft.costPrice?.trim()
+    ? normalizeMoneyForSave(draft.costPrice)
+    : null;
+  if (
+    readinessPrice !== null &&
+    readinessCost !== null &&
+    isValidMoneyAmount(readinessPrice) &&
+    isValidMoneyAmount(readinessCost) &&
+    Number(readinessCost) > Number(readinessPrice)
+  ) {
+    advisory.push("تكلفة الوحدة أعلى من سعر البيع");
+  }
   const changedFacts = changedDraftFacts(
     options.baseline
       ? {
@@ -936,7 +1027,9 @@ export function applyExtractionCardAnswers(
     // Never carry a different option’s currency onto an unlabeled amount.
     ...(options.overridePrice !== undefined && options.currency === ""
       ? { currency: "" }
-      : options.currency?.trim() ? { currency: options.currency.trim() } : {}),
+      : options.currency?.trim()
+        ? { currency: options.currency.trim() }
+        : {}),
     ...(options.availability ? { availability: options.availability } : {}),
   };
 }

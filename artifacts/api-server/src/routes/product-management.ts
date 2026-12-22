@@ -5,6 +5,7 @@ import { Router } from "express";
 import {
   db,
   menaInventoryMovements,
+  menaProductSuppliers,
   posts,
   productPosts,
   products,
@@ -30,6 +31,7 @@ import {
   resolveVerifiedAt,
 } from "../lib/product-validation.ts";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.ts";
+import { normalizePreferredPriceLabel } from "../lib/product-supplier-policy.ts";
 import {
   buildChangeDiff,
   matchProductCandidate,
@@ -588,6 +590,10 @@ router.put(
         "price",
         "currency",
         "costPrice",
+        "priceNorth",
+        "currencyNorth",
+        "priceSouth",
+        "currencySouth",
         "availability",
         "status",
         "mediaUrls",
@@ -653,6 +659,57 @@ router.put(
     postIds: linkedPosts.map(({ postId }) => postId),
   });
 });
+
+/**
+ * Records the merchant's preferred price label for a supplier ("which of
+ * this supplier's prices should the catalog show?"). The choice is stored on
+ * the supplier row, so every product that supplier feeds — and any future
+ * offer from them — reads the same answer instead of each screen remembering
+ * its own.
+ */
+router.put(
+  "/social/products/suppliers/:supplierId/preferred-price-label",
+  requireWorkspace,
+  requireProductWriter,
+  async (req, res) => {
+    requireOwnerId(req, res);
+    const workspaceId = requestWorkspaceId(req);
+    const supplierId = metaString(req.params.supplierId);
+    if (!supplierId) {
+      res.status(400).json({ error: "معرّف المورّد غير صالح." });
+      return;
+    }
+    const rawLabel = req.body?.preferredPriceLabel;
+    if (typeof rawLabel === "string" && rawLabel.trim().length > 120) {
+      res.status(422).json({
+        error: "نص السعر المفضل يجب ألا يتجاوز 120 حرفًا.",
+        code: "SUPPLIER_PREFERRED_PRICE_LABEL_INVALID",
+      });
+      return;
+    }
+    // Absent/null/blank clears the preference; a non-empty label is stored.
+    const parsed =
+      typeof rawLabel === "string" ? normalizePreferredPriceLabel(rawLabel) : null;
+    const [supplier] = await db
+      .update(menaProductSuppliers)
+      .set({ preferredPriceLabel: parsed, updatedAt: new Date() })
+      .where(
+        and(
+          eq(menaProductSuppliers.id, supplierId),
+          eq(menaProductSuppliers.workspaceId, workspaceId),
+        ),
+      )
+      .returning();
+    if (!supplier) {
+      res.status(404).json({ error: "لم يتم العثور على المورّد." });
+      return;
+    }
+    res.json({
+      supplierId: supplier.id,
+      preferredPriceLabel: supplier.preferredPriceLabel,
+    });
+  },
+);
 
 router.post(
   "/social/products/:id/verify",

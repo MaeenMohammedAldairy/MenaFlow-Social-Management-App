@@ -1595,3 +1595,44 @@ test("saved bundle choices survive a reload without changing message timestamps 
   );
   assert.equal(group.messages.length, 2);
 });
+
+test("re-posted content folds into one card anchored on the earliest occurrence", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "repost",
+      textBody: "قاعدة ثلاجة عمودين بسعر 4000 ريال",
+      contentKey: "key-offer",
+      messageTimestamp: "2026-01-03T00:00:00.000Z",
+    }),
+    message({
+      id: "original",
+      textBody: "قاعدة ثلاجة عمودين بسعر 4000 ريال",
+      contentKey: "key-offer",
+      messageTimestamp: "2026-01-01T00:00:00.000Z",
+    }),
+    message({
+      id: "other",
+      textBody: "عرض مختلف تماما اليوم",
+      contentKey: "key-other",
+      messageTimestamp: "2026-01-02T00:00:00.000Z",
+    }),
+  ]);
+  assert.equal(grouped.length, 2);
+  const merged = grouped.find((group) => group.contentKey === "key-offer");
+  assert.equal(merged.occurrenceCount, 2);
+  assert.equal(merged.messages[0].id, "original");
+  assert.equal(merged.occurrences.length, 1);
+  assert.equal(merged.occurrences[0].messageTimestamp, "2026-01-03T00:00:00.000Z");
+  const other = grouped.find((group) => group.contentKey === "key-other");
+  assert.equal(other.occurrenceCount, 1);
+});
+
+test("messages without a content key never fold together", () => {
+  const grouped = groupWhatsAppMessages([
+    message({ id: "a", textBody: "نفس النص", messageTimestamp: "2026-01-01T00:00:00.000Z" }),
+    message({ id: "b", textBody: "نفس النص", messageTimestamp: "2026-01-02T00:00:00.000Z" }),
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].occurrenceCount, 1);
+  assert.equal(grouped[0].contentKey, null);
+});

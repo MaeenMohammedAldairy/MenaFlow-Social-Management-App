@@ -70,6 +70,10 @@ const tableNames = [
   "menaWhatsAppMessages",
   "menaProductExtractionEvents",
   "menaProductMatchCandidates",
+  "menaProductSuppliers",
+  "menaProductSupplierGroupMemberships",
+  "menaProductSupplierOffers",
+  "menaWhatsAppSenders",
   "productExtractionSources",
   "productExtractionSuggestions",
   "products",
@@ -307,7 +311,9 @@ mock.module("./product-vision-extraction.ts", {
     extractProductCandidatesFromImages: async () => null,
     prepareVisionImage: async () => null,
     readStoredVisionMedia: async () => null,
+    readStoredVisionMediaEntry: async () => null,
     selectVisionMedia: () => [],
+    selectVisionMediaEntries: () => [],
   },
 });
 mock.module("./logger.ts", {
@@ -756,6 +762,24 @@ test("worker persists one four-source suggestion for a confirmed bundle", async 
   );
   assert.ok(row.groupKey.startsWith("bundle:"));
   assert.equal(job().reasonCode, "RECORDED");
+  // The same save resolves a workspace supplier from the primary sender,
+  // records its group membership and observed offer, and stores the explicit
+  // unmatched match row when the catalog has no candidate yet.
+  assert.equal(rowsFor("menaProductSuppliers").length, 1);
+  assert.equal(row.supplierId, rowsFor("menaProductSuppliers")[0].id);
+  assert.equal(rowsFor("menaProductSupplierGroupMemberships").length, 1);
+  assert.equal(rowsFor("menaProductSupplierOffers").length, 1);
+  assert.equal(rowsFor("menaProductSupplierOffers")[0].suggestionId, row.id);
+  assert.equal(
+    rowsFor("menaProductSupplierOffers")[0].supplierId,
+    row.supplierId,
+  );
+  assert.deepEqual(
+    rowsFor("menaProductMatchCandidates").map(
+      (candidate) => candidate.productId,
+    ),
+    ["unmatched"],
+  );
 });
 
 test("worker replay of the same job creates no second suggestion", async () => {
@@ -2691,4 +2715,21 @@ test("not_required media never stalls waiting_media and skipped album video coun
   await processProductExtractionJob(job());
   assert.notEqual(job().status, "waiting_media");
   assert.equal(suggestions()[0].extractedData.album_completion, "unknown");
+});
+
+test("album media wait backs off from 1m to 2m to 5m as the wait ages", async () => {
+  const { resolveProductMediaWaitIntervalMs } =
+    await import("./whatsapp-product-extraction.ts");
+  const minute = 60_000;
+  assert.equal(resolveProductMediaWaitIntervalMs(0), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(minute), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(2 * minute - 1), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(2 * minute), 2 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(5 * minute), 2 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(6 * minute), 5 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(60 * minute), 5 * minute);
+  // A job whose clock read wrong still gets the queue-pace interval, never a
+  // negative or infinite wait.
+  assert.equal(resolveProductMediaWaitIntervalMs(-1), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(Number.NaN), minute);
 });

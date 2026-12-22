@@ -478,6 +478,11 @@ export interface WhatsAppMessageMedia {
   downloadStatus?: string | null;
   /** @nullable */
   failureReason?: string | null;
+  /**
+     * Content fingerprint of the stored object. Lets the client recognize re-posted photos across albums. Null until the download pipeline has hashed the object.
+     * @nullable
+     */
+  sha256?: string | null;
   /** @nullable */
   accessError?: string | null;
   /** @nullable */
@@ -640,6 +645,11 @@ export interface WhatsAppMessage {
   textBody?: string | null;
   /** @nullable */
   caption?: string | null;
+  /**
+     * Content identity of this message, derived server-side from its stored-image fingerprints and normalized text. Messages sharing a key are re-posts of one offer and are grouped together by the client. Null when the message has no strong identity (no stored images and fewer than three normalized words).
+     * @nullable
+     */
+  contentKey?: string | null;
   mediaAvailable: boolean;
   /** @nullable */
   mediaGroupId?: string | null;
@@ -759,6 +769,223 @@ export interface ProductPublicationHistory {
   completedAt: string | null;
 }
 
+export type ProductSupplierSummaryRole = typeof ProductSupplierSummaryRole[keyof typeof ProductSupplierSummaryRole];
+
+
+export const ProductSupplierSummaryRole = {
+  supplier: 'supplier',
+  buyer: 'buyer',
+  unknown: 'unknown',
+} as const;
+
+export type ProductSupplierSummaryTrust = typeof ProductSupplierSummaryTrust[keyof typeof ProductSupplierSummaryTrust];
+
+
+export const ProductSupplierSummaryTrust = {
+  trusted: 'trusted',
+  normal: 'normal',
+  muted: 'muted',
+} as const;
+
+/**
+ * A workspace-level supplier identity resolved from WhatsApp senders. `preferredPriceLabel` is the merchant's server-side answer to which of this supplier's prices the catalog should show.
+ */
+export interface ProductSupplierSummary {
+  id: string;
+  /** @nullable */
+  displayName: string | null;
+  /** @nullable */
+  preferredPriceLabel: string | null;
+  role: ProductSupplierSummaryRole;
+  trust: ProductSupplierSummaryTrust;
+  productMessageCount: number;
+  /** @nullable */
+  lastSeenAt: string | null;
+}
+
+export type ProductSupplierOfferSummaryStatus = typeof ProductSupplierOfferSummaryStatus[keyof typeof ProductSupplierOfferSummaryStatus];
+
+
+export const ProductSupplierOfferSummaryStatus = {
+  active: 'active',
+  superseded: 'superseded',
+  expired: 'expired',
+} as const;
+
+/**
+ * The supplier offer a product currently prefers, with its observed price and provenance.
+ */
+export interface ProductSupplierOfferSummary {
+  id: string;
+  supplierId: string;
+  /** @nullable */
+  productId: string | null;
+  /** @nullable */
+  suggestionId: string | null;
+  /** @nullable */
+  label: string | null;
+  /**
+     * Decimal as a string.
+     * @nullable
+     */
+  price: string | null;
+  /** @nullable */
+  currency: string | null;
+  /** @nullable */
+  rawPriceText: string | null;
+  status: ProductSupplierOfferSummaryStatus;
+  /**
+     * Decimal as a string, 0-1.
+     * @nullable
+     */
+  confidence: string | null;
+  observedAt: string;
+  /** @nullable */
+  expiresAt: string | null;
+}
+
+export type ProductSupplierOfferStatus = typeof ProductSupplierOfferStatus[keyof typeof ProductSupplierOfferStatus];
+
+
+export const ProductSupplierOfferStatus = {
+  active: 'active',
+  superseded: 'superseded',
+  expired: 'expired',
+} as const;
+
+export type ProductSupplierOfferEffectiveStatus = typeof ProductSupplierOfferEffectiveStatus[keyof typeof ProductSupplierOfferEffectiveStatus];
+
+
+export const ProductSupplierOfferEffectiveStatus = {
+  active: 'active',
+  superseded: 'superseded',
+  expired: 'expired',
+} as const;
+
+/**
+ * One observed supplier offer. `effectiveStatus` is computed by the server at read time, so an active offer past its expiry reads as expired without a background sweep having to rewrite the row.
+ */
+export interface ProductSupplierOffer {
+  id: string;
+  ownerId: string;
+  workspaceId: string;
+  supplierId: string;
+  /** @nullable */
+  productId: string | null;
+  /** @nullable */
+  suggestionId: string | null;
+  /** @nullable */
+  label: string | null;
+  /**
+     * Decimal as a string.
+     * @nullable
+     */
+  price: string | null;
+  /** @nullable */
+  currency: string | null;
+  /** @nullable */
+  rawPriceText: string | null;
+  status: ProductSupplierOfferStatus;
+  effectiveStatus: ProductSupplierOfferEffectiveStatus;
+  /**
+     * Decimal as a string, 0-1.
+     * @nullable
+     */
+  confidence: string | null;
+  observedAt: string;
+  /** @nullable */
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  supplier: ProductSupplierSummary | null;
+}
+
+export type ProductMatchCandidateProductStatus = typeof ProductMatchCandidateProductStatus[keyof typeof ProductMatchCandidateProductStatus];
+
+
+export const ProductMatchCandidateProductStatus = {
+  draft: 'draft',
+  active: 'active',
+  archived: 'archived',
+} as const;
+
+export type ProductMatchCandidateProductAvailability = typeof ProductMatchCandidateProductAvailability[keyof typeof ProductMatchCandidateProductAvailability];
+
+
+export const ProductMatchCandidateProductAvailability = {
+  unknown: 'unknown',
+  in_stock: 'in_stock',
+  out_of_stock: 'out_of_stock',
+  preorder: 'preorder',
+} as const;
+
+/**
+ * A trimmed catalog product attached to a ranked match candidate.
+ */
+export interface ProductMatchCandidateProduct {
+  id: string;
+  name: string;
+  /** @nullable */
+  sku: string | null;
+  status: ProductMatchCandidateProductStatus;
+  description: string;
+  /** @nullable */
+  price: string | null;
+  /** @nullable */
+  currency: string | null;
+  availability: ProductMatchCandidateProductAvailability;
+  /** @nullable */
+  category: string | null;
+  /** @nullable */
+  supplierId: string | null;
+}
+
+export type ProductMatchCandidateSignalsItem = typeof ProductMatchCandidateSignalsItem[keyof typeof ProductMatchCandidateSignalsItem];
+
+
+export const ProductMatchCandidateSignalsItem = {
+  exact_sku: 'exact_sku',
+  exact_name: 'exact_name',
+  alias_match: 'alias_match',
+  category_match: 'category_match',
+  supplier_match: 'supplier_match',
+  price_match: 'price_match',
+  fuzzy_match: 'fuzzy_match',
+} as const;
+
+/**
+ * One ranked candidate the server considered for a suggestion. Identity signals create a candidate; supporting signals such as category, supplier, and price only raise its score. The `unmatched` row is the explicit no-candidate outcome.
+ */
+export interface ProductMatchCandidate {
+  id: string;
+  workspaceId: string;
+  suggestionId: string;
+  /** Catalog product id, or `unmatched` on the no-candidate row. */
+  productId: string;
+  strategy: string;
+  /** Decimal as a string, 0-1. */
+  score: string;
+  reasons: string[];
+  signals: ProductMatchCandidateSignalsItem[];
+  createdAt: string;
+  product: ProductMatchCandidateProduct | null;
+}
+
+export interface SupplierPreferredPriceLabelInput {
+  /**
+     * Null or blank clears the stored preference.
+     * @maxLength 120
+     * @nullable
+     */
+  preferredPriceLabel?: string | null;
+}
+
+export interface SupplierPreferredPriceLabelResponse {
+  supplierId: string;
+  /** @nullable */
+  preferredPriceLabel: string | null;
+}
+
 /**
  * Who supplied the data, so the UI can flag customer-sourced prices
  */
@@ -827,6 +1054,21 @@ export interface CatalogProduct {
      * @nullable
      */
   normalizedName: string | null;
+  /**
+     * Merchant-facing product category, when one was extracted or entered.
+     * @nullable
+     */
+  category: string | null;
+  /**
+     * Workspace supplier this product is stocked from, when known.
+     * @nullable
+     */
+  supplierId: string | null;
+  /**
+     * Supplier offer this product's price came from, when linked.
+     * @nullable
+     */
+  preferredOfferId: string | null;
   /** Who supplied the data, so the UI can flag customer-sourced prices */
   sourceTrust: CatalogProductSourceTrust;
   /** @nullable */
@@ -849,6 +1091,26 @@ export interface CatalogProduct {
      * @nullable
      */
   costPrice: string | null;
+  /**
+     * Native الشمال price as a decimal string; null when not set.
+     * @nullable
+     */
+  priceNorth?: string | null;
+  /**
+     * Currency of `priceNorth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencyNorth?: string | null;
+  /**
+     * Native الجنوب/عدن price as a decimal string; null when not set.
+     * @nullable
+     */
+  priceSouth?: string | null;
+  /**
+     * Currency of `priceSouth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencySouth?: string | null;
   availability: CatalogProductAvailability;
   inventoryTracked: boolean;
   stockOnHand: number;
@@ -908,6 +1170,10 @@ export interface CatalogProduct {
   publicationText: string;
   /** Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads. */
   publicationHistory?: ProductPublicationHistory[];
+  /** Resolved supplier summary for this product, when known. */
+  supplier: ProductSupplierSummary | null;
+  /** The supplier offer attached to this product, when one is linked. */
+  preferredOffer: ProductSupplierOfferSummary | null;
 }
 
 export interface CatalogProductListResponse {
@@ -1508,6 +1774,11 @@ export interface SocialAccountStatus {
   connectionState?: SocialAccountStatusConnectionState;
   instanceName?: string;
   phoneNumber?: string;
+  /**
+     * WhatsApp. When the connection was last deliberately unlinked (merchant disconnect or provider-confirmed close). Null while linked, and null until the backing column exists — clients must treat null as "unknown", never as a state of its own.
+     * @nullable
+     */
+  unlinkedAt?: string | null;
   authorizationStatus?: SocialAccountStatusAuthorizationStatus;
   authorizationReason?: SocialAccountStatusAuthorizationReason;
   missingPermissions?: string[];
@@ -1657,6 +1928,47 @@ export interface SocialConnectionsResponse {
   facebook: SocialAccountStatus | null;
   instagram: SocialAccountStatus | null;
   whatsapp?: SocialAccountStatus | null;
+}
+
+/**
+ * Stage counts of the WhatsApp intake pipeline for one workspace, rendered as the funnel strip on the sources screen so a stalled stage is visible without opening each tool.
+ */
+export interface WhatsAppPipelineSummary {
+  /**
+     * Messages stored from the connected WhatsApp account.
+     * @minimum 0
+     */
+  messagesReceived: number;
+  /**
+     * Media items downloaded and stored.
+     * @minimum 0
+     */
+  mediaStored: number;
+  /**
+     * Media items whose download settled as failed.
+     * @minimum 0
+     */
+  mediaFailed: number;
+  /**
+     * Suggested message links awaiting the merchant's review.
+     * @minimum 0
+     */
+  pendingLinks: number;
+  /**
+     * Product extraction suggestions in review (incl. possible duplicates).
+     * @minimum 0
+     */
+  suggestionsAwaitingReview: number;
+  /**
+     * Suggestions already turned into catalog drafts.
+     * @minimum 0
+     */
+  draftsCreated: number;
+  /**
+     * Extraction jobs not yet in a terminal state.
+     * @minimum 0
+     */
+  extractionJobsOpen: number;
 }
 
 export interface MetaConnectResponse {
@@ -3111,6 +3423,38 @@ export interface ProductInput {
      * @nullable
      */
   costPrice?: string | null;
+  /**
+     * Native الشمال price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencyNorth`.
+     * @nullable
+     */
+  priceNorth?: string | null;
+  /**
+     * Currency of `priceNorth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencyNorth?: string | null;
+  /**
+     * Native الجنوب/عدن price, decimal string. Omit to leave unchanged; null clears. Must travel with `currencySouth`.
+     * @nullable
+     */
+  priceSouth?: string | null;
+  /**
+     * Currency of `priceSouth` (ISO 4217 alpha-3).
+     * @nullable
+     */
+  currencySouth?: string | null;
+  /**
+     * Product category. Omit to leave it unchanged; null or blank clears it.
+     * @maxLength 120
+     * @nullable
+     */
+  category?: string | null;
+  /**
+     * Workspace supplier id. Omit to leave it unchanged; null or blank clears it.
+     * @maxLength 120
+     * @nullable
+     */
+  supplierId?: string | null;
   availability: ProductInputAvailability;
   status: ProductInputStatus;
   mediaUrls: string[];
@@ -3261,6 +3605,7 @@ export const ProductReviewReasonCode = {
   missing_description: 'missing_description',
   customer_sender: 'customer_sender',
   generated_sku: 'generated_sku',
+  missing_category: 'missing_category',
 } as const;
 
 /**
@@ -3338,6 +3683,17 @@ export interface ProductUpdateProposalInput {
 export interface ProductUpdateProposalResponse {
   proposalId: string;
   diff: ProductChangeDiff;
+}
+
+export interface ProductExtractionMergeResponse {
+  productId: string;
+  /** Fields the merge filled on the product (fill-only; nothing overwritten). */
+  mergedFields: string[];
+  /**
+     * Source media items newly attached to the product.
+     * @minimum 0
+     */
+  mediaAttached: number;
 }
 
 export type ProductChangeDecisionInputDecision = typeof ProductChangeDecisionInputDecision[keyof typeof ProductChangeDecisionInputDecision];
@@ -3449,6 +3805,22 @@ export interface ProductChangeProposalListResponse {
   proposals: ProductChangeProposal[];
 }
 
+/**
+ * Live throttle state of one AI provider. Cooldowns are kept per provider (strict plan Phase 6): one provider cooling down never pauses the other, and a failure streak on it escalates only its own window.
+ */
+export interface AiProviderCooldownState {
+  coolingDown: boolean;
+  /** Milliseconds until the provider is attempted again. */
+  remainingMs: number;
+  /**
+     * Last failure reason recorded for this provider.
+     * @nullable
+     */
+  lastReason: string | null;
+  /** Consecutive throttle failures driving the circuit breaker. */
+  failureStreak: number;
+}
+
 export type ProductExtractionMetricsEventsItem = {
   event: string;
   total: number;
@@ -3460,6 +3832,19 @@ export type ProductExtractionMetricsSuggestionsItem = {
   /** @nullable */
   classification: string | null;
   total: number;
+};
+
+export type ProductExtractionMetricsLinksItem = {
+  status: string;
+  total: number;
+};
+
+/**
+ * Per-provider AI throttle state right now, so an operator can see that a cooling provider has isolated to itself while its fallback keeps answering.
+ */
+export type ProductExtractionMetricsProviders = {
+  openai?: AiProviderCooldownState;
+  gemini?: AiProviderCooldownState;
 };
 
 export type ProductExtractionMetricsFailureReasonsItem = {
@@ -3493,6 +3878,14 @@ export interface ProductExtractionMetrics {
   extractionFailed: number;
   reprocessed: number;
   proposalsAccepted: number;
+  /** Suggestions folded into a matched product by the one-tap merge. */
+  merges?: number;
+  /** Link candidates updated in the window, by status. */
+  links?: ProductExtractionMetricsLinksItem[];
+  /** Link candidates still awaiting review right now. */
+  pendingLinksNow?: number;
+  /** Per-provider AI throttle state right now, so an operator can see that a cooling provider has isolated to itself while its fallback keeps answering. */
+  providers?: ProductExtractionMetricsProviders;
   /** Products activated over product suggestions read, 0-1. */
   conversionRate: number;
   /** Settled jobs of the window grouped by why they ended, newest first by count. A failure count without its reasons is a number nobody can act on, and every terminal job has to name one. */
@@ -3685,6 +4078,10 @@ export type ProductExtractionSuggestionExtractedDataVisionImages = {
   used?: number;
   folded?: number;
   pending?: number;
+  /** Stored images or used video thumbnails that were not represented in the model call. */
+  unread?: number;
+  /** Stored video thumbnails represented in the model call. */
+  videoThumbnails?: number;
 };
 
 /**
@@ -3774,6 +4171,20 @@ export const ProductExtractionSuggestionStatus = {
 } as const;
 
 /**
+ * Deterministic intent derived alongside the extraction.
+ */
+export type ProductExtractionSuggestionIntent = typeof ProductExtractionSuggestionIntent[keyof typeof ProductExtractionSuggestionIntent];
+
+
+export const ProductExtractionSuggestionIntent = {
+  offer: 'offer',
+  inquiry: 'inquiry',
+  complaint: 'complaint',
+  chat: 'chat',
+  unknown: 'unknown',
+} as const;
+
+/**
  * One message's extraction. The server returns the whole suggestion row, so the bookkeeping fields (`version`, `matchStrategy`, `senderRole`, the evidence spans) are on the wire alongside the extracted values, and the client uses them to explain *why* a suggestion looks the way it does.
  */
 export interface ProductExtractionSuggestion {
@@ -3850,6 +4261,26 @@ export interface ProductExtractionSuggestion {
   status: ProductExtractionSuggestionStatus;
   /** @nullable */
   productId?: string | null;
+  /**
+     * Grounded category read from the source messages, when one was quoted.
+     * @nullable
+     */
+  category?: string | null;
+  /** Deterministic intent derived alongside the extraction. */
+  intent?: ProductExtractionSuggestionIntent;
+  /**
+     * Workspace supplier resolved from the primary message sender, when known.
+     * @nullable
+     */
+  supplierId?: string | null;
+  /** Whether the extraction met the calibrated completeness licence when stored or last reviewed. */
+  complete?: boolean;
+  /** Summary of the supplier resolved for this suggestion, when known. */
+  supplier?: ProductSupplierSummary | null;
+  /** Every ranked match candidate considered for this suggestion, strongest first. */
+  matchCandidates?: ProductMatchCandidate[];
+  /** Supplier offers observed for this suggestion or its created products. */
+  supplierOffers?: ProductSupplierOffer[];
   /** Only present when `status` is `possible_duplicate`. */
   possibleDuplicateProducts?: PossibleDuplicateProduct[];
   createdAt: string;

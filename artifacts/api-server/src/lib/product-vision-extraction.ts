@@ -66,7 +66,14 @@ export type StoredVisionMediaRow = {
   storageProvider: string;
   storageKey: string;
   storagePath: string;
+  thumbnailPath?: string | null;
   mediaIndex: number;
+  /**
+   * Content fingerprint of the stored object, when the download pipeline
+   * has computed it. Used to never pay to send the same photo twice in one
+   * analysis (strict plan Phase 3). Absent on legacy rows.
+   */
+  sha256?: string | null;
 };
 
 /**
@@ -97,6 +104,64 @@ export function visionMediaStorageLocator(
   return null;
 }
 
+/** Storage locator for a stored thumbnail object, or null when unavailable. */
+export function visionThumbnailStorageLocator(
+  row: StoredVisionMediaRow,
+): { provider: "supabase" | "local"; locator: string } | null {
+  const thumbnailPath = row.thumbnailPath?.trim() ?? "";
+  if (!thumbnailPath) return null;
+  if (row.storageProvider === "supabase") {
+    return { provider: "supabase", locator: thumbnailPath };
+  }
+  if (row.storageProvider === "local" && path.isAbsolute(thumbnailPath)) {
+    return { provider: "local", locator: thumbnailPath };
+  }
+  return null;
+}
+
+/** True for video rows whose only model-readable representation is a thumbnail. */
+export function isVideoVisionMediaRow(row: StoredVisionMediaRow): boolean {
+  const type = row.mediaType?.trim().toLowerCase() ?? "";
+  const mime = row.mimeType?.trim().toLowerCase() ?? "";
+  return (
+    type === "video" ||
+    type === "videomessage" ||
+    type === "ptv" ||
+    type === "ptvmessage" ||
+    mime.startsWith("video/")
+  );
+}
+
+export type SelectedVisionMediaEntry = {
+  row: StoredVisionMediaRow;
+  kind: "image" | "video_thumbnail";
+};
+
+/**
+ * Visual representations worth sending within the per-call cap.
+ *
+ * Stored images win first because they are the media itself. A stored video
+ * thumbnail may fill a remaining slot, but no frame is ever invented here:
+ * without a persisted thumbnail the video simply stays unread and is counted
+ * by the caller instead of being silently dropped.
+ */
+export function selectVisionMediaEntries(
+  rows: readonly StoredVisionMediaRow[],
+): SelectedVisionMediaEntry[] {
+  const stored = rows.filter((row) => row.downloadStatus === "stored");
+  const images = selectVisionMedia(stored).map(
+    (row): SelectedVisionMediaEntry => ({ row, kind: "image" }),
+  );
+  if (images.length >= MAX_VISION_IMAGES) return images;
+  const thumbnails = stored
+    .filter((row) => isVideoVisionMediaRow(row))
+    .filter((row) => visionThumbnailStorageLocator(row) !== null)
+    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id))
+    .slice(0, MAX_VISION_IMAGES - images.length)
+    .map((row): SelectedVisionMediaEntry => ({ row, kind: "video_thumbnail" }));
+  return [...images, ...thumbnails];
+}
+
 /**
  * Images worth sending: stored, image kind, readable locator, within the size
  * cap, in album order, capped at `MAX_VISION_IMAGES`.
@@ -104,7 +169,7 @@ export function visionMediaStorageLocator(
 export function selectVisionMedia(
   rows: readonly StoredVisionMediaRow[],
 ): StoredVisionMediaRow[] {
-  return rows
+  const sorted = rows
     .filter((row) => row.downloadStatus === "stored")
     .filter((row) => row.mediaType === "image")
     .filter((row) => visionMediaStorageLocator(row) !== null)
@@ -113,7 +178,20 @@ export function selectVisionMedia(
         row.sizeBytes === null ||
         (row.sizeBytes > 0 && row.sizeBytes <= MAX_VISION_SOURCE_BYTES),
     )
-    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id))
+    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id));
+  // Never pay twice for the same photo in one analysis: a re-posted album
+  // (or one album listing the same image twice) would otherwise send
+  // byte-identical images under different source labels. Rows without a
+  // fingerprint cannot be proven identical, so they are always kept.
+  const seenSha256 = new Set<string>();
+  return sorted
+    .filter((row) => {
+      const sha = row.sha256?.trim().toLowerCase();
+      if (!sha) return true;
+      if (seenSha256.has(sha)) return false;
+      seenSha256.add(sha);
+      return true;
+    })
     .slice(0, MAX_VISION_IMAGES);
 }
 
@@ -124,9 +202,28 @@ export function selectVisionMedia(
  */
 export async function readStoredVisionMedia(
   row: StoredVisionMediaRow,
-  readStoredObject: (locator: { provider: "supabase" | "local"; locator: string }) => Promise<Buffer>,
+  readStoredObject: (locator: {
+    provider: "supabase" | "local";
+    locator: string;
+  }) => Promise<Buffer>,
 ): Promise<Buffer> {
   const locator = visionMediaStorageLocator(row);
+  if (!locator) throw new Error("PRODUCT_VISION_MEDIA_UNAVAILABLE");
+  return readStoredObject(locator);
+}
+
+/** Reads the object backing one selected image or video-thumbnail entry. */
+export async function readStoredVisionMediaEntry(
+  entry: SelectedVisionMediaEntry,
+  readStoredObject: (locator: {
+    provider: "supabase" | "local";
+    locator: string;
+  }) => Promise<Buffer>,
+): Promise<Buffer> {
+  const locator =
+    entry.kind === "video_thumbnail"
+      ? visionThumbnailStorageLocator(entry.row)
+      : visionMediaStorageLocator(entry.row);
   if (!locator) throw new Error("PRODUCT_VISION_MEDIA_UNAVAILABLE");
   return readStoredObject(locator);
 }

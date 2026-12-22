@@ -79,6 +79,65 @@ export function WhatsAppPairingModal({
     return () => clearTimeout(timer);
   }, [copiedCode]);
 
+  // WhatsApp numeric pairing codes live only briefly (about a minute), and
+  // merchants usually discover the expiry only after WhatsApp rejects the
+  // code. Track when the displayed code was issued so the modal can show a
+  // countdown and automatically request a fresh code once, when it expires.
+  const [codeIssuedAt, setCodeIssuedAt] = useState<number | null>(null);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
+  const autoRefreshedForCode = React.useRef<string | null>(null);
+
+  useEffect(() => {
+    if (input?.pairingCode) {
+      setCodeIssuedAt(Date.now());
+      setCountdownNow(Date.now());
+    } else {
+      setCodeIssuedAt(null);
+    }
+  }, [input?.pairingCode]);
+
+  useEffect(() => {
+    if (!codeIssuedAt) return;
+    const timer = setInterval(() => setCountdownNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [codeIssuedAt]);
+
+  const codeRemainingSeconds =
+    codeIssuedAt && input?.pairingCode
+      ? Math.max(
+          0,
+          60 - Math.floor((countdownNow - codeIssuedAt) / 1000),
+        )
+      : null;
+
+  // Keep the latest submit/busy in a ref so the expiry grace timer below is
+  // not reset by parent re-renders (inline callbacks change identity often).
+  const latestSubmitRef = React.useRef({ onSubmit, busy });
+  useEffect(() => {
+    latestSubmitRef.current = { onSubmit, busy };
+  });
+
+  useEffect(() => {
+    if (codeRemainingSeconds !== 0 || !input?.pairingCode) return;
+    const code = input.pairingCode;
+    if (autoRefreshedForCode.current === code) return;
+    // Grace window before auto-refreshing: the merchant may already have
+    // entered the code successfully in WhatsApp while the confirmation poll
+    // (3s interval + server state cache) has not landed yet. Refreshing at
+    // the exact expiry second raced that success path — reopening this
+    // modal over the success screen with a spurious error. Only request a
+    // fresh code if the same code is still displayed after the grace window;
+    // poll completion or cancellation clears the input and this timer.
+    const timer = setTimeout(() => {
+      if (autoRefreshedForCode.current === code) return;
+      autoRefreshedForCode.current = code;
+      if (!latestSubmitRef.current.busy) {
+        latestSubmitRef.current.onSubmit(true);
+      }
+    }, 12_000);
+    return () => clearTimeout(timer);
+  }, [codeRemainingSeconds, input?.pairingCode]);
+
   if (!input) return null;
 
   const handleCopyPairingCode = async () => {
@@ -241,6 +300,35 @@ export function WhatsAppPairingModal({
                       </Text>
                     </Pressable>
                   </View>
+                ) : null}
+                {input.pairingCode ? (
+                  <Text
+                    style={[
+                      styles.dialogDescription,
+                      { color: colors.warning },
+                    ]}
+                  >
+                    {
+                      "تنبيه: رمز الربط صالح لمدة قصيرة فقط. أدخل في واتساب الرقم نفسه الظاهر أدناه ثم الصق الرمز فورًا — وأي رمز جديد تطلبه لاحقًا يُبطل هذا الرمز."
+                    }
+                  </Text>
+                ) : null}
+                {codeRemainingSeconds !== null ? (
+                  <Text
+                    style={[
+                      styles.dialogDescription,
+                      {
+                        color:
+                          codeRemainingSeconds <= 15
+                            ? colors.warning
+                            : colors.mutedForeground,
+                      },
+                    ]}
+                  >
+                    {codeRemainingSeconds > 0
+                      ? `الرمز صالح لمدة ${codeRemainingSeconds} ثانية تقريبًا — الصقه الآن.`
+                      : "انتهت صلاحية الرمز — نتحقق من تأكيد الربط، وسيُطلب رمز جديد تلقائيًا إن لزم."}
+                  </Text>
                 ) : null}
                 <Text
                   style={[
@@ -530,7 +618,7 @@ export function WhatsAppPairingModal({
               >
                 {busy
                   ? "جارٍ التنفيذ…"
-                  : input.pairingCode
+                  : input.pairingCode || input.qrCodeBase64
                     ? "إلغاء المحاولة"
                     : "إلغاء"}
               </Text>

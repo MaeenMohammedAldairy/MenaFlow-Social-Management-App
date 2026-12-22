@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   and,
   eq,
@@ -29,6 +31,12 @@ export type WhatsAppDeleteRequeueBatch = Map<
 
 export interface MarkWhatsAppGroupMessagesDeletedInput {
   workspaceId: string;
+  /**
+   * Connection owner, required to write a tombstone for a delete that arrives
+   * before its message. Without it the delete only marks rows that already
+   * exist and reports the rest as unmatched, as before tombstones existed.
+   */
+  ownerId?: string;
   instanceName: string;
   groupId: string;
   groupJid: string;
@@ -41,7 +49,27 @@ export interface MarkWhatsAppGroupMessagesDeletedInput {
     messageId: string,
   ) => Promise<number | void>;
   log?: Pick<typeof logger, "warn" | "info">;
-  dbClient?: Pick<typeof db, "select" | "update">;
+  dbClient?: Pick<typeof db, "select" | "update" | "insert">;
+}
+
+/** Deterministic row id for a deleted-message tombstone, stable across replays. */
+export function whatsAppDeletedTombstoneId(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  remoteMessageId: string;
+}): string {
+  const hash = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.workspaceId,
+        input.instanceName,
+        input.groupId,
+        input.remoteMessageId,
+      ]),
+    )
+    .digest("hex");
+  return `deleted-tombstone-${hash}`;
 }
 
 export interface MarkWhatsAppGroupMessagesDeletedResult {
@@ -59,6 +87,7 @@ export function createWhatsAppDeleteRequeueBatch(): WhatsAppDeleteRequeueBatch {
 
 export async function applyWhatsAppHistoryRevokes(input: {
   workspaceId: string;
+  ownerId?: string;
   instanceName: string;
   groupId: string;
   groupJid: string;
@@ -67,6 +96,7 @@ export async function applyWhatsAppHistoryRevokes(input: {
   if (input.revokedIds.size === 0) return;
   await markWhatsAppGroupMessagesDeleted({
     workspaceId: input.workspaceId,
+    ownerId: input.ownerId,
     instanceName: input.instanceName,
     groupId: input.groupId,
     groupJid: input.groupJid,
@@ -89,6 +119,7 @@ export async function runWithWhatsAppDeleteRequeueBatch(
 
 export async function handleWhatsAppWebhookGroupDelete(input: {
   workspaceId: string;
+  ownerId?: string;
   instanceName: string;
   groupId: string;
   groupJid: string;
@@ -107,6 +138,7 @@ export async function handleWhatsAppWebhookGroupDelete(input: {
   if (!deleteMessageId) return;
   await markWhatsAppGroupMessagesDeleted({
     workspaceId: input.workspaceId,
+    ownerId: input.ownerId,
     instanceName: input.instanceName,
     groupId: input.groupId,
     groupJid: input.groupJid,
@@ -458,12 +490,16 @@ export function collectWhatsAppHistoryRevokeTargetIds(
 }
 
 /**
- * Marks known group messages deleted without inserting synthetic tombstone rows.
+ * Marks known group messages deleted, and remembers deletes that arrive
+ * before their message as synthetic tombstone rows.
  *
- * When a delete arrives before its upsert, `mena_whatsapp_messages` has no
- * separate tombstone table/flag and default list queries do not hide synthetic
- * rows; we therefore leave `mena_whatsapp_messages` untouched and emit a
- * structured warning so the out-of-order gap stays visible until Stage 3.
+ * A tombstone (`message_type = 'deletedTombstone'`, status `deleted`, no
+ * media) occupies the remote id's unique key, so the late upsert that follows
+ * conflicts into the deleted-preserving upsert instead of resurrecting the
+ * message. Default message lists exclude the type, and a tombstone never
+ * requeues a bundle: nothing was ever read from it. Without an `ownerId` no
+ * row can be written (the table's owner column is NOT NULL), so the delete
+ * keeps the older behaviour of warning about the unmatched id.
  */
 export async function markWhatsAppGroupMessagesDeleted(
   input: MarkWhatsAppGroupMessagesDeletedInput,
@@ -509,7 +545,7 @@ export async function markWhatsAppGroupMessagesDeleted(
     updatedAt: now,
   };
 
-  type DeleteDbClient = Pick<typeof db, "select" | "update">;
+  type DeleteDbClient = Pick<typeof db, "select" | "update" | "insert">;
   const applyDeletion = async (client: DeleteDbClient) => {
     const newlyDeletedRows = await client
       .update(menaWhatsAppMessages)
@@ -532,7 +568,7 @@ export async function markWhatsAppGroupMessagesDeleted(
         mediaGroupId: menaWhatsAppMessages.mediaGroupId,
       });
 
-    const markedDeletedIds = newlyDeletedRows.map((row) => row.id);
+    let markedDeletedIds = newlyDeletedRows.map((row) => row.id);
     const newlyDeletedRemoteIds = new Set(
       newlyDeletedRows.map((row) => row.remoteMessageId),
     );
@@ -565,6 +601,57 @@ export async function markWhatsAppGroupMessagesDeleted(
       unmatchedRemoteMessageIds = remainingRemoteIds.filter(
         (remoteId) => !alreadyDeletedRemoteIds.has(remoteId),
       );
+      if (input.ownerId && unmatchedRemoteMessageIds.length > 0) {
+        // The delete beat the message here. Remember it as a tombstone so
+        // the late upsert conflicts into the deleted-preserving update
+        // instead of resurrecting a withdrawn message. Tombstones join
+        // `markedDeletedIds` (the delete is now matched) but not
+        // `newlyDeletedRows`, so they never requeue an extraction bundle.
+        const insertedTombstones = await client
+          .insert(menaWhatsAppMessages)
+          .values(
+            unmatchedRemoteMessageIds.map((remoteMessageId) => ({
+              id: whatsAppDeletedTombstoneId({
+                workspaceId: input.workspaceId,
+                instanceName: input.instanceName,
+                groupId: input.groupId,
+                remoteMessageId,
+              }),
+              ownerId: input.ownerId!,
+              workspaceId: input.workspaceId,
+              instanceName: input.instanceName,
+              groupJid: input.groupJid,
+              groupId: input.groupId,
+              remoteMessageId,
+              messageType: "deletedTombstone",
+              messageStatus: "deleted" as const,
+              mediaAvailable: false,
+              mediaDownloadStatus: "not_required",
+              mediaDownloadError: null,
+              sourceMediaPayload: null,
+              source: input.source === "webhook" ? "webhook" : "history",
+              createdAt: now,
+              updatedAt: now,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({
+            id: menaWhatsAppMessages.id,
+            remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+          });
+        if (insertedTombstones.length > 0) {
+          const insertedRemoteIds = new Set(
+            insertedTombstones.map((row) => row.remoteMessageId),
+          );
+          unmatchedRemoteMessageIds = unmatchedRemoteMessageIds.filter(
+            (remoteId) => !insertedRemoteIds.has(remoteId),
+          );
+          markedDeletedIds = [
+            ...markedDeletedIds,
+            ...insertedTombstones.map((row) => row.id),
+          ];
+        }
+      }
       if (unmatchedRemoteMessageIds.length > 0) {
         log.warn(
           {

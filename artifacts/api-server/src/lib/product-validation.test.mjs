@@ -345,3 +345,43 @@ test("parseProductInput carries the explicit verify flag through to the routes",
   // A non-boolean flag is a malformed request, not a silent "no".
   assert.equal(parseProductInput({ ...validProduct, verify: "true" }), null);
 });
+
+test("regional prices parse as pairs and refuse half-written values", async () => {
+  const { parseProductInput: parse } = await import(
+    "./product-validation.ts"
+  );
+  const base = {
+    name: "منتج",
+    aliases: [],
+    description: "",
+    price: "100",
+    currency: "YER",
+    availability: "in_stock",
+    status: "draft",
+    mediaUrls: [],
+  };
+  const parsed = parse({
+    ...base,
+    priceNorth: "٩٠٠٠",
+    currencyNorth: "yer",
+    priceSouth: "55.5",
+    currencySouth: "SAR",
+  });
+  assert.equal(parsed.priceNorth, "9000");
+  assert.equal(parsed.currencyNorth, "YER");
+  assert.equal(parsed.priceSouth, "55.5");
+  assert.equal(parsed.currencySouth, "SAR");
+
+  // Amount without its currency is refused, like the main price pair.
+  assert.equal(parse({ ...base, priceNorth: "9000" }), null);
+  assert.equal(parse({ ...base, priceSouth: "55", currencyNorth: "YER" }), null);
+  // Bad amounts and bad currency codes are refused.
+  assert.equal(parse({ ...base, priceNorth: "-5", currencyNorth: "YER" }), null);
+  assert.equal(parse({ ...base, priceNorth: "10", currencyNorth: "YE" }), null);
+  // Absent keeps the fields out entirely (leave-alone); null clears them.
+  const untouched = parse({ ...base });
+  assert.equal("priceNorth" in untouched, false);
+  const cleared = parse({ ...base, priceNorth: null, currencyNorth: null });
+  assert.equal(cleared.priceNorth, null);
+  assert.equal(cleared.currencyNorth, null);
+});

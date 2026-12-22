@@ -7,6 +7,28 @@ export const DEFAULT_GROUP_MEDIA_RETENTION_DAYS = 180;
 export const MIN_GROUP_MEDIA_RETENTION_DAYS = 30;
 export const MEDIA_RETENTION_ERROR = "WHATSAPP_MEDIA_RETENTION_EXPIRED";
 
+/**
+ * Whether a media row still carries a binary the retention purge must free.
+ *
+ * `stored` rows hold the object in the status everyone checks. A `failed`
+ * row can still hold one: a thumbnail that survived, or a partial write that
+ * was marked failed after the object landed. Those rows never matched the
+ * retention query (it filtered on `stored`), so their bytes stayed forever
+ * while the row said `failed`. A row is purgeable when it has a path and is
+ * not pending/in-flight — the download worker owns those.
+ */
+export function mediaRowHasPurgeableBinary(row: {
+  downloadStatus: string;
+  storagePath: string | null;
+  thumbnailPath?: string | null;
+}): boolean {
+  if (row.downloadStatus === "pending" || row.downloadStatus === "downloading") {
+    return false;
+  }
+  if (row.storagePath) return true;
+  return Boolean(row.thumbnailPath);
+}
+
 export function resolveGroupMediaRetentionDays(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
