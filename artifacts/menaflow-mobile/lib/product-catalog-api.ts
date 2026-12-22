@@ -171,6 +171,7 @@ export type ProductInput = Omit<
   | "currencyNorth"
   | "priceSouth"
   | "currencySouth"
+
   | "category"
   | "supplierId"
   // Server-resolved supplier provenance is read-only on the wire: a product
@@ -198,6 +199,7 @@ export type ProductInput = Omit<
   currencyNorth?: string | null;
   priceSouth?: string | null;
   currencySouth?: string | null;
+
   category?: string | null;
   supplierId?: string | null;
   inventoryTracked?: boolean;

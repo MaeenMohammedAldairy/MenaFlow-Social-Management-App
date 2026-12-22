@@ -343,3 +343,4 @@ test("circuit breaker leaves credential and gateway windows un-escalated", async
   }
   assert.equal(providerCooldownMsForStreak("SOME_OTHER_ERROR", 4, {}), 0);
 });
+

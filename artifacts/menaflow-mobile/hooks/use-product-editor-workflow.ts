@@ -58,6 +58,7 @@ export const emptyDraft: ProductDraft = {
   currencyNorth: null,
   priceSouth: null,
   currencySouth: null,
+
   category: null,
   supplierId: null,
   availability: "unknown",
@@ -94,6 +95,7 @@ export function draftFromProduct(product: CatalogProduct): ProductDraft {
     currencyNorth: product.currencyNorth ?? null,
     priceSouth: normalizeProductPriceInput(product.priceSouth ?? null),
     currencySouth: product.currencySouth ?? null,
+
     category: product.category,
     supplierId: product.supplierId,
     availability: product.availability,
@@ -203,6 +205,7 @@ function normalizedDraftForSave(
           : value.currencySouth?.trim()
             ? value.currencySouth.trim()
             : null,
+
       // Undefined keeps the server value (an older autosaved draft that
       // predates these fields); an explicit null/blank clears it.
       category:

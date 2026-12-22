@@ -10771,6 +10771,7 @@ components:
         currencySouth:
           type: [string, "null"]
           description: Currency of `priceSouth` (ISO 4217 alpha-3).
+
         category:
           type: [string, "null"]
           maxLength: 120

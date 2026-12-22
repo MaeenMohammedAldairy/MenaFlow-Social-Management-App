@@ -27,6 +27,7 @@ export type ProductInput = {
   priceSouth?: string | null;
   currencySouth?: string | null;
   /**
+
    * Literal category phrase and workspace supplier. Absent means "leave it
    * alone" on update (the costPrice convention); null clears it.
    */
@@ -162,6 +163,7 @@ export function parseProductInput(value: unknown): ProductInput | null {
   const currencyNorth = parseOptionalCurrency(input.currencyNorth);
   const priceSouth = parseOptionalMoney(input.priceSouth);
   const currencySouth = parseOptionalCurrency(input.currencySouth);
+
   const category =
     input.category === undefined
       ? undefined
@@ -292,6 +294,7 @@ export function parseProductInput(value: unknown): ProductInput | null {
     ...(currencyNorth !== undefined ? { currencyNorth } : {}),
     ...(priceSouth !== undefined ? { priceSouth } : {}),
     ...(currencySouth !== undefined ? { currencySouth } : {}),
+
     ...(category !== undefined ? { category } : {}),
     ...(supplierId !== undefined ? { supplierId } : {}),
     ...(inventoryTracked !== undefined ? { inventoryTracked } : {}),

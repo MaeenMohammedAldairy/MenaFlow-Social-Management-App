@@ -598,3 +598,4 @@ test("selectVisionMedia never sends the same photo fingerprint twice in one anal
     ["first", "distinct", "unfingerprinted-1", "unfingerprinted-2"],
   );
 });
+

@@ -68,6 +68,7 @@ export type ProductDraftValues = {
   currencyNorth?: string | null;
   priceSouth?: string | null;
   currencySouth?: string | null;
+
   category?: string | null;
   supplierId?: string | null;
   availability: ProductAvailabilityValue;
