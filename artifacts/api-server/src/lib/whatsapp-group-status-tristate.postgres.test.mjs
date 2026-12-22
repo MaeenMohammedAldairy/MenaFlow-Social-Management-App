@@ -552,7 +552,7 @@ test(
 
       // ---- 2. S8 claim gate: discovered never reaches the model ---------
       const GROUP_B = "120363000000000003@g.us";
-      await ensureWhatsAppGroupJidIdentity({
+      const b = await ensureWhatsAppGroupJidIdentity({
         workspaceId: "ws",
         ownerId: "owner",
         instanceName: "inst-1",
@@ -563,6 +563,27 @@ test(
         `SELECT count(*)::int AS n FROM mena_whatsapp_product_extraction_jobs`,
       );
       assert.equal(jobsB.rows[0].n, 0, "S8: discovered enqueues nothing");
+      const droppedB = await pool.query(
+        `SELECT id FROM mena_whatsapp_messages WHERE remote_message_id = 'MSG-B'`,
+      );
+      assert.equal(
+        droppedB.rows.length,
+        0,
+        "selection gate: a discovered, unselected group's live message is not persisted",
+      );
+      // A message row that predates the gate (or arrived via explicit
+      // history sync) can still exist for a discovered group — the claim
+      // gate below must hold its job regardless of how the row got there.
+      await pool.query(
+        `INSERT INTO mena_whatsapp_messages
+           (id, owner_id, workspace_id, instance_name, group_id, group_jid,
+            remote_message_id, message_type, message_status, media_available,
+            media_download_status, text_body, message_timestamp)
+         VALUES ('msg-b-historical', 'owner', 'ws', 'inst-1', $1, $2,
+                 'MSG-B', 'conversation', 'received', false, 'not_required',
+                 'منتج جديد بسعر ممتاز', now())`,
+        [b.groupId, GROUP_B],
+      );
       const messageB = await pool.query(
         `SELECT id FROM mena_whatsapp_messages WHERE remote_message_id = 'MSG-B'`,
       );
@@ -601,7 +622,7 @@ test(
 
       // ---- 3. S8 claim gate: rejection freezes already-enqueued work ----
       const GROUP_C = "120363000000000004@g.us";
-      await ensureWhatsAppGroupJidIdentity({
+      const c = await ensureWhatsAppGroupJidIdentity({
         workspaceId: "ws",
         ownerId: "owner",
         instanceName: "inst-1",
@@ -614,6 +635,17 @@ test(
         toStatus: "verified",
         changedBy: "user:owner",
       });
+      // Live ingestion is selection-gated: verification alone no longer
+      // admits traffic, so select the group the way the merchant would.
+      await pool.query(
+        `INSERT INTO mena_whatsapp_group_selections
+           (id, owner_id, workspace_id, instance_name, group_id, group_jid,
+            group_name, selected, product_auto_extract, link_automation,
+            can_publish, participant_role, announcement_only, verified_at)
+         VALUES ('sel-c', 'owner', 'ws', 'inst-1', $1, $2, 'Group C', true,
+                 true, 'auto', true, 'member', false, now())`,
+        [c.groupId, GROUP_C],
+      );
       await deliver(GROUP_C, "MSG-C");
       const jobsC = await pool.query(
         `SELECT count(*)::int AS n FROM mena_whatsapp_product_extraction_jobs WHERE id LIKE 'selection-backfill:%' OR id LIKE 'claim-%' OR message_id = (SELECT id FROM mena_whatsapp_messages WHERE remote_message_id = 'MSG-C')`,
