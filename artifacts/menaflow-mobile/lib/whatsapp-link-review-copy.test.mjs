@@ -21,6 +21,7 @@ import {
   undirectedMessagePairKey,
   undoSecondsRemaining,
   bundleOverrideErrorMessageAr,
+  bundleOverrideCodeFromError,
   LINK_REVIEW_BATCH_LIMIT,
   LINK_REVIEW_UNDO_WINDOW_MS,
 } from "./whatsapp-link-review-copy.ts";
@@ -571,4 +572,25 @@ test("every bundle override refusal code names its own fix in Arabic", () => {
   assert.equal(bundleOverrideErrorMessageAr("SOMETHING_NEW"), null);
   assert.equal(bundleOverrideErrorMessageAr(undefined), null);
   assert.equal(bundleOverrideErrorMessageAr(null), null);
+});
+
+test("the refusal code is read off an ApiError-shaped failure, nothing else", () => {
+  assert.equal(
+    bundleOverrideCodeFromError({
+      data: { code: "MOVE_WITH_CAPTION_NOT_ALLOWED" },
+    }),
+    "MOVE_WITH_CAPTION_NOT_ALLOWED",
+  );
+  // Composed with the copy map, a shaped failure yields its sentence.
+  assert.match(
+    bundleOverrideErrorMessageAr(
+      bundleOverrideCodeFromError({ data: { code: "MOVE_WITH_TEXT_NOT_ALLOWED" } }),
+    ),
+    /نصًّا/,
+  );
+  assert.equal(bundleOverrideCodeFromError({ data: null }), null);
+  assert.equal(bundleOverrideCodeFromError({ data: { code: 409 } }), null);
+  assert.equal(bundleOverrideCodeFromError(new Error("boom")), null);
+  assert.equal(bundleOverrideCodeFromError(null), null);
+  assert.equal(bundleOverrideCodeFromError(undefined), null);
 });

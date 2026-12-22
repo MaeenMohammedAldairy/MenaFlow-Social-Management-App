@@ -373,6 +373,16 @@ export function bundleOverrideErrorMessageAr(code: unknown): string | null {
   }
 }
 
+/**
+ * Reads the server refusal `code` off an ApiError-shaped failure
+ * (`error.data.code`), or null when the failure carries none. Duck-typed so
+ * this pure-copy module stays free of the API client import.
+ */
+export function bundleOverrideCodeFromError(error: unknown): string | null {
+  const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
+  return typeof code === "string" ? code : null;
+}
+
 export function savedLinkWarning(reason?: string): string {
   switch (reason) {
     case "time_gap": return "أكثر من ١٠ دقائق بين الرسالتين";

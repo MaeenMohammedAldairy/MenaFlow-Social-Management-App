@@ -21,7 +21,6 @@ import {
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  ApiError,
   decideWhatsAppContentAssociation,
   decideWhatsAppContentAssociationsBatch,
   listWhatsAppLinkReviews,
@@ -68,6 +67,7 @@ import {
   undirectedMessagePairKey,
   LINK_REVIEW_UNDO_WINDOW_MS,
   describeLinkSuccess,
+  bundleOverrideCodeFromError,
   bundleOverrideErrorMessageAr,
   type LinkAutomationMode,
 } from "@/lib/whatsapp-link-review-copy";
@@ -329,11 +329,8 @@ export function WhatsAppGroupWorkspaceModal({
   const [bundleMemberPendingKey, setBundleMemberPendingKey] = useState<
     string | null
   >(null);
-  // The last save refusal's Arabic sentence, shown inside the bundle editor
-  // (detach errors stay there so the selection can be fixed in place).
-  const [bundleMemberError, setBundleMemberError] = useState<string | null>(
-    null,
-  );
+  // Last save refusal's sentence, shown inside the bundle editor.
+  const [bundleMemberError, setBundleMemberError] = useState<string | null>(null);
   const [localNotice, setLocalNotice] =
     useState<GroupMessagesInlineNotice | null>(null);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
@@ -926,23 +923,11 @@ export function WhatsAppGroupWorkspaceModal({
         return true;
       } catch (err) {
         haptic("warning");
-        // Name the exact refusal rule: the server's stable code maps to an
-        // Arabic sentence that says what to change. Unknown codes fall back
-        // to the server's own Arabic message, then the generic copy. Detach
-        // errors additionally stay in the editor, where the selection can
-        // be fixed in place.
-        const code =
-          err instanceof ApiError
-            ? (err.data as { code?: unknown } | null)?.code
-            : undefined;
+        // Name the exact refusal rule via the server's stable code; unknown
+        // codes fall back to the server's message, then generic copy.
         const message =
-          bundleOverrideErrorMessageAr(code) ??
-          formatUserErrorMessage(
-            err,
-            included
-              ? "تعذرت إعادة تضمين الرسالة."
-              : "تعذّر حفظ تغيير الحزمة.",
-          );
+          bundleOverrideErrorMessageAr(bundleOverrideCodeFromError(err)) ??
+          formatUserErrorMessage(err, included ? "تعذرت إعادة تضمين الرسالة." : "تعذّر حفظ تغيير الحزمة.");
         setBundleMemberError(message);
         if (included) {
           showToast("error", message);
