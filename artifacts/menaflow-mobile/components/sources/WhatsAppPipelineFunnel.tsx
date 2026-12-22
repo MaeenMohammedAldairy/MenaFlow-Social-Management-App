@@ -40,9 +40,7 @@ export function WhatsAppPipelineFunnel({
                 style={[
                   styles.count,
                   {
-                    color: stage.attention
-                      ? colors.warning
-                      : colors.foreground,
+                    color: stage.attention ? colors.warning : colors.foreground,
                   },
                 ]}
               >

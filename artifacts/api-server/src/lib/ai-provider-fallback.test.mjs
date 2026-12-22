@@ -331,10 +331,14 @@ test("circuit breaker escalates throttle cooldowns with the failure streak, capp
 });
 
 test("circuit breaker leaves credential and gateway windows un-escalated", async () => {
-  const { providerCooldownMsForStreak, providerCooldownMs } = await import(
-    "./ai-provider-fallback.ts"
-  );
-  for (const reason of ["OPENAI_HTTP_401", "GEMINI_HTTP_403", "OPENAI_HTTP_502", "GEMINI_HTTP_504"]) {
+  const { providerCooldownMsForStreak, providerCooldownMs } =
+    await import("./ai-provider-fallback.ts");
+  for (const reason of [
+    "OPENAI_HTTP_401",
+    "GEMINI_HTTP_403",
+    "OPENAI_HTTP_502",
+    "GEMINI_HTTP_504",
+  ]) {
     assert.equal(
       providerCooldownMsForStreak(reason, 6, {}),
       providerCooldownMs(reason, {}),
@@ -343,4 +347,3 @@ test("circuit breaker leaves credential and gateway windows un-escalated", async
   }
   assert.equal(providerCooldownMsForStreak("SOME_OTHER_ERROR", 4, {}), 0);
 });
-

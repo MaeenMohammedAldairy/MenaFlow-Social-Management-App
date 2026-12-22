@@ -46,8 +46,7 @@ async function unlinkedAtColumnPresent(): Promise<boolean> {
         AND table_name = 'mena_whatsapp_connections'
         AND column_name = 'unlinked_at'
     `);
-    const rows =
-      (result as unknown as { rows?: unknown[] }).rows ?? [];
+    const rows = (result as unknown as { rows?: unknown[] }).rows ?? [];
     columnPresent = rows.length > 0;
   } catch {
     // A failed probe must never break connection handling; treat as absent

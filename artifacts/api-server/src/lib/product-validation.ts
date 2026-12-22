@@ -226,12 +226,8 @@ export function parseProductInput(value: unknown): ProductInput | null {
       !/^[A-Z]{3}$/.test(currencySouth)) ||
     // A regional price without its currency is the same half-written state
     // the main price+currency pair refuses (and the database CHECK enforces).
-    (priceNorth !== undefined &&
-      priceNorth !== null &&
-      !currencyNorth) ||
-    (priceSouth !== undefined &&
-      priceSouth !== null &&
-      !currencySouth) ||
+    (priceNorth !== undefined && priceNorth !== null && !currencyNorth) ||
+    (priceSouth !== undefined && priceSouth !== null && !currencySouth) ||
     (input.priceNorth !== undefined &&
       input.priceNorth !== null &&
       input.priceNorth !== "" &&

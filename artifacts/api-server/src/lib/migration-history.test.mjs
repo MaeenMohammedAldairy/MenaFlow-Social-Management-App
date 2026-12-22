@@ -150,7 +150,6 @@ const LIVE_MIGRATION_HISTORY = [
   "20261222193624:whatsapp_connection_unlinked_at",
   "20261222193629:group_auto_extract_default_on",
   "20261222193644:product_regional_prices",
-
 ];
 
 /**
@@ -193,7 +192,6 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261222014000_whatsapp_connection_unlinked_at": "20261222193624",
   "20261222015000_group_auto_extract_default_on": "20261222193629",
   "20261222016000_product_regional_prices": "20261222193644",
-
 };
 
 const liveByVersion = new Map(

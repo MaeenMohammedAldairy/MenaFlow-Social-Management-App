@@ -154,8 +154,7 @@ export function WhatsAppProductReviewCard({
       chips,
       included: selected
         ? Boolean(selected[item.id])
-        : !excluded[item.id] &&
-          !(contested && reviewTier(item) === "conflict"),
+        : !excluded[item.id] && !(contested && reviewTier(item) === "conflict"),
     };
   });
   const chosen = rows.filter((row) => row.included).map((row) => row.item);
@@ -423,8 +422,7 @@ export function WhatsAppProductReviewCard({
       </View>
       {contested ? (
         <Text style={[s.small, { color: c.warning }]}>
-          تعارض: أكثر من اقتراح لهذا العرض — فعّل الصور الصحيحة فقط قبل
-          الاعتماد.
+          تعارض: أكثر من اقتراح لهذا العرض — فعّل الصور الصحيحة فقط قبل الاعتماد.
         </Text>
       ) : null}
       <View

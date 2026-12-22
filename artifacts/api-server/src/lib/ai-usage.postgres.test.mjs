@@ -41,6 +41,22 @@ test(
     t.mock.module("./ai-provider.ts", {
       namedExports: {
         callAiProvider: async () => ({ content: "test" }),
+        // metered-ai-provider re-exports the read-only snapshot; the mock
+        // must provide it or module linking fails before any meter runs.
+        aiProviderCooldownSnapshot: () => ({
+          openai: {
+            coolingDown: false,
+            remainingMs: 0,
+            lastReason: null,
+            failureStreak: 0,
+          },
+          gemini: {
+            coolingDown: false,
+            remainingMs: 0,
+            lastReason: null,
+            failureStreak: 0,
+          },
+        }),
       },
     });
     const previous = process.env.AI_VISION_GROUPING_MAX_QUOTA_SHARE;

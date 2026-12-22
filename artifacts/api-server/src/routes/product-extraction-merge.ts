@@ -12,14 +12,9 @@ import {
   requireProductWriter,
 } from "../lib/product-intake-service.ts";
 import { resolveWhatsAppSourceMediaIds } from "../lib/product-source-media.ts";
-import {
-  requireWorkspace,
-  requestWorkspaceId,
-} from "../lib/workspace-context";
+import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
-export function registerProductExtractionMergeRoute(
-  router: Router,
-): void {
+export function registerProductExtractionMergeRoute(router: Router): void {
   /**
    * One-tap merge (strict plan Phase 5): fold a duplicate suggestion INTO the
    * catalog product it matches, instead of forcing the merchant through the
@@ -161,10 +156,9 @@ export function registerProductExtractionMergeRoute(
           transaction,
         });
         const existingMedia = (product.mediaUrls ?? []) as string[];
-        const mergedMedia = [...new Set([...existingMedia, ...sourceMedia])].slice(
-          0,
-          20,
-        );
+        const mergedMedia = [
+          ...new Set([...existingMedia, ...sourceMedia]),
+        ].slice(0, 20);
         const mediaAttached = mergedMedia.length - existingMedia.length;
         if (mediaAttached > 0) {
           patch.mediaUrls = mergedMedia;
@@ -205,8 +199,13 @@ export function registerProductExtractionMergeRoute(
         };
       });
 
-      if (outcome.status === "missing" || outcome.status === "product_missing") {
-        res.status(404).json({ error: "الاقتراح أو المنتج غير موجود في المساحة." });
+      if (
+        outcome.status === "missing" ||
+        outcome.status === "product_missing"
+      ) {
+        res
+          .status(404)
+          .json({ error: "الاقتراح أو المنتج غير موجود في المساحة." });
         return;
       }
       if (outcome.status === "conflict") {
@@ -214,7 +213,9 @@ export function registerProductExtractionMergeRoute(
         return;
       }
       if (outcome.status === "no_match") {
-        res.status(422).json({ error: "لا يوجد منتج مطابق لدمج هذا الاقتراح فيه." });
+        res
+          .status(422)
+          .json({ error: "لا يوجد منتج مطابق لدمج هذا الاقتراح فيه." });
         return;
       }
       await recordExtractionEvent({

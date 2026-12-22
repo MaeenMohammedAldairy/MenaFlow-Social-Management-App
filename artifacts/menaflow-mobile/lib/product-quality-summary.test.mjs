@@ -59,7 +59,12 @@ test("a cooling provider is named while its fallback keeps answering", () => {
   const oneDown = productQualityRows({
     ...base,
     providers: {
-      openai: { ...healthyProvider, coolingDown: true, remainingMs: 240_000, failureStreak: 2 },
+      openai: {
+        ...healthyProvider,
+        coolingDown: true,
+        remainingMs: 240_000,
+        failureStreak: 2,
+      },
       gemini: healthyProvider,
     },
   });

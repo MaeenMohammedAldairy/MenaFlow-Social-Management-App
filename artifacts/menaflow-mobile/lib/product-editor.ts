@@ -394,9 +394,7 @@ export function diffProductDraft(
       field,
       label,
       beforeAmount !== afterAmount || beforeCurr !== afterCurr,
-      beforeAmount
-        ? `${beforeAmount} ${beforeCurr ?? ""}`.trim()
-        : "غير محدد",
+      beforeAmount ? `${beforeAmount} ${beforeCurr ?? ""}`.trim() : "غير محدد",
       afterAmount ? `${afterAmount} ${afterCurr ?? ""}`.trim() : "غير محدد",
       true,
     );

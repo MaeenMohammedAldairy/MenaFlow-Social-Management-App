@@ -3017,54 +3017,54 @@ function SourcesContent({
           </Panel>
         ) : connections?.whatsapp && isConnected("whatsapp") ? (
           <>
-          <WhatsAppSyncStatusPanel
-            accountName={
-              connections.whatsapp.accountName ||
-              connections.whatsapp.phoneNumber ||
-              undefined
-            }
-            onScrollTo={scrollToSection}
-            status={syncStatusQuery.data}
-            lastUpdated={syncStatusQuery.dataUpdatedAt}
-            connectionUnknown={connectionsQuery.isError}
-            groups={allSyncGroups}
-            hasGroups={hasSyncGroups}
-            loading={syncStatusQuery.isLoading}
-            hasError={syncStatusQuery.isError}
-            autoSyncSaving={autoSyncSaving}
-            syncing={syncInProgress}
-            syncNotice={syncNotice}
-            syncPreviousMessages={syncPreviousMessages}
-            onSyncPreviousMessagesChange={(enabled) => {
-              setSyncNotice(null);
-              setSyncPreviousMessages(enabled);
-            }}
-            historyMessageLimit={historyMessageLimit}
-            onHistoryMessageLimitChange={(value) => {
-              setSyncNotice(null);
-              setHistoryMessageLimit(value);
-            }}
-            onUpdateSetting={(setting, enabled) =>
-              void updateSyncSetting(setting, enabled)
-            }
-            onManageGroups={openWhatsAppSetup}
-            pendingLinkReviewCount={pendingLinkReviewCount}
-            onOpenLinkReviews={(groupId) => openUnifiedLinkReviews(groupId)}
-            onOpenConnectionSheet={() => {
-              setConnectionChecked(false);
-              setWhatsappConnectionSheetOpen(true);
-            }}
-            onRefresh={() => void refreshSources()}
-            onOpenGroupMessages={(groupJid, groupName, initialFilter) =>
-              void openGroupMessages(groupJid, groupName, initialFilter)
-            }
-            onRunSync={(groupJid) => void runWhatsAppSync(groupJid)}
-            onRepairWebhook={() => void repairWhatsAppWebhook()}
-            repairingWebhook={repairingWebhook}
-          />
-          {pipelineSummaryQuery.data ? (
-            <WhatsAppPipelineFunnel summary={pipelineSummaryQuery.data} />
-          ) : null}
+            <WhatsAppSyncStatusPanel
+              accountName={
+                connections.whatsapp.accountName ||
+                connections.whatsapp.phoneNumber ||
+                undefined
+              }
+              onScrollTo={scrollToSection}
+              status={syncStatusQuery.data}
+              lastUpdated={syncStatusQuery.dataUpdatedAt}
+              connectionUnknown={connectionsQuery.isError}
+              groups={allSyncGroups}
+              hasGroups={hasSyncGroups}
+              loading={syncStatusQuery.isLoading}
+              hasError={syncStatusQuery.isError}
+              autoSyncSaving={autoSyncSaving}
+              syncing={syncInProgress}
+              syncNotice={syncNotice}
+              syncPreviousMessages={syncPreviousMessages}
+              onSyncPreviousMessagesChange={(enabled) => {
+                setSyncNotice(null);
+                setSyncPreviousMessages(enabled);
+              }}
+              historyMessageLimit={historyMessageLimit}
+              onHistoryMessageLimitChange={(value) => {
+                setSyncNotice(null);
+                setHistoryMessageLimit(value);
+              }}
+              onUpdateSetting={(setting, enabled) =>
+                void updateSyncSetting(setting, enabled)
+              }
+              onManageGroups={openWhatsAppSetup}
+              pendingLinkReviewCount={pendingLinkReviewCount}
+              onOpenLinkReviews={(groupId) => openUnifiedLinkReviews(groupId)}
+              onOpenConnectionSheet={() => {
+                setConnectionChecked(false);
+                setWhatsappConnectionSheetOpen(true);
+              }}
+              onRefresh={() => void refreshSources()}
+              onOpenGroupMessages={(groupJid, groupName, initialFilter) =>
+                void openGroupMessages(groupJid, groupName, initialFilter)
+              }
+              onRunSync={(groupJid) => void runWhatsAppSync(groupJid)}
+              onRepairWebhook={() => void repairWhatsAppWebhook()}
+              repairingWebhook={repairingWebhook}
+            />
+            {pipelineSummaryQuery.data ? (
+              <WhatsAppPipelineFunnel summary={pipelineSummaryQuery.data} />
+            ) : null}
           </>
         ) : (
           <Panel style={styles.syncEmptyPanel}>

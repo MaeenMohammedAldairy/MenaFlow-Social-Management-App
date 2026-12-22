@@ -73,6 +73,9 @@ test(
       groupId: text("group_id"),
       downloadStatus: text("download_status"),
       failureReason: text("failure_reason"),
+      // Content identity (Phase 2) reads the fingerprint + type per row.
+      sha256: text("sha256"),
+      mediaType: text("media_type"),
     });
     const visited = [],
       mocks = [];
@@ -82,7 +85,7 @@ test(
       await pool.query(`CREATE TABLE groups(id text,workspace_id text,instance_name text,parent_group_id text);
       CREATE TABLE selections(id text,workspace_id text,instance_name text,group_id text,selected boolean,link_automation text);
       CREATE TABLE messages(id text,workspace_id text,instance_name text,group_id text,source text,message_type text not null,message_status text,message_timestamp timestamptz,created_at timestamptz,remote_message_id text,sender_id text,text_body text,caption text,media_available boolean,media_group_id text,media_group_source text,media_group_expected_count integer,media_group_index integer,media_download_status text not null default 'not_required',reply_to_remote_id text,group_jid text);
-      CREATE TABLE media(message_id text,workspace_id text,instance_name text,group_id text,download_status text,failure_reason text);
+      CREATE TABLE media(message_id text,workspace_id text,instance_name text,group_id text,download_status text,failure_reason text,sha256 text,media_type text);
       INSERT INTO groups VALUES ('parent','ws','inst',NULL), ('other','other','inst','parent'), ('wrong-inst','ws','other','parent');
       INSERT INTO groups SELECT 'child-'||lpad(n::text,3,'0'),'ws','inst','parent' FROM generate_series(1,45) n;
       INSERT INTO selections VALUES ('parent-s','ws','inst','parent',true,'auto'),('child-s','ws','inst','child-001',true,'auto');

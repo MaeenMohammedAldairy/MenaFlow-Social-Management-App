@@ -347,9 +347,7 @@ test("parseProductInput carries the explicit verify flag through to the routes",
 });
 
 test("regional prices parse as pairs and refuse half-written values", async () => {
-  const { parseProductInput: parse } = await import(
-    "./product-validation.ts"
-  );
+  const { parseProductInput: parse } = await import("./product-validation.ts");
   const base = {
     name: "منتج",
     aliases: [],
@@ -374,9 +372,15 @@ test("regional prices parse as pairs and refuse half-written values", async () =
 
   // Amount without its currency is refused, like the main price pair.
   assert.equal(parse({ ...base, priceNorth: "9000" }), null);
-  assert.equal(parse({ ...base, priceSouth: "55", currencyNorth: "YER" }), null);
+  assert.equal(
+    parse({ ...base, priceSouth: "55", currencyNorth: "YER" }),
+    null,
+  );
   // Bad amounts and bad currency codes are refused.
-  assert.equal(parse({ ...base, priceNorth: "-5", currencyNorth: "YER" }), null);
+  assert.equal(
+    parse({ ...base, priceNorth: "-5", currencyNorth: "YER" }),
+    null,
+  );
   assert.equal(parse({ ...base, priceNorth: "10", currencyNorth: "YE" }), null);
   // Absent keeps the fields out entirely (leave-alone); null clears them.
   const untouched = parse({ ...base });

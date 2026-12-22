@@ -366,7 +366,10 @@ test("provider isolation: an OpenAI 429 cools OpenAI alone and Gemini answers", 
       }
       return Response.json({
         candidates: [
-          { content: { parts: [{ text: "gemini answer" }] }, finishReason: "STOP" },
+          {
+            content: { parts: [{ text: "gemini answer" }] },
+            finishReason: "STOP",
+          },
         ],
       });
     };

@@ -585,9 +585,7 @@ export const menaWhatsAppGroupSelections = pgTable(
     // the merchant selected for product work gets automatic extraction
     // unless he explicitly turns it off. Existing rows keep their stored
     // choice; the migration only changes the default for new rows.
-    productAutoExtract: boolean("product_auto_extract")
-      .notNull()
-      .default(true),
+    productAutoExtract: boolean("product_auto_extract").notNull().default(true),
     /**
      * Per-group linking automation:
      * `auto` (default, current behaviour): auto-link unambiguous + suggest rest;

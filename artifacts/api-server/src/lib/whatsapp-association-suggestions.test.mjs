@@ -837,9 +837,8 @@ test("M4-1: isOfferDetail rejects formatted phone numbers, zero/malformed amount
 });
 
 test("content occurrences auto-join: a re-posted offer does not spawn a competing suggestion", async () => {
-  const { computeWhatsAppContentKey } = await import(
-    "./whatsapp-content-identity.ts"
-  );
+  const { computeWhatsAppContentKey } =
+    await import("./whatsapp-content-identity.ts");
   const offerText = "قاعدة ثلاجة عمودين بسعر 4000 ريال";
   const textKey = computeWhatsAppContentKey({ text: offerText });
   const photoKeyA = computeWhatsAppContentKey({
@@ -884,9 +883,8 @@ test("content occurrences auto-join: a re-posted offer does not spawn a competin
 });
 
 test("content occurrences: same words with genuinely new photos stay reviewable", async () => {
-  const { computeWhatsAppContentKey } = await import(
-    "./whatsapp-content-identity.ts"
-  );
+  const { computeWhatsAppContentKey } =
+    await import("./whatsapp-content-identity.ts");
   const offerText = "قاعدة ثلاجة عمودين بسعر 4000 ريال";
   const textKey = computeWhatsAppContentKey({ text: offerText });
   const photoKeyA = computeWhatsAppContentKey({
