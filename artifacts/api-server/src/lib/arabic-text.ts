@@ -55,6 +55,11 @@ export function foldArabicLetters(value: string): string {
     .replace(/[أإآٱ]/g, "ا")
     .replace(/ة/g, "ه")
     .replace(/ى/g, "ي")
+    // Persian yeh/kaf are the Arabic letters on another keyboard layout. NFKC
+    // decomposes the rial sign «﷼» (U+FDFC) into «ریال» with a Persian yeh, so
+    // without this fold the sign read as no currency at all.
+    .replace(/ی/g, "ي")
+    .replace(/ک/g, "ك")
     .toLocaleLowerCase();
 }
 
