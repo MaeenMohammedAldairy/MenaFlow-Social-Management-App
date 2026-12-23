@@ -64,7 +64,7 @@ type GroupMessageRow = {
 type AssociationRow = {
   leftMessageId: string;
   rightMessageId: string;
-  decision: string;
+  decision: WhatsAppContentAssociationDecision;
   contentBundleId: string | null;
   createdAt: Date;
 };

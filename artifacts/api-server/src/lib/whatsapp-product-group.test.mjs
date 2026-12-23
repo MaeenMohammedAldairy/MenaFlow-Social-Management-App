@@ -152,9 +152,8 @@ mock.module("@workspace/db", {
   namedExports: { db, ...tables },
 });
 
-const { resolveProductGroup, resolveProductGroups } = await import(
-  "./whatsapp-product-group.ts"
-);
+const { resolveProductGroup, resolveProductGroups } =
+  await import("./whatsapp-product-group.ts");
 
 const workspaceId = "ws-1";
 const scope = { workspaceId, instanceName: "inst", groupId: "group-1" };
