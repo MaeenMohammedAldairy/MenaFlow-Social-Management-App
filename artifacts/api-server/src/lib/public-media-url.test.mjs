@@ -80,6 +80,93 @@ test("does not use app-domain fallbacks when production disallows them", () => {
   );
 });
 
+test("falls back to a public HTTPS request origin only when nothing is configured", () => {
+  assert.equal(
+    resolvePublicMediaBaseUrl({ requestOrigin: "https://api.example.com" }),
+    "https://api.example.com",
+  );
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      requestOrigin: "https://api.example.com",
+      allowDeploymentFallbacks: false,
+    }),
+    "https://api.example.com",
+  );
+  // Plain-HTTP and credentialed public origins are never accepted.
+  assert.equal(
+    resolvePublicMediaBaseUrl({ requestOrigin: "http://api.example.com" }),
+    null,
+  );
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      requestOrigin: "https://user:pass@api.example.com",
+    }),
+    null,
+  );
+  // A configured base still wins over the request origin.
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://media.example.com",
+      requestOrigin: "https://api.example.com",
+    }),
+    "https://media.example.com",
+  );
+});
+
+test("signed URL minting falls back to the request origin in production when no base is configured", () => {
+  const original = {
+    key: process.env.ENCRYPTION_KEY,
+    base: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
+    nodeEnv: process.env.NODE_ENV,
+  };
+  try {
+    process.env.ENCRYPTION_KEY = "signed-media-url-test-key";
+    delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    delete process.env.NODE_ENV;
+
+    const url = new URL(
+      signedWhatsAppMediaUrl(
+        "media-fallback",
+        false,
+        "original",
+        "https://api.example.com",
+      ),
+    );
+    assert.equal(url.host, "api.example.com");
+    assert.equal(
+      verifySignedMediaRequest(
+        "media-fallback",
+        url.searchParams.get("expires"),
+        url.searchParams.get("signature"),
+      ),
+      true,
+    );
+    // A plain-HTTP public request origin cannot mint URLs in production.
+    assert.throws(
+      () =>
+        signedWhatsAppMediaUrl(
+          "media-fallback",
+          false,
+          "original",
+          "http://api.example.com",
+        ),
+      (error) =>
+        error instanceof PublicMediaUrlError &&
+        error.reason === "PUBLIC_MEDIA_BASE_URL_REQUIRED",
+    );
+  } finally {
+    if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = original.key;
+    if (original.base === undefined) {
+      delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    } else {
+      process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
+    }
+    if (original.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = original.nodeEnv;
+  }
+});
+
 test("rejects malformed configured public media origins", () => {
   assert.throws(
     () => resolvePublicMediaBaseUrl({ configuredBase: "not a valid origin" }),

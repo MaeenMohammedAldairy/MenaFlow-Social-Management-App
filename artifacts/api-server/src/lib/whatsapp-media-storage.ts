@@ -3,6 +3,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import sharp from "sharp";
 
+import { logger } from "./logger.ts";
 import {
   r2CreateSignedGetUrl,
   r2DeleteObject,
@@ -234,11 +235,25 @@ export async function createSignedMediaUrl(
     const cachedR2 = signedUrlCache.get(r2CacheKey);
     if (cachedR2 && cachedR2.expiresAtMs > now) return cachedR2.url;
     const headDeadline = AbortSignal.timeout(10_000);
-    const existsInR2 = await r2HeadObject(
-      r2config,
-      objectPath,
-      signal ? AbortSignal.any([signal, headDeadline]) : headDeadline,
-    );
+    let existsInR2 = false;
+    try {
+      existsInR2 = await r2HeadObject(
+        r2config,
+        objectPath,
+        signal ? AbortSignal.any([signal, headDeadline]) : headDeadline,
+      );
+    } catch (error) {
+      // A client disconnect is not a storage failure — keep it an abort.
+      if (signal?.aborted) throw error;
+      // A failed probe (network blip, R2 outage, or a token that can write
+      // but not read) must not 500 every display request: fall through to
+      // the Supabase signer, which still serves pre-switch objects, and log
+      // the probe failure so a misconfigured token is obvious in the logs.
+      logger.warn(
+        { err: error, objectPath },
+        "R2 object check failed; falling back to Supabase signer",
+      );
+    }
     if (existsInR2) {
       const url = r2CreateSignedGetUrl(r2config, objectPath, safeExpiresIn);
       putSignedUrlCache(r2CacheKey, url, safeExpiresIn, now);
@@ -347,15 +362,24 @@ export async function streamMediaObject(
 ): Promise<{ stream: Readable; contentLength: string | null; contentRange?: string | null; unsatisfied?: boolean }> {
   const r2config = r2StorageConfig();
   if (r2config) {
-    const result = await r2StreamObject(r2config, objectPath, { range, signal });
-    if (result.kind === "object") {
+    let result: Awaited<ReturnType<typeof r2StreamObject>> | null = null;
+    try {
+      result = await r2StreamObject(r2config, objectPath, { range, signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      logger.warn(
+        { err: error, objectPath },
+        "R2 object read failed; falling back to Supabase copy",
+      );
+    }
+    if (result?.kind === "object") {
       return {
         stream: result.stream,
         contentLength: result.contentLength,
         contentRange: result.contentRange,
       };
     }
-    if (result.kind === "unsatisfied") {
+    if (result?.kind === "unsatisfied") {
       return {
         stream: Readable.from([]),
         contentLength: "0",
@@ -363,9 +387,9 @@ export async function streamMediaObject(
         unsatisfied: true,
       };
     }
-    // Missing from R2: the object predates the switch, so read the
-    // Supabase copy. When Supabase is not configured at all the object
-    // simply is not there — report the historical not-found code.
+    // Missing from R2 (or the R2 read failed): the object predates the
+    // switch, so read the Supabase copy. When Supabase is not configured at
+    // all the object simply is not there — report the not-found code.
     const fallbackConfig = storageConfigSafe();
     if (!fallbackConfig) {
       throw new Error("SUPABASE_STORAGE_READ_HTTP_404");
@@ -410,7 +434,18 @@ async function streamFromSupabase(
 
 export async function hasMediaObject(objectPath: string): Promise<boolean> {
   const r2config = r2StorageConfig();
-  if (r2config && (await r2HeadObject(r2config, objectPath))) return true;
+  if (r2config) {
+    let existsInR2 = false;
+    try {
+      existsInR2 = await r2HeadObject(r2config, objectPath);
+    } catch (error) {
+      logger.warn(
+        { err: error, objectPath },
+        "R2 object check failed; falling back to Supabase check",
+      );
+    }
+    if (existsInR2) return true;
+  }
   const config = r2config ? storageConfigSafe() : storageConfig();
   if (!config) {
     if (r2config) return false;
