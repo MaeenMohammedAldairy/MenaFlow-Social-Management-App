@@ -75,6 +75,13 @@ jobs:
         env:
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
         run: node scripts/verify-migrations.mjs
+      - name: Match backup and restore clients to PostgreSQL 16
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client-16
+          fi
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - name: Run tests (PostgreSQL integration required)
         env:
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
