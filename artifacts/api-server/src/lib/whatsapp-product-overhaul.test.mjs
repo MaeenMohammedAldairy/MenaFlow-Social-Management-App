@@ -654,7 +654,7 @@ test("currencyCodeFromEvidence rejects non-ISO 3-letter words like DSP/LED/USB a
 });
 
 test("WhatsApp markdown/emoji description grounds cleanly, preserves Yemeni priceOptions, resolves YER, and remaps spans/facts to real UUIDs", () => {
-  assert.equal(PRODUCT_EXTRACTION_PROMPT_VERSION, "v9");
+  assert.equal(PRODUCT_EXTRACTION_PROMPT_VERSION, "v10");
 
   const realSources = [
     {
@@ -944,6 +944,61 @@ test("colloquial redundant thousands («65000 الف ريال») does not multip
     product.data.priceOptions?.map((o) => o.price),
     ["65000", "195000"],
   );
+});
+
+test("non-round redundant thousands («9500 الف ﷼» / «28500 الف ريال») are not multiplied by 1000, and «﷼» reads as a rial", () => {
+  // Live perfume-set ad: prices end in 500, so the old whole-multiple-of-1000
+  // guard let «9500 الف» inflate to 9500000 (and the southern 28500 to
+  // 28500000). The rial sign also decomposed under NFKC to a Persian-yeh
+  // «ریال» the currency token never matched, leaving the main price with no
+  // currency evidence at all.
+  const text = [
+    "مجموعة ديسكفري دايموند من إبراهيم القرشي",
+    "*• السعر  9500 الف ﷼*",
+    "*السعر فقط للجنوب 28500 الف ريال*",
+  ].join("\n");
+
+  assert.deepEqual(
+    findPriceMentions(text).map((m) => ({
+      value: m.value,
+      neighbourhood: m.neighbourhood,
+      hasCurrency: m.hasCurrency,
+    })),
+    [
+      { value: "9500", neighbourhood: "ريال", hasCurrency: true },
+      { value: "28500", neighbourhood: "ريال", hasCurrency: true },
+    ],
+  );
+
+  // Genuine short thousands still scale, fractions included.
+  assert.deepEqual(
+    findPriceMentions("السعر 25 ألف ريال").map((m) => m.value),
+    ["25000"],
+  );
+  assert.deepEqual(
+    findPriceMentions("السعر 9.5 ألف ريال").map((m) => m.value),
+    ["9500"],
+  );
+  assert.deepEqual(
+    findPriceMentions("السعر 1.5 ألف ريال").map((m) => m.value),
+    ["1500"],
+  );
+
+  // Even when the model echoes the over-multiplied claim, resolution recovers
+  // the unscaled amount instead of storing 9,500,000.
+  const resolved = resolveExtractedPrice({
+    claimed: "9500000",
+    evidenceQuote: "9500 الف ﷼",
+    currencyQuote: "﷼",
+    sourceText: text,
+  });
+  assert.equal(resolved.price, "9500");
+  assert.equal(resolved.status, "ambiguous");
+  assert.deepEqual(
+    resolved.options?.map((o) => o.price),
+    ["9500", "28500"],
+  );
+  assert.equal(resolved.options?.[0]?.currencyEvidence, "ريال");
 });
 
 test("camera watermark «OnePlus 12» after a SAR price never becomes a fake price option", () => {

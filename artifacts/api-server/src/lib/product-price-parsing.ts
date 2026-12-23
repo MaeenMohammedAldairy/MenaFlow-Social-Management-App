@@ -80,9 +80,19 @@ export type PriceMention = {
  * Tatweel («ريــال») is decoration, and without this a decorative spelling of
  * the currency word would read as "no price mentioned".
  */
+/**
+ * Persian yeh/kaf to their Arabic letters. NFKC decomposes the rial sign
+ * «﷼» (U+FDFC) into «ریال» spelled with a Persian yeh (U+06CC), which the
+ * currency token — written with an Arabic yeh (U+064A) — never matched:
+ * «9500 الف ﷼» read as a price with no currency beside it.
+ */
+function foldPersianLetters(value: string): string {
+  return value.replace(/ی/g, "ي").replace(/ک/g, "ك");
+}
+
 export function normalizePriceText(value: string): string {
   return collapseWhitespace(
-    toLatinDigits(stripArabicDiacritics(value.normalize("NFKC"))),
+    toLatinDigits(stripArabicDiacritics(foldPersianLetters(value.normalize("NFKC")))),
   );
 }
 
@@ -94,7 +104,7 @@ export function normalizePriceText(value: string): string {
  */
 export function normalizePriceTextPreservingLines(value: string): string {
   return collapseWhitespacePreservingLines(
-    toLatinDigits(stripArabicDiacritics(value.normalize("NFKC"))),
+    toLatinDigits(stripArabicDiacritics(foldPersianLetters(value.normalize("NFKC")))),
   );
 }
 
@@ -119,19 +129,29 @@ function applyMultiplier(value: string, multiplier: string): string | null {
   const [whole, fraction = ""] = value.split(".");
   const wholeBig = BigInt(whole);
   // Colloquial MENA ads often write the full thousands amount AND append
-  // «ألف/الف» for emphasis («65000 الف ريال», «195000 الف ريال», «15,000 ألف»).
-  // Scaling an integer already written as a whole multiple of 1,000 turns
-  // 65,000 into 65,000,000.
-  if (
-    !fraction &&
-    scale === 1_000 &&
-    wholeBig >= 1_000n &&
-    wholeBig % 1_000n === 0n
-  ) {
+  // «ألف/الف» for emphasis («65000 الف ريال», «195000 الف ريال», «15,000 ألف»,
+  // «9500 الف ريال», «28500 الف ريال»). Scaling an integer that already carries
+  // its thousands digits turns 65,000 into 65,000,000 and 9,500 into 9,500,000.
+  // The guard used to demand a whole multiple of 1,000, which let every price
+  // ending in 500 («9500», «28500») straight through to the ×1000. A genuine
+  // scaled amount is written short («25 ألف», «999 ألف») or decimal
+  // («9.5 ألف»), never with thousands digits already present.
+  if (!fraction && scale === 1_000 && wholeBig >= 1_000n) {
     return whole;
   }
-  const scaled = `${wholeBig * BigInt(scale)}${fraction ? `.${fraction}` : ""}`;
-  return scaled.replace(/\.+$/, "");
+  if (!fraction) return String(wholeBig * BigInt(scale));
+  // Scale the fraction with the whole («9.5 ألف» = 9500), instead of appending
+  // it after scaling («9.5 ألف» used to read as 9000.5).
+  const divisor = 10n ** BigInt(fraction.length);
+  const scaledNumerator =
+    (wholeBig * divisor + BigInt(fraction)) * BigInt(scale);
+  const scaledWhole = scaledNumerator / divisor;
+  const scaledFraction = scaledNumerator % divisor;
+  if (scaledFraction === 0n) return String(scaledWhole);
+  const fractionText = String(scaledFraction)
+    .padStart(fraction.length, "0")
+    .replace(/0+$/, "");
+  return fractionText ? `${scaledWhole}.${fractionText}` : String(scaledWhole);
 }
 
 const NUMBER_BODY = String.raw`\d+(?:[.,\u066C]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?`;
@@ -522,10 +542,12 @@ function normalizeCandidate(value: unknown): string | null {
 
 /**
  * When a merchant writes a colloquial redundant thousands suffix such as
- * «65000 الف ريال», a model may multiply 65,000 by 1,000 and return
- * `"65000000"`. If a grounded mention already wrote those full thousands digits
- * with a redundant «الف» suffix, recover the intended unscaled amount instead
- * of storing 65 million or discarding the price.
+ * «65000 الف ريال» or «9500 الف ريال», a model may multiply the full amount
+ * by 1,000 and return `"65000000"` / `"9500000"`. If a grounded mention
+ * already wrote those full thousands digits with a redundant «الف» suffix,
+ * recover the intended unscaled amount instead of storing 65 million or
+ * discarding the price. The raw digits need only reach the thousands — a
+ * whole-multiple-of-1,000 demand missed every «…500» price.
  */
 function matchRedundantThousandsClaim(
   claimed: string,
@@ -539,8 +561,7 @@ function matchRedundantThousandsClaim(
     if (!mention.multiplied || mention.value !== unscaled) return false;
     const rawDecimal = toDecimal(mention.raw);
     if (!rawDecimal || !/^\d+$/.test(rawDecimal)) return false;
-    const rawBig = BigInt(rawDecimal);
-    return rawBig >= 1_000n && rawBig % 1_000n === 0n;
+    return BigInt(rawDecimal) >= 1_000n;
   });
 }
 
