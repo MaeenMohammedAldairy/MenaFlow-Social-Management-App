@@ -59,6 +59,23 @@ test("an explicitly named currency still wins over the country", () => {
   });
 });
 
+test("the rial sign «﷼» reads as a bare rial, settled by the country", () => {
+  // NFKC decomposes U+FDFC into «ریال» with a Persian yeh; the sign must still
+  // settle exactly like a spelled-out bare «ريال» instead of reading as nothing.
+  assert.deepEqual(resolve("9500 الف ﷼", "YE"), {
+    code: "YER",
+    derivedFromCountry: true,
+  });
+  assert.deepEqual(resolve("9500 الف ﷼", "SA"), {
+    code: "SAR",
+    derivedFromCountry: true,
+  });
+  assert.deepEqual(resolve("9500 الف ﷼", null), {
+    code: null,
+    derivedFromCountry: false,
+  });
+});
+
 test("diacritics and spelling variants are normalized before matching", () => {
   assert.deepEqual(resolve("٤٥ رِيال يَمَنيّ", null), {
     code: "YER",

@@ -28,4 +28,6 @@
 // v9 asks for a literal source category and a message intent (offer/inquiry/
 // complaint/chat) beside the product facts; normalization grounds the former
 // and derives the latter when the model omits or invents it.
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v9";
+// v10 spells out that a full thousands amount with a trailing «الف» stays
+// unscaled even when it is not a whole multiple of 1,000 («9500 الف» = 9500).
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v10";
