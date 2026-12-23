@@ -137,6 +137,7 @@ async function withDirectInboxRoute(run) {
       }
       export const signedWhatsAppMediaUrl = (mediaId, _allowLocal, variant) =>
         "https://media.test/" + mediaId + "/" + variant;
+      export const signedMediaCacheMaxAgeSeconds = (variant) => variant === "thumbnail" ? 21600 : 300;
     `,
     "../lib/whatsapp-direct-media.ts": `
       export const serializeWhatsAppDirectAttachment = (media, sign) => ({

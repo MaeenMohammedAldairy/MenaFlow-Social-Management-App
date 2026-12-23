@@ -335,6 +335,7 @@ async function withBundledRoutes(options, run) {
     "public-media-url": `
       export class PublicMediaUrlError extends Error {}
       export const signedWhatsAppMediaUrl = (id) => "https://api.example.com/media/" + id;
+      export const signedMediaCacheMaxAgeSeconds = (variant) => variant === "thumbnail" ? 21600 : 300;
     `,
     "whatsapp-connection-reactivation": `export const mayReactivateWhatsAppConnection = async () => true;`,
     "whatsapp-auto-reply": `

@@ -286,6 +286,8 @@ const publicMediaExports = {
   PublicMediaUrlError: class extends Error {},
   signedWhatsAppMediaUrl: (id) => `https://media.example.test/whatsapp/${id}`,
   signedProductMediaUrl: (id) => `https://media.example.test/product/${id}`,
+  signedMediaCacheMaxAgeSeconds: (variant) =>
+    variant === "thumbnail" ? 21600 : 300,
   verifySignedMediaRequest: () => true,
   metaTokenEncryptionKey: () => "test-key",
   resolvePublicMediaBaseUrl: () => "https://media.example.test",
