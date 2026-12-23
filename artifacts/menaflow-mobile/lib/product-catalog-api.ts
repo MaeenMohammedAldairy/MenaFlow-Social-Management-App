@@ -381,6 +381,7 @@ export type WhatsAppProductExtractionsQuery = {
   sourceMessageId?: string;
   classification?: "product" | "not_product";
   statuses?: ProductExtractionListStatus[];
+  price?: "any" | "missing" | "present";
   senderRole?: "merchant" | "customer" | "unknown";
   limit?: number;
   offset?: number;
@@ -403,6 +404,7 @@ export async function getWhatsAppProductExtractions(
     sourceMessageId: query.sourceMessageId,
     classification: query.classification,
     status: query.statuses,
+    price: query.price,
     senderRole: query.senderRole,
     limit: query.limit,
     offset: query.offset,

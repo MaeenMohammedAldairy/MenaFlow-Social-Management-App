@@ -189,16 +189,14 @@ export async function preferredOfferSummary(
   return offer ?? null;
 }
 
-export async function catalogProductResponse(
+function buildProductResponseFields(
   product: typeof products.$inferSelect,
-  workspaceId: string,
-  postIds: string[] = [],
-  requestOrigin?: string,
+  productMediaUrls: string[],
+  mediaPreviews: ProductMediaPreview[],
+  postIds: string[],
+  supplier: Awaited<ReturnType<typeof productSupplierSummary>>,
+  preferredOffer: Awaited<ReturnType<typeof preferredOfferSummary>>,
 ) {
-  const productMediaUrls = [...new Set(mediaUrls(product.mediaUrls))].slice(
-    0,
-    20,
-  );
   const fields = {
     name: product.name,
     description: product.description,
@@ -212,11 +210,7 @@ export async function catalogProductResponse(
   return {
     ...product,
     mediaUrls: productMediaUrls,
-    mediaPreviews: await productMediaPreviews(
-      workspaceId,
-      productMediaUrls,
-      requestOrigin,
-    ),
+    mediaPreviews,
     postIds,
     /** Every empty field, so the catalog can badge an incomplete product. */
     missingFields,
@@ -244,11 +238,160 @@ export async function catalogProductResponse(
      */
     publicationText: productPostText(product),
     /** Who supplies this product, when extraction or the editor recorded one. */
-    supplier: await productSupplierSummary(workspaceId, product.supplierId),
+    supplier,
     /** The supplier offer this product's price came from, when one is linked. */
-    preferredOffer: await preferredOfferSummary(
-      workspaceId,
-      product.preferredOfferId,
-    ),
+    preferredOffer,
   };
+}
+
+export async function catalogProductResponse(
+  product: typeof products.$inferSelect,
+  workspaceId: string,
+  postIds: string[] = [],
+  requestOrigin?: string,
+) {
+  const productMediaUrls = [...new Set(mediaUrls(product.mediaUrls))].slice(
+    0,
+    20,
+  );
+  const [previews, supplier, preferredOffer] = await Promise.all([
+    productMediaPreviews(workspaceId, productMediaUrls, requestOrigin),
+    productSupplierSummary(workspaceId, product.supplierId),
+    preferredOfferSummary(workspaceId, product.preferredOfferId),
+  ]);
+  return buildProductResponseFields(
+    product,
+    productMediaUrls,
+    previews,
+    postIds,
+    supplier,
+    preferredOffer,
+  );
+}
+
+/**
+ * Batched catalog serialization: loads stored WhatsApp media previews,
+ * suppliers, and preferred offers across all page rows in 3 parallel queries
+ * instead of firing up to 3 × N queries simultaneously against the pool.
+ */
+export async function catalogProductResponses(
+  pageProducts: ReadonlyArray<typeof products.$inferSelect>,
+  workspaceId: string,
+  postIdsByProduct: ReadonlyMap<string, string[]>,
+  requestOrigin?: string,
+) {
+  if (pageProducts.length === 0) return [];
+  const mediaUrlsByProduct = new Map<string, string[]>();
+  const storedMediaIds = new Set<string>();
+  const supplierIds = new Set<string>();
+  const offerIds = new Set<string>();
+  for (const product of pageProducts) {
+    const urls = [...new Set(mediaUrls(product.mediaUrls))].slice(0, 20);
+    mediaUrlsByProduct.set(product.id, urls);
+    for (const id of urls) {
+      if (!/^https?:\/\//i.test(id) && !productMediaInfo(id, workspaceId)) {
+        storedMediaIds.add(id);
+      }
+    }
+    if (product.supplierId) supplierIds.add(product.supplierId);
+    if (product.preferredOfferId) offerIds.add(product.preferredOfferId);
+  }
+  const [storedMediaRows, supplierRows, offerRows] = await Promise.all([
+    storedMediaIds.size
+      ? db
+          .select({
+            id: menaWhatsAppMessageMedia.id,
+            mediaType: menaWhatsAppMessageMedia.mediaType,
+          })
+          .from(menaWhatsAppMessageMedia)
+          .where(
+            and(
+              eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+              eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              inArray(menaWhatsAppMessageMedia.id, [...storedMediaIds]),
+            ),
+          )
+      : [],
+    supplierIds.size
+      ? db
+          .select({
+            id: menaProductSuppliers.id,
+            displayName: menaProductSuppliers.displayName,
+            preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
+            role: menaProductSuppliers.role,
+            trust: menaProductSuppliers.trust,
+            productMessageCount: menaProductSuppliers.productMessageCount,
+            lastSeenAt: menaProductSuppliers.lastSeenAt,
+          })
+          .from(menaProductSuppliers)
+          .where(
+            and(
+              eq(menaProductSuppliers.workspaceId, workspaceId),
+              inArray(menaProductSuppliers.id, [...supplierIds]),
+            ),
+          )
+      : [],
+    offerIds.size
+      ? db
+          .select({
+            id: menaProductSupplierOffers.id,
+            supplierId: menaProductSupplierOffers.supplierId,
+            productId: menaProductSupplierOffers.productId,
+            suggestionId: menaProductSupplierOffers.suggestionId,
+            label: menaProductSupplierOffers.label,
+            price: menaProductSupplierOffers.price,
+            currency: menaProductSupplierOffers.currency,
+            rawPriceText: menaProductSupplierOffers.rawPriceText,
+            status: menaProductSupplierOffers.status,
+            confidence: menaProductSupplierOffers.confidence,
+            observedAt: menaProductSupplierOffers.observedAt,
+            expiresAt: menaProductSupplierOffers.expiresAt,
+          })
+          .from(menaProductSupplierOffers)
+          .where(
+            and(
+              eq(menaProductSupplierOffers.workspaceId, workspaceId),
+              inArray(menaProductSupplierOffers.id, [...offerIds]),
+            ),
+          )
+      : [],
+  ]);
+  const storedPreviewById = new Map<string, ProductMediaPreview>();
+  for (const media of storedMediaRows) {
+    const url = productMediaUrl(media.id, media.mediaType, requestOrigin);
+    if (url) storedPreviewById.set(media.id, { id: media.id, url, mediaType: media.mediaType });
+  }
+  const supplierById = new Map(supplierRows.map((row) => [row.id, row]));
+  const offerById = new Map(offerRows.map((row) => [row.id, row]));
+
+  return pageProducts.map((product) => {
+    const urls = mediaUrlsByProduct.get(product.id) ?? [];
+    const previews = urls.flatMap((id) => {
+      const parsed = productMediaInfo(id, workspaceId);
+      if (parsed) {
+        const url = signedProductMediaUrl(
+          id,
+          parsed.mediaType === "image" ? "thumbnail" : "original",
+          requestOrigin,
+        );
+        return url ? [{ id, url, mediaType: parsed.mediaType }] : [];
+      }
+      if (/^https?:\/\//i.test(id)) {
+        const preview = externalMediaPreview(id);
+        return preview ? [preview] : [];
+      }
+      const stored = storedPreviewById.get(id);
+      return stored ? [stored] : [];
+    });
+    return buildProductResponseFields(
+      product,
+      urls,
+      previews,
+      postIdsByProduct.get(product.id) ?? [],
+      product.supplierId ? (supplierById.get(product.supplierId) ?? null) : null,
+      product.preferredOfferId
+        ? (offerById.get(product.preferredOfferId) ?? null)
+        : null,
+    );
+  });
 }

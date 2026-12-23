@@ -19,8 +19,10 @@
 
 import { currencyCodeFromEvidence } from "./product-currency-resolution.ts";
 import {
+  collapseArabicLetterRuns,
   collapseWhitespace,
   collapseWhitespacePreservingLines,
+  foldArabicLetters,
   snapToTokenBoundary,
   stripArabicDiacritics,
   toLatinDigits,
@@ -491,8 +493,18 @@ function buildPriceOptions(
       nextBreak = normalized.indexOf("\n", nextBreak + 1);
     }
     const unit = mention.neighbourhood;
-    const currency = currencyCodeFromEvidence(unit) ??
-      (/^سعودي(?:\s+ريال)?$/u.test(unit) ? "SAR" : /^يمني(?:\s+ريال)?$/u.test(unit) ? "YER" : null);
+    const normalizedUnit = collapseArabicLetterRuns(
+      stripArabicDiacritics(foldArabicLetters(unit.normalize("NFKC"))),
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+    const currency =
+      currencyCodeFromEvidence(unit) ??
+      (/^(?:ال)?سعودي(?:\s+(?:ال)?ريال)?(?:\s+فقط)?$/u.test(normalizedUnit)
+        ? "SAR"
+        : /^(?:ال)?يمني(?:\s+(?:ال)?ريال)?(?:\s+فقط)?$/u.test(normalizedUnit)
+          ? "YER"
+          : null);
     const label = mention.priceLabel === "السعر" ? undefined : mention.priceLabel;
     const key = JSON.stringify([mention.value, currency, label]);
     if (seen.has(key)) continue;

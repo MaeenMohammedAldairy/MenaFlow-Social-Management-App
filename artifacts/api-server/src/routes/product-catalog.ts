@@ -25,6 +25,7 @@ import {
   mediaRequestOrigin,
   productMediaPreviews,
   catalogProductResponse,
+  catalogProductResponses,
 } from "./product-route-helpers";
 
 router.get("/social/products", requireWorkspace, async (req, res) => {
@@ -153,18 +154,17 @@ router.get("/social/products", requireWorkspace, async (req, res) => {
     );
   }
   const lastProduct = pageProducts.at(-1);
+  const serializedProducts = await catalogProductResponses(
+    pageProducts,
+    workspaceId,
+    postIdsByProduct,
+    requestOrigin,
+  );
   res.json({
-    products: await Promise.all(
-      pageProducts.map(async (product) => ({
-        ...(await catalogProductResponse(
-          product,
-          workspaceId,
-          postIdsByProduct.get(product.id) ?? [],
-          requestOrigin,
-        )),
-        publicationHistory: publicationHistoryByProduct.get(product.id) ?? [],
-      })),
-    ),
+    products: serializedProducts.map((product) => ({
+      ...product,
+      publicationHistory: publicationHistoryByProduct.get(product.id) ?? [],
+    })),
     hasMore,
     nextCursor:
       hasMore && lastProduct ? encodeProductCatalogCursor(lastProduct) : null,

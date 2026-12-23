@@ -919,3 +919,19 @@ test("generated SKUs distinguish products read from the same messages", async ()
   );
   assert.match(generatedProductSku(ids, "حقيبة سفر|4500"), /^MF-[0-9A-F]{16}$/);
 });
+
+test("price options recognize reversed Saudi/Yemeni currency phrasing with spacing, elongation, and فقط", async () => {
+  const { resolveExtractedPrice } = await import("./product-price-parsing.ts");
+  for (const sample of [
+    { text: "بسعر 11 سعودي ريال فقط", claimed: "11", currency: "SAR" },
+    { text: "بسعر 40 سعودي  ريااال", claimed: "40", currency: "SAR" },
+    { text: "السعر 1500 يمني ريااال فقط", claimed: "1500", currency: "YER" },
+  ]) {
+    const parsed = resolveExtractedPrice({
+      claimed: sample.claimed,
+      evidenceQuote: sample.text,
+      sourceText: sample.text,
+    });
+    assert.equal(parsed.options[0]?.currency, sample.currency, sample.text);
+  }
+});
