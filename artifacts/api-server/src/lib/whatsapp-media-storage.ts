@@ -208,7 +208,9 @@ export async function createSignedMediaUrl(
     resolvedUrl = parsed.toString();
   }
 
-  const cacheTtlMs = Math.min(Math.floor(safeExpiresIn / 2), 1800) * 1000;
+  // Half the signed lifetime, capped at 12h: a 24h thumbnail signature stays
+  // cached for 12h instead of re-signing every 30 minutes.
+  const cacheTtlMs = Math.min(Math.floor(safeExpiresIn / 2), 43_200) * 1000;
   if (signedUrlCache.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
     const oldestKey = signedUrlCache.keys().next().value;
     if (oldestKey !== undefined) signedUrlCache.delete(oldestKey);

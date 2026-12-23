@@ -40,9 +40,11 @@ import { assertWorkspaceContext } from "./workspace-record-access";
 import {
   FAILED_MEDIA_REVIVAL_COOLDOWN_MS,
   MEDIA_UPSTREAM_EXPIRY_AGE_MS,
+  isStorageQuotaUploadError,
   mediaDownloadAttemptLimit,
   mediaDownloadFailureReason,
   mediaDownloadRetryAt,
+  mediaStorageQuotaRetryAt,
   messageAgeMs,
   shouldReviveFailedMedia,
   sortWhatsAppMediaByUrgency,
@@ -942,12 +944,20 @@ async function storeMedia(
     });
     const unsupported = UNSUPPORTED_MEDIA_REASONS.has(failureReason);
     const terminalStatus = unsupported ? "not_required" : "failed";
+    // A storage-quota refusal (402) parks the row for hours with the attempt
+    // refunded below: the bytes came from the provider fine, only the store
+    // is refused until the org cycle resets, and failing terminally here
+    // would discard media WhatsApp may not serve again.
+    const storageQuota = isStorageQuotaUploadError(failureReason);
     const retry =
       !unsupported &&
-      isRetryableMediaError(failureReason) &&
-      attempt.downloadAttempts < attemptLimit;
+      (storageQuota ||
+        (isRetryableMediaError(failureReason) &&
+          attempt.downloadAttempts < attemptLimit));
     const retryAt = retry
-      ? nextRetryAt(attempt.downloadAttempts, new Date())
+      ? storageQuota
+        ? mediaStorageQuotaRetryAt(new Date())
+        : nextRetryAt(attempt.downloadAttempts, new Date())
       : null;
     const settledRow = await runWithActiveParentMessageLock(
       message.workspaceId,
@@ -960,6 +970,13 @@ async function storeMedia(
             failureReason,
             lastError: failureReason,
             nextAttemptAt: retryAt,
+            // The quota refusal is not this row's failure: give the attempt
+            // back so a long restriction cannot exhaust the limit.
+            ...(storageQuota
+              ? {
+                  downloadAttempts: sql`greatest(${menaWhatsAppMessageMedia.downloadAttempts} - 1, 0)`,
+                }
+              : {}),
             updatedAt: new Date(),
           })
           .where(claimFence)
@@ -1216,11 +1233,15 @@ async function storeDirectMedia(
       messageAgeMs: messageAgeMs(media.createdAt, new Date()),
       errorCode,
     });
+    const storageQuota = isStorageQuotaUploadError(failureReason);
     const retry =
-      isRetryableMediaError(failureReason) &&
-      attempt.downloadAttempts < attemptLimit;
+      storageQuota ||
+      (isRetryableMediaError(failureReason) &&
+        attempt.downloadAttempts < attemptLimit);
     const retryAt = retry
-      ? nextRetryAt(attempt.downloadAttempts, new Date())
+      ? storageQuota
+        ? mediaStorageQuotaRetryAt(new Date())
+        : nextRetryAt(attempt.downloadAttempts, new Date())
       : null;
     const [settledRow] = await db
       .update(menaWhatsAppDirectMessageMedia)
@@ -1229,6 +1250,13 @@ async function storeDirectMedia(
         errorCode: failureReason,
         lastError: failureReason,
         nextAttemptAt: retryAt,
+        // Refund the attempt: the org quota refused the store, and a long
+        // restriction must not exhaust this row's attempt limit.
+        ...(storageQuota
+          ? {
+              downloadAttempts: sql`greatest(${menaWhatsAppDirectMessageMedia.downloadAttempts} - 1, 0)`,
+            }
+          : {}),
         updatedAt: new Date(),
       })
       .where(

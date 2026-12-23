@@ -8,6 +8,9 @@ import {
   mediaDownloadAttemptLimit,
   mediaDownloadFailureReason,
   isExpiredWhatsAppMediaFailure,
+  isStorageQuotaUploadError,
+  mediaStorageQuotaRetryAt,
+  MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS,
   messageAgeMs,
   shouldReviveFailedMedia,
 } from "./whatsapp-media-expiry-policy.ts";
@@ -208,4 +211,22 @@ test("a failed download revives only when retryable, fresh enough, and rested", 
     }),
     false,
   );
+});
+
+test("a storage-quota upload refusal parks for hours instead of failing terminally", () => {
+  assert.equal(
+    isStorageQuotaUploadError("SUPABASE_STORAGE_UPLOAD_HTTP_402"),
+    true,
+  );
+  assert.equal(
+    isStorageQuotaUploadError("SUPABASE_STORAGE_UPLOAD_HTTP_500"),
+    false,
+  );
+  assert.equal(isStorageQuotaUploadError("EVOLUTION_MEDIA_HTTP_402"), false);
+  assert.equal(isStorageQuotaUploadError(null), false);
+  assert.equal(
+    mediaStorageQuotaRetryAt(now).getTime(),
+    now.getTime() + MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS,
+  );
+  assert.equal(MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS, 6 * 60 * 60_000);
 });

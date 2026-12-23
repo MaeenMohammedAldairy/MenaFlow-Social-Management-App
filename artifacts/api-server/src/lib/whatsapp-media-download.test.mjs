@@ -144,6 +144,9 @@ async function loadMediaDownloadWorker({
       export const MEDIA_UPSTREAM_EXPIRY_AGE_MS = 21 * 24 * 60 * 60 * 1000;
       export const shouldReviveFailedMedia = () => false;
       export const mediaDownloadRetryAt = (attempt, now = new Date()) => new Date(now.getTime() + Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, (Number.isFinite(attempt) ? attempt : 0) - 1)));
+      export const MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS = 6 * 60 * 60_000;
+      export const isStorageQuotaUploadError = (code) => code?.trim() === "SUPABASE_STORAGE_UPLOAD_HTTP_402";
+      export const mediaStorageQuotaRetryAt = (now = new Date()) => new Date(now.getTime() + MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS);
       const __waUrgencyTime = (v) => v instanceof Date ? v.getTime() : v ? new Date(v).getTime() : null;
       export const sortWhatsAppMediaByUrgency = (rows) => [...rows].sort((a, b) => {
         const aSent = __waUrgencyTime(a.messageTimestamp), bSent = __waUrgencyTime(b.messageTimestamp);

@@ -259,7 +259,7 @@ test("signed media verification accepts signatures from ENCRYPTION_KEY_PREVIOUS 
   }
 });
 
-test("signed media URLs stay identical inside a 30-minute bucket and keep at least a 60-minute TTL", () => {
+test("signed media URLs stay identical inside their bucket: originals 30m/60m TTL, thumbnails 6h/24h TTL", () => {
   const original = {
     key: process.env.ENCRYPTION_KEY,
     base: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
@@ -272,22 +272,43 @@ test("signed media URLs stay identical inside a 30-minute bucket and keep at lea
     delete process.env.NODE_ENV;
 
     const baseSec = 1_800_000_000;
+    // Originals keep the short policy: 30-minute buckets, 60–90 minute TTL.
+    Date.now = () => (baseSec + 10) * 1000;
+    const originalFirst = signedWhatsAppMediaUrl(
+      "media-cache",
+      false,
+      "original",
+    );
+    const originalExpires = Number(
+      new URL(originalFirst).searchParams.get("expires"),
+    );
+    assert.ok(originalExpires - (baseSec + 10) >= 3600);
+    assert.ok(originalExpires - (baseSec + 10) <= 5400);
+    Date.now = () => (baseSec + 1810) * 1000;
+    assert.notEqual(
+      signedWhatsAppMediaUrl("media-cache", false, "original"),
+      originalFirst,
+    );
+
+    // Thumbnails live a day in 6-hour buckets so client disk caches keep
+    // hitting the same URL instead of re-downloading previews hourly.
     Date.now = () => (baseSec + 10) * 1000;
     const first = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
     const firstExpires = Number(new URL(first).searchParams.get("expires"));
-    assert.ok(firstExpires - (baseSec + 10) >= 3600);
-    assert.ok(firstExpires - (baseSec + 10) <= 5400);
+    assert.ok(firstExpires - (baseSec + 10) >= 86_400);
+    assert.ok(firstExpires - (baseSec + 10) <= 86_400 + 21_600);
 
     Date.now = () => (baseSec + 1700) * 1000;
     const second = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
     assert.equal(second, first);
 
-    Date.now = () => (baseSec + 1810) * 1000;
+    // baseSec sits 7200s into its 6h bucket, so the next bucket starts at +14400.
+    Date.now = () => (baseSec + 14_410) * 1000;
     const third = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
     assert.notEqual(third, first);
     assert.equal(
       Number(new URL(third).searchParams.get("expires")),
-      firstExpires + 1800,
+      firstExpires + 21_600,
     );
   } finally {
     Date.now = original.now;

@@ -3048,7 +3048,14 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
           const failureReason: ExtractionReasonCode =
             plan.kind === "quota_pause"
               ? "PAUSED_AI_QUOTA"
-              : reasonCodeFromLastError(reason);
+              : plan.kind === "storage_pause"
+                ? // Parked on the storage org quota, not dead: the photos are
+                  // stored and the job wakes after the cycle reset re-tests
+                  // the read path. FAILED_MEDIA_UNRECOVERABLE would tell the
+                  // merchant the pictures are gone when they are merely
+                  // unreachable for now.
+                  "WAITING_MEDIA"
+                : reasonCodeFromLastError(reason);
           const updated = await updateJob(job, {
             status: plan.status,
             stage:
@@ -3076,7 +3083,9 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
             return;
           }
           const willRetry =
-            plan.kind === "retry" || plan.kind === "provider_backoff";
+            plan.kind === "retry" ||
+            plan.kind === "provider_backoff" ||
+            plan.kind === "storage_pause";
           await recordExtractionEvent({
             workspaceId: job.workspaceId,
             event: extractionEventForReason(failureReason),
@@ -3097,7 +3106,11 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
                 { markQuotaPaused: plan.kind === "quota_pause" },
               )
             : 0;
-          if (plan.kind === "quota_pause" || plan.kind === "provider_backoff") {
+          if (
+            plan.kind === "quota_pause" ||
+            plan.kind === "provider_backoff" ||
+            plan.kind === "storage_pause"
+          ) {
             logger.warn(
               {
                 workspaceId: job.workspaceId,
@@ -3109,7 +3122,9 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
               },
               plan.kind === "quota_pause"
                 ? "PRODUCT_EXTRACTION_PAUSED_FOR_AI_QUOTA"
-                : "PRODUCT_EXTRACTION_BACKED_OFF_FOR_PROVIDER",
+                : plan.kind === "storage_pause"
+                  ? "PRODUCT_EXTRACTION_PAUSED_FOR_STORAGE_QUOTA"
+                  : "PRODUCT_EXTRACTION_BACKED_OFF_FOR_PROVIDER",
             );
           } else {
             logger.error(

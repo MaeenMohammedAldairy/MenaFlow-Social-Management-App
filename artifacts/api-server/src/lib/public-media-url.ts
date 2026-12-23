@@ -113,6 +113,26 @@ export function resolvePublicMediaBaseUrl(input: {
 
 const SIGNED_MEDIA_URL_TTL_SECONDS = 3600;
 const SIGNED_MEDIA_URL_BUCKET_SECONDS = 1800;
+/**
+ * Thumbnails live a day, quantized into 6-hour buckets. The signed URL is
+ * part of the client's cache key, so the hourly rotation of the original
+ * variant forced every device to re-download the same previews from storage
+ * (egress) many times a day. A thumbnail is a low-resolution derivative of
+ * an already-authorized media row; a day of bearer validity buys a ~12x
+ * longer stable URL, which is what makes the on-device disk cache and the
+ * route Cache-Control below actually hit. Originals keep the short TTL.
+ */
+const THUMBNAIL_SIGNED_MEDIA_URL_TTL_SECONDS = 86_400;
+const THUMBNAIL_SIGNED_MEDIA_URL_BUCKET_SECONDS = 21_600;
+
+/** HTTP cache lifetime the media routes may promise for a signed variant. */
+export function signedMediaCacheMaxAgeSeconds(
+  variant: SignedMediaVariant,
+): number {
+  return variant === "thumbnail"
+    ? THUMBNAIL_SIGNED_MEDIA_URL_BUCKET_SECONDS
+    : 300;
+}
 
 export type SignedMediaScope = "whatsapp" | "product";
 export type SignedMediaVariant = "original" | "thumbnail" | "instagram-jpeg";
@@ -149,14 +169,20 @@ function buildSignedMediaUrl(input: {
       ? `${/^https?:\/\//i.test(localBase) ? "" : "http://"}${localBase}`
       : "");
   if (!base) throw new PublicMediaUrlError("PUBLIC_MEDIA_BASE_URL_REQUIRED");
-  // Quantize expiry into 30-minute buckets so repeated refetches emit identical
-  // signed URLs for disk and HTTP caches while guaranteeing a 60–90 minute TTL.
+  // Quantize expiry into buckets so repeated refetches emit identical signed
+  // URLs for disk and HTTP caches: 30-minute buckets (60–90 minute TTL) for
+  // originals, 6-hour buckets (24–30 hour TTL) for thumbnails.
+  const ttlSeconds =
+    input.variant === "thumbnail"
+      ? THUMBNAIL_SIGNED_MEDIA_URL_TTL_SECONDS
+      : SIGNED_MEDIA_URL_TTL_SECONDS;
+  const bucketSeconds =
+    input.variant === "thumbnail"
+      ? THUMBNAIL_SIGNED_MEDIA_URL_BUCKET_SECONDS
+      : SIGNED_MEDIA_URL_BUCKET_SECONDS;
   const nowSeconds = Math.floor(Date.now() / 1000);
   const expires =
-    Math.ceil(
-      (nowSeconds + SIGNED_MEDIA_URL_TTL_SECONDS) /
-        SIGNED_MEDIA_URL_BUCKET_SECONDS,
-    ) * SIGNED_MEDIA_URL_BUCKET_SECONDS;
+    Math.ceil((nowSeconds + ttlSeconds) / bucketSeconds) * bucketSeconds;
   const signingKey = deriveSignedMediaKey(metaTokenEncryptionKey(), input.scope);
   const signature = createHmac("sha256", signingKey)
     .update(`${input.scope}:${input.mediaId}:${expires}:${input.variant}`)

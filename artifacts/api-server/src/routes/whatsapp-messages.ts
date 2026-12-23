@@ -28,6 +28,7 @@ import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 import {
   hasReadyWhatsAppThumbnail,
   resolveSignedWhatsAppMediaUrl,
+  signedMediaCacheMaxAgeSeconds,
   signedWhatsAppMediaUrl,
   verifySignedMediaRequest,
 } from "../lib/public-media-url";
@@ -251,7 +252,11 @@ async function mediaResponse(
   }
   if (media.storageProvider === "supabase") {
     assertMediaObjectPath(storagePath);
-    const redirectUrl = await createSignedMediaUrl(storagePath, 3600, signal);
+    const redirectUrl = await createSignedMediaUrl(
+      storagePath,
+      variant === "thumbnail" ? 86_400 : 3600,
+      signal,
+    );
     return { kind: "redirect" as const, redirectUrl };
   }
   const rootPath = path.resolve(WHATSAPP_MEDIA_STORAGE_ROOT);
@@ -303,13 +308,20 @@ async function serveMedia(
       return;
     }
     if (file.kind === "redirect") {
-      res.setHeader("Cache-Control", "private, max-age=300");
+      res.setHeader(
+        "Cache-Control",
+        `private, max-age=${signedMediaCacheMaxAgeSeconds(variant)}`,
+      );
       res.setHeader("Location", file.redirectUrl);
       res.status(302).end();
       return;
     }
     source = file.stream;
-    if (signed) res.setHeader("Cache-Control", "private, max-age=300");
+    if (signed)
+      res.setHeader(
+        "Cache-Control",
+        `private, max-age=${signedMediaCacheMaxAgeSeconds(variant)}`,
+      );
     await sendMediaResponse(res, file);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;

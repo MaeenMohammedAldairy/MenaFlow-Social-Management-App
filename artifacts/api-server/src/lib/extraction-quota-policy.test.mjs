@@ -3,6 +3,7 @@ import test from "node:test";
 
 const {
   DEFAULT_EXTRACTION_QUOTA_PAUSE_MS,
+  EXTRACTION_STORAGE_QUOTA_PAUSE_MS,
   EXTRACTION_BASE_RETRY_DELAY_MS,
   EXTRACTION_COOLING_DOWN_MIN_DELAY_MS,
   EXTRACTION_GATEWAY_MAX_ATTEMPTS,
@@ -17,6 +18,7 @@ const {
   isGatewayProviderFailureReason,
   isProviderAuthFailureReason,
   isQuotaExhaustedReason,
+  isStorageQuotaExhaustedReason,
   isTransientProviderFailureReason,
   resolveExtractionQuotaPauseMs,
   extractionRetryDelayMs,
@@ -59,6 +61,43 @@ test("an exhausted quota keeps the job pending and returns its attempt", () => {
     plan.nextRunAt.getTime(),
     now.getTime() + DEFAULT_EXTRACTION_QUOTA_PAUSE_MS,
   );
+});
+
+test("a storage-quota refusal (402) parks pending, refunds the attempt, and pauses the workspace", () => {
+  for (const reason of [
+    "PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_402",
+    "SUPABASE_STORAGE_READ_HTTP_402",
+    "SUPABASE_STORAGE_SIGN_HTTP_402",
+    "SUPABASE_STORAGE_UPLOAD_HTTP_402",
+  ]) {
+    assert.equal(isStorageQuotaExhaustedReason(reason), true, reason);
+    const plan = planExtractionFailure({
+      reason,
+      attempts: EXTRACTION_MAX_ATTEMPTS,
+      now,
+    });
+    assert.equal(plan.kind, "storage_pause", reason);
+    assert.equal(plan.status, "pending", reason);
+    assert.equal(plan.consumeAttempt, false, reason);
+    assert.equal(plan.pauseWorkspaceQueue, true, reason);
+    assert.equal(
+      plan.nextRunAt.getTime(),
+      now.getTime() + EXTRACTION_STORAGE_QUOTA_PAUSE_MS,
+      reason,
+    );
+  }
+  // Neighbours that are not the org quota keep their existing plans.
+  assert.equal(
+    isStorageQuotaExhaustedReason(
+      "PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_500",
+    ),
+    false,
+  );
+  assert.equal(
+    isStorageQuotaExhaustedReason("SUPABASE_STORAGE_READ_HTTP_404"),
+    false,
+  );
+  assert.equal(isStorageQuotaExhaustedReason(null), false);
 });
 
 test("the quota pause applies on the last attempt too, so it never fails the job", () => {
