@@ -5,9 +5,11 @@
  * exposed to the merchant's app over HTTPS without making the bucket public.
  *
  * Two halves. The base URL is resolved from configuration (`MENA_PUBLIC_MEDIA_BASE_URL`,
- * then the app domain, with a development-only loopback exception) and every
- * caller that builds a URL has to agree on it or images render on one screen
- * and not the next. The URL is then signed: an HMAC over the media id, the
+ * then the app domain, then — as a last resort — the request's own public
+ * HTTPS origin, so one missing variable cannot silently blank every image;
+ * loopback origins stay a development-only exception) and every caller that
+ * builds a URL has to agree on it or images render on one screen and not the
+ * next. The URL is then signed: an HMAC over the media id, the
  * expiry and the variant, verified by the two public-media routes before any
  * byte is read.
  *
@@ -57,6 +59,37 @@ function resolveLoopbackRequestOrigin(requestOrigin?: string): string | null {
   }
 }
 
+/**
+ * Last-resort base: the public HTTPS origin a request arrived on. The HMAC
+ * signature — not the host — is the access gate, so minting a URL on the
+ * request's own origin cannot widen access; it only keeps media display
+ * working when `MENA_PUBLIC_MEDIA_BASE_URL` was never configured, which
+ * would otherwise null out every signed URL. Plain-HTTP public origins and
+ * credentialed origins are never accepted here, and loopback previews stay
+ * on the development-only `resolveLoopbackRequestOrigin` path above.
+ */
+function resolvePublicRequestOrigin(requestOrigin?: string): string | null {
+  if (!requestOrigin) return null;
+  try {
+    const url = new URL(requestOrigin);
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      url.protocol !== "https:" ||
+      !hostname ||
+      url.username ||
+      url.password ||
+      hostname === "localhost" ||
+      hostname === "::1" ||
+      /^127(?:\.\d{1,3}){3}$/.test(hostname)
+    ) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 export function resolvePublicMediaBaseUrl(input: {
   configuredBase?: string;
   expoPublicDomain?: string;
@@ -73,7 +106,10 @@ export function resolvePublicMediaBaseUrl(input: {
     const expoPublicDomain = allowDeploymentFallbacks
       ? input.expoPublicDomain?.trim()
       : undefined;
-    if (!expoPublicDomain) return null;
+    if (!expoPublicDomain) {
+      // Nothing configured: fall back to the request's own public origin.
+      return resolvePublicRequestOrigin(input.requestOrigin);
+    }
     try {
       const normalized = /^[a-z][a-z\d+.-]*:\/\//i.test(expoPublicDomain)
         ? expoPublicDomain
@@ -155,7 +191,11 @@ function buildSignedMediaUrl(input: {
   const publicBase = resolvePublicMediaBaseUrl({
     configuredBase: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
     allowDeploymentFallbacks: development,
-    ...(development && input.allowLocalHttp && input.requestOrigin
+    // Offer the request origin in every environment: loopback previews use
+    // it in development, and a public HTTPS origin is the last-resort base
+    // when nothing is configured. Development callers that forbid local
+    // URLs (allowLocalHttp=false) keep the previous behavior.
+    ...(input.requestOrigin && (input.allowLocalHttp || !development)
       ? { requestOrigin: input.requestOrigin }
       : {}),
     ...(development

@@ -306,3 +306,38 @@ test("mediaStorageConfigurationStatus accepts complete R2 alone and rejects part
     },
   );
 });
+
+test("signed URL, existence check, and read fall back to Supabase when the R2 probe fails", async () => {
+  const { hasMediaObject, readMediaObject } =
+    await import("./whatsapp-media-storage.ts");
+  await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
+    async (reqUrl, init) => {
+      if (isR2RequestUrl(reqUrl)) {
+        // E.g. a write-only token: every read probe is denied.
+        return new Response("forbidden", { status: 403 });
+      }
+      if (init?.method === "HEAD") return new Response(null, { status: 200 });
+      if (init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            signedURL:
+              "/object/sign/whatsapp-media/ws/probe-fails.jpg?token=legacy",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(Buffer.from("legacy-bytes"), { status: 200 });
+    },
+    async () => {
+      const url = await createSignedMediaUrl("ws/probe-fails.jpg", 3600);
+      assert.equal(
+        url,
+        "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/ws/probe-fails.jpg?token=legacy",
+      );
+      assert.equal(await hasMediaObject("ws/probe-fails.jpg"), true);
+      const bytes = await readMediaObject("ws/probe-fails.jpg");
+      assert.equal(bytes.toString(), "legacy-bytes");
+    },
+  );
+});
