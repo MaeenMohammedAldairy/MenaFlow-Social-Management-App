@@ -272,6 +272,15 @@ function baseSignedHeaders(
 
 const EMPTY_PAYLOAD_HASH = sha256Hex("");
 
+/**
+ * Hashed-payload placeholder for pre-signed URLs. Unlike header-signed
+ * requests (which transmit `x-amz-content-sha256`), a pre-signed URL carries
+ * no payload hash, so S3/R2 servers reconstruct the canonical request with
+ * `UNSIGNED-PAYLOAD`. Signing a pre-signed URL with the empty-body hash
+ * therefore fails verification with SignatureDoesNotMatch.
+ */
+const UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD";
+
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
@@ -423,7 +432,7 @@ export function r2CreateSignedGetUrl(
     query,
     `host:${new URL(config.endpoint).host}\n`,
     "host",
-    EMPTY_PAYLOAD_HASH,
+    UNSIGNED_PAYLOAD,
   ].join("\n");
   const stringToSign = [
     "AWS4-HMAC-SHA256",
