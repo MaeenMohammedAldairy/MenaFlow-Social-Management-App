@@ -366,6 +366,16 @@ async function safeLocalMedia(row: typeof posts.$inferSelect) {
   const productMediaIds = mediaIds.filter((id) =>
     id.startsWith("product-media-"),
   );
+  const productMediaR2 = Boolean(
+    process.env.R2_ACCESS_KEY_ID?.trim() &&
+      process.env.R2_SECRET_ACCESS_KEY?.trim() &&
+      (process.env.R2_ACCOUNT_ID?.trim() || process.env.R2_ENDPOINT?.trim()),
+  );
+  const productMediaObjectStorage = Boolean(
+    process.env.SUPABASE_URL ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      productMediaR2,
+  );
   const productMedia = [];
   for (const id of productMediaIds) {
     const info = productMediaInfo(id, row.workspaceId);
@@ -374,7 +384,7 @@ async function safeLocalMedia(row: typeof posts.$inferSelect) {
     if (!resolved.startsWith(`${MEDIA_ROOT}${path.sep}`)) {
       throw new Error("INVALID_PRODUCT_MEDIA_PATH");
     }
-    const buffer = process.env.SUPABASE_URL || process.env.SUPABASE_SERVICE_ROLE_KEY
+    const buffer = productMediaObjectStorage
       ? await readMediaObject(info.storagePath)
       : await readFile(resolved);
     productMedia.push({
@@ -382,10 +392,11 @@ async function safeLocalMedia(row: typeof posts.$inferSelect) {
       ...info,
       buffer,
       mediaIndex: mediaIds.indexOf(id),
-      storageProvider:
-        process.env.SUPABASE_URL || process.env.SUPABASE_SERVICE_ROLE_KEY
-          ? "supabase" as const
-          : "local" as const,
+      storageProvider: productMediaR2
+        ? ("r2" as const)
+        : productMediaObjectStorage
+          ? ("supabase" as const)
+          : ("local" as const),
     });
   }
   const orderedMedia = [...whatsAppMedia, ...productMedia]
@@ -399,7 +410,7 @@ async function safeLocalMedia(row: typeof posts.$inferSelect) {
   }
   const result = [];
   for (const item of orderedMedia) {
-    if (item.storageProvider === "supabase") {
+    if (item.storageProvider === "supabase" || item.storageProvider === "r2") {
       result.push({ ...item, buffer: await readMediaObject(item.storagePath) });
       continue;
     }

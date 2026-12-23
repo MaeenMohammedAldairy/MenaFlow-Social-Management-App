@@ -334,7 +334,8 @@ async function hasUsableFile(
   provider: string,
 ): Promise<boolean> {
   if (!filePath) return false;
-  if (provider === "supabase") return hasMediaObject(filePath);
+  if (provider === "supabase" || provider === "r2")
+    return hasMediaObject(filePath);
   try {
     const file = await stat(filePath);
     return file.isFile() && file.size > 0;
@@ -412,7 +413,7 @@ type AcquiredMedia =
       storageKey: string;
       storagePath: string;
       thumbnailPath: string | null;
-      provider: "supabase" | "local";
+      provider: "supabase" | "r2" | "local";
       fileName: string;
       sizeBytes: number;
       downloadMs: number;
@@ -531,7 +532,7 @@ async function acquireAndStoreMediaBuffer(input: {
   );
   const uploadMs = Math.round(performance.now() - uploadStartedAt);
   const storagePath =
-    provider === "supabase"
+    provider === "supabase" || provider === "r2"
       ? objectPath
       : path.join(
           MEDIA_ROOT,
@@ -553,7 +554,7 @@ async function acquireAndStoreMediaBuffer(input: {
     try {
       const thumbnail = await createMediaThumbnail(downloaded.buffer);
       const thumbObjectPath = thumbnailObjectPath(objectPath);
-      if (provider === "supabase") {
+      if (provider === "supabase" || provider === "r2") {
         await storeMediaObject(thumbObjectPath, thumbnail, "image/webp");
         thumbnailPath = thumbObjectPath;
       } else {
@@ -1857,12 +1858,16 @@ async function buildMediaThumbnail(
     throw new Error("MEDIA_SOURCE_UNAVAILABLE");
   }
   const original =
-    candidate.storageProvider === "supabase"
+    candidate.storageProvider === "supabase" ||
+    candidate.storageProvider === "r2"
       ? await readMediaObject(candidate.storagePath)
       : await readLocalMedia(candidate.storagePath);
   const thumbnail = await createMediaThumbnail(original);
   let thumbnailPath = thumbnailObjectPath(candidate.storagePath);
-  if (candidate.storageProvider === "supabase") {
+  if (
+    candidate.storageProvider === "supabase" ||
+    candidate.storageProvider === "r2"
+  ) {
     await storeMediaObject(thumbnailPath, thumbnail, "image/webp");
   } else {
     thumbnailPath = path.join(

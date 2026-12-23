@@ -123,3 +123,180 @@ test("readMediaObject aborts with MEDIA_OBJECT_TOO_LARGE when payload exceeds ma
     }
   }
 });
+
+// ---------------------------------------------------------------------------
+// Dual-provider routing (R2 primary, Supabase fallback for legacy objects)
+// ---------------------------------------------------------------------------
+
+const DUAL_STORAGE_ENV_KEYS = [
+  "SUPABASE_URL",
+  "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_STORAGE_BUCKET",
+  "R2_ACCOUNT_ID",
+  "R2_ACCESS_KEY_ID",
+  "R2_SECRET_ACCESS_KEY",
+  "R2_BUCKET",
+  "R2_ENDPOINT",
+];
+const DUAL_R2_ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
+const DUAL_R2_ENV = {
+  R2_ACCOUNT_ID: DUAL_R2_ACCOUNT_ID,
+  R2_ACCESS_KEY_ID: "test-access-key",
+  R2_SECRET_ACCESS_KEY: "test-secret-access-key",
+};
+const DUAL_SUPABASE_ENV = {
+  SUPABASE_URL: "https://example.supabase.co",
+  SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
+  SUPABASE_STORAGE_BUCKET: "whatsapp-media",
+};
+
+async function withDualStorageEnv(overrides, fetchImpl, fn) {
+  const saved = new Map(
+    DUAL_STORAGE_ENV_KEYS.map((key) => [key, process.env[key]]),
+  );
+  const originalFetch = globalThis.fetch;
+  for (const key of DUAL_STORAGE_ENV_KEYS) delete process.env[key];
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  globalThis.fetch = fetchImpl;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of DUAL_STORAGE_ENV_KEYS) {
+      const value = saved.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test("storeMediaObject writes to R2 and returns 'r2' when R2 is configured", async () => {
+  const { storeMediaObject } = await import("./whatsapp-media-storage.ts");
+  const calls = [];
+  await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
+    async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      return new Response(null, { status: 200 });
+    },
+    async () => {
+      const provider = await storeMediaObject(
+        "ws/r2-write.jpg",
+        Buffer.from("bytes"),
+        "image/jpeg",
+      );
+      assert.equal(provider, "r2");
+    },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0].url,
+    `https://${DUAL_R2_ACCOUNT_ID}.r2.cloudflarestorage.com/whatsapp-media/ws/r2-write.jpg`,
+  );
+  assert.equal(calls[0].method, "PUT");
+});
+
+test("createSignedMediaUrl prefers an R2 presigned URL when the object is in R2", async () => {
+  const calls = [];
+  const url = await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
+    async (reqUrl, init) => {
+      calls.push({ url: String(reqUrl), method: init?.method });
+      return new Response(null, { status: 200 });
+    },
+    () => createSignedMediaUrl("ws/r2-signed.jpg", 86_400),
+  );
+  assert.ok(
+    url.startsWith(
+      `https://${DUAL_R2_ACCOUNT_ID}.r2.cloudflarestorage.com/whatsapp-media/ws/r2-signed.jpg?`,
+    ),
+  );
+  assert.match(url, /X-Amz-Signature=[0-9a-f]{64}/);
+  assert.equal(
+    calls.length,
+    1,
+    "only the R2 HEAD probe, no Supabase sign call",
+  );
+  assert.equal(calls[0].method, "HEAD");
+});
+
+test("createSignedMediaUrl falls back to Supabase signing for pre-switch objects", async () => {
+  const calls = [];
+  const url = await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
+    async (reqUrl, init) => {
+      calls.push({ url: String(reqUrl), method: init?.method });
+      if (String(reqUrl).includes("r2.cloudflarestorage.com")) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({
+          signedURL:
+            "/object/sign/whatsapp-media/ws/r2-fallback.jpg?token=legacy",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+    () => createSignedMediaUrl("ws/r2-fallback.jpg", 3600),
+  );
+  assert.equal(
+    url,
+    "https://example.supabase.co/storage/v1/object/sign/whatsapp-media/ws/r2-fallback.jpg?token=legacy",
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, "HEAD");
+  assert.equal(calls[1].method, "POST");
+});
+
+test("readMediaObject and hasMediaObject fall back to Supabase on an R2 miss", async () => {
+  const { hasMediaObject, readMediaObject } =
+    await import("./whatsapp-media-storage.ts");
+  await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
+    async (reqUrl, init) => {
+      const host = String(reqUrl);
+      if (host.includes("r2.cloudflarestorage.com")) {
+        return new Response("missing", { status: 404 });
+      }
+      if (init?.method === "HEAD") return new Response(null, { status: 200 });
+      return new Response(Buffer.from("legacy-bytes"), { status: 200 });
+    },
+    async () => {
+      const bytes = await readMediaObject("ws/legacy-read.jpg");
+      assert.equal(bytes.toString(), "legacy-bytes");
+      assert.equal(await hasMediaObject("ws/legacy-read.jpg"), true);
+    },
+  );
+
+  await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
+    async () => new Response(null, { status: 404 }),
+    async () => {
+      assert.equal(await hasMediaObject("ws/nowhere.jpg"), false);
+    },
+  );
+});
+
+test("mediaStorageConfigurationStatus accepts complete R2 alone and rejects partial R2", async () => {
+  const { mediaStorageConfigurationStatus } =
+    await import("./whatsapp-media-storage.ts");
+  const noopFetch = async () => new Response(null, { status: 200 });
+
+  await withDualStorageEnv({ ...DUAL_R2_ENV }, noopFetch, async () => {
+    assert.deepEqual(mediaStorageConfigurationStatus(), { configured: true });
+  });
+
+  await withDualStorageEnv(
+    { ...DUAL_SUPABASE_ENV, R2_ACCESS_KEY_ID: "lonely-key" },
+    noopFetch,
+    async () => {
+      assert.deepEqual(mediaStorageConfigurationStatus(), {
+        configured: false,
+        reason: "incomplete",
+      });
+    },
+  );
+});

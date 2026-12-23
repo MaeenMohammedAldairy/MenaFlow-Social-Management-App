@@ -17,10 +17,10 @@ import {
 import { readMediaObject } from "./whatsapp-media-storage.ts";
 
 async function readStoredVisionObject(locator: {
-  provider: "supabase" | "local";
+  provider: "supabase" | "r2" | "local";
   locator: string;
 }): Promise<Buffer> {
-  return locator.provider === "supabase"
+  return locator.provider === "supabase" || locator.provider === "r2"
     ? readMediaObject(locator.locator)
     : readFile(locator.locator);
 }

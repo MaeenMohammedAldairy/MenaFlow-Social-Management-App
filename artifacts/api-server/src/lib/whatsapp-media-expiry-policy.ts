@@ -232,7 +232,11 @@ export const MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS = 6 * 60 * 60_000;
 export function isStorageQuotaUploadError(
   errorCode: string | null | undefined,
 ): boolean {
-  return errorCode?.trim() === "SUPABASE_STORAGE_UPLOAD_HTTP_402";
+  const code = errorCode?.trim();
+  return (
+    code === "SUPABASE_STORAGE_UPLOAD_HTTP_402" ||
+    code === "R2_STORAGE_UPLOAD_HTTP_402"
+  );
 }
 
 export function mediaStorageQuotaRetryAt(now: Date = new Date()): Date {

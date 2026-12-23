@@ -241,10 +241,10 @@ function isComparableImage(row: MediaRow): boolean {
 }
 
 async function readStoredObject(locator: {
-  provider: "supabase" | "local";
+  provider: "supabase" | "r2" | "local";
   locator: string;
 }): Promise<Buffer> {
-  return locator.provider === "supabase"
+  return locator.provider === "supabase" || locator.provider === "r2"
     ? readMediaObject(locator.locator)
     : readFile(locator.locator);
 }
