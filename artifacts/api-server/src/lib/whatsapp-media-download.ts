@@ -268,21 +268,37 @@ function mediaBuffer(payload: Record<string, unknown>): Buffer | null {
     const encoded = nested.base64.includes(",")
       ? nested.base64.slice(nested.base64.indexOf(",") + 1)
       : nested.base64;
+    // Metadata can understate the size. Avoid allocating an oversized decode;
+    // byteLength alone overestimates wrapped Base64, so bound that case too.
+    if (Buffer.byteLength(encoded, "base64") > MAX_WHATSAPP_MEDIA_BYTES) {
+      if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+        throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
+      }
+      const bounded = Buffer.allocUnsafe(MAX_WHATSAPP_MEDIA_BYTES + 1);
+      const written = bounded.write(encoded, "base64");
+      if (written > MAX_WHATSAPP_MEDIA_BYTES) {
+        throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
+      }
+      return written ? bounded.subarray(0, written) : null;
+    }
     const buffer = Buffer.from(encoded, "base64");
     return buffer.length > 0 ? buffer : null;
   }
   const serialized = asRecord(nested.buffer);
   if (
     serialized?.type === "Buffer" &&
-    Array.isArray(serialized.data) &&
-    serialized.data.every(
+    Array.isArray(serialized.data)
+  ) {
+    if (serialized.data.length > MAX_WHATSAPP_MEDIA_BYTES) {
+      throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
+    }
+    if (!serialized.data.every(
       (byte) =>
         typeof byte === "number" &&
         Number.isInteger(byte) &&
         byte >= 0 &&
         byte <= 255,
-    )
-  ) {
+    )) return null;
     const buffer = Buffer.from(serialized.data);
     return buffer.length > 0 ? buffer : null;
   }

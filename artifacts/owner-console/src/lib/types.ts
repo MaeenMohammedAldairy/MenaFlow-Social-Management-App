@@ -184,6 +184,7 @@ export type WorkspaceDetailResponse = {
     createdBy: string;
     updatedAt: string;
   };
+  effectiveSubscription?: { planId: string; status: string };
   subscription: {
     planId: string;
     status: string;

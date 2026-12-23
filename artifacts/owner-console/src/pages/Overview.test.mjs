@@ -14,7 +14,11 @@ const sampleOverview = {
     total: 12,
     last30Days: 3,
     byPlan: [{ planId: "free", total: 10 }],
-    byStatus: [{ status: "active", total: 12 }],
+    byStatus: [
+      { status: "active", total: 10 },
+      { status: "trial_expired", total: 1 },
+      { status: "expired", total: 1 },
+    ],
   },
   usage: { aiGenerations: 42, postsCreated: 18 },
   channels: {
@@ -46,6 +50,13 @@ test("Overview renders workspace and usage totals", async () => {
         root.render(createElement(Overview, { token: "owner-token" }));
       });
       await act(async () => {});
+      assert.ok(container.textContent.includes("تجربة منتهية"));
+      assert.ok(container.textContent.includes("اشتراك منتهٍ"));
+      assert.ok(
+        container.textContent.includes(
+          "مجموع فترات الاستخدام الحالية لكل مساحة",
+        ),
+      );
       assert.ok(container.textContent.includes("42"));
       assert.ok(container.textContent.includes("12"));
     } finally {

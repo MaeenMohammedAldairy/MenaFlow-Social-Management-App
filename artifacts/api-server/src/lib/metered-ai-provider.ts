@@ -60,7 +60,7 @@ export class SubscriptionAiQuotaError extends Error {
  * What the caller does with an answer before it is worth a unit: it returns
  * normally when the answer is usable, or throws when it is not.
  */
-export type AiProviderGuard = (result: AiProviderResult) => void;
+export type AiProviderGuard = (result: AiProviderResult) => void | Promise<void>;
 
 export type AiCallPurpose = "content" | "auto_reply" | "product_extraction" | "vision_grouping";
 
@@ -94,7 +94,7 @@ export async function callMeteredAiProvider(
     // JSON that will not parse — raises from here, and the refund happens in the
     // same period the charge was taken from. Guarding outside this function
     // cannot do that: the period key is only known here.
-    guard?.(result);
+    await guard?.(result);
     if (planQuotaApproaching(quota.used, quota.planLimit)) {
       await notifyQuotaApproaching(workspaceId, "aiGenerations");
     }

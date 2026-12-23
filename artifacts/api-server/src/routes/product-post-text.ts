@@ -251,6 +251,7 @@ router.post(
         // refunds the unit; the same pure pair runs again below, on the same
         // content, to produce the text that gets stored.
         (result) => {
+          abortController.signal.throwIfAborted();
           const assessed = validateProductPostText({
             text: draftFrom(result.content),
             product,

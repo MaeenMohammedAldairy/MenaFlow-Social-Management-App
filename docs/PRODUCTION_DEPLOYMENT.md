@@ -459,3 +459,62 @@ The worker requires `EXPO_PUSH_ACCESS_TOKEN` and the push worker to be enabled;
 `push-notification-retention` prunes settled/expired rows after retention.
 Both schema changes are additive; no production migration is applied by a local
 build or by these instructions.
+
+## Release gates: WhatsApp edit ordering and mobile connectivity
+
+1. Verify the target project and its migration ledger, take a restorable backup,
+   and rehearse on staging first. For new databases apply
+   `supabase/migrations/20261223000000_whatsapp_provider_edited_at.sql` before
+   starting the new API or workers. The Drizzle snapshot is **not** a second
+   production migration. Do not backfill the edit clock from local `updated_at`.
+   Verify the following returns `timestamp with time zone` and `YES`:
+
+   ```sql
+   SELECT data_type, is_nullable FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name = 'mena_whatsapp_messages'
+     AND column_name = 'provider_edited_at';
+   ```
+
+   On MenaFlow the live ledger records `20261223223450`, mapped in
+   `migration-history.test.mjs`. Do not reapply it. Drain old writers,
+   deploy the API and workers, check `/api/readyz` for HTTP 200 and no stale
+   workers. If rolling the app back, keep the nullable column; older writers
+   cannot enforce provider edit ordering. Pause ingestion if ordering is at risk.
+2. In a dedicated test workspace with test recipients, send the same WhatsApp
+   image twice, then newer and older timestamped edits. Verify one message,
+   one extraction job and the newest price. Use a private test Page and linked
+   Instagram test account for a single scheduled image. Compare remote IDs
+   with saved channel results. For an uncertain result follow
+   `PUBLISHING_RECOVERY.md`; never retry merely because a response was lost.
+   Use a capped provider account and compare workspace usage before and after
+   one accepted draft and one rejected draft. Check vendor spend separately.
+3. Match production CPU, memory, DB pool, latency and replica count before
+   interpreting load measurements. Record throughput, p95/p99, errors, pool
+   wait time and peak RSS under normal traffic and bursts; verify one stock
+   reservation per available unit and no duplicate replies before promoting.
+4. From `artifacts/menaflow-mobile`, export both Metro bundles with
+   `pnpm exec expo export --platform android --platform ios --output-dir dist/native`.
+   This does not compile or sign native code. With the intended EAS project,
+   preview variables and signing credentials configured, run
+   `eas build --platform all --profile preview`. Install on both platforms.
+   Disconnect during a list refresh and during order creation. Confirm that
+   reconnecting retries failed reads without replaying writes. Check the order
+   list before manually retrying a timed-out order. Confirm Arabic RTL layout,
+   screen reader announcements and switching workspaces on a slow connection.
+
+### Decision: recovery of paid extraction results
+
+The job's `rawExtractionResponse` is diagnostic data, not a replay cache. It
+may contain a rejected answer and is not proof of a committed suggestion or a
+charge. Retry confirmed transaction aborts in memory, but do not automatically
+reuse this field after a crash. Existing suggestion snapshots and input hashes
+can identify an already committed result, not an in-flight provider request.
+
+A durable checkpoint would need a separate accepted-result state scoped to the
+workspace, job generation, source content and media fingerprints, prompt/model
+version and billing period. Require claim fencing, redaction, bounded retention,
+workspace deletion coverage and atomic consumption with the suggestion write.
+Reject stale input on recovery. A crash between provider acceptance and the
+checkpoint still requires provider-side idempotency or a verifiable request
+receipt. Do not promise exactly-once vendor billing or enable a raw-response
+cache without these controls and a reviewed retention policy.

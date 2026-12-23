@@ -1812,6 +1812,9 @@ export async function processProductExtractionJob(
     });
     return;
   }
+  // Media preparation may outlive the claim. Refresh it only if this worker
+  // still owns the same generation before starting a metered extraction.
+  if (!(await updateJob(job, { stage: "extraction" }))) return;
   let extraction: Awaited<ReturnType<typeof extractWhatsAppProductCandidates>>;
   try {
     extraction = await extractWhatsAppProductCandidates(
@@ -1975,7 +1978,7 @@ export async function processProductExtractionJob(
     senderId:
       sourceMessages.find((message) => message.senderId)?.senderId ?? null,
   });
-  const persisted = await db.transaction(async (transaction) => {
+  const persistExtraction = () => db.transaction(async (transaction) => {
     await transaction.execute(sql`
       SELECT pg_advisory_xact_lock(
         hashtextextended(${`product-extraction:${job.workspaceId}`}, 0)
@@ -2522,6 +2525,8 @@ export async function processProductExtractionJob(
                 signals: [],
               },
             ];
+      // Batch per suggestion; keep invalid scores out of the entire insert.
+      const matches: (typeof menaProductMatchCandidates.$inferInsert)[] = [];
       for (const matchCandidate of matchCandidateRows) {
         const candidateScore = normalizeMatchScore(matchCandidate.score);
         if (candidateScore.formatted === null) {
@@ -2539,7 +2544,7 @@ export async function processProductExtractionJob(
           );
           continue;
         }
-        await transaction.insert(menaProductMatchCandidates).values({
+        matches.push({
           id: randomUUID(),
           workspaceId: job.workspaceId,
           suggestionId,
@@ -2550,13 +2555,18 @@ export async function processProductExtractionJob(
           signals: sanitizeJsonbValue(matchCandidate.signals ?? []),
         });
       }
-      for (const messageId of candidate.sourceMessageIds) {
-        await transaction.insert(productExtractionSources).values({
-          workspaceId: job.workspaceId,
-          messageId,
-          suggestionId,
-          itemIndex: itemIndex + 1,
-        });
+      if (matches.length) {
+        await transaction.insert(menaProductMatchCandidates).values(matches);
+      }
+      if (candidate.sourceMessageIds.length) {
+        await transaction.insert(productExtractionSources).values(
+          candidate.sourceMessageIds.map((messageId) => ({
+            workspaceId: job.workspaceId,
+            messageId,
+            suggestionId,
+            itemIndex: itemIndex + 1,
+          })),
+        );
       }
     }
     return {
@@ -2568,6 +2578,16 @@ export async function processProductExtractionJob(
     };
   });
 
+  // PostgreSQL aborted the entire transaction on either conflict. Retry once
+  // with fresh locks and ownership checks, not another metered model call.
+  // Never infer rollback from a lost connection or an ambiguous commit.
+  const persisted = await persistExtraction().catch((error: unknown) => {
+    const cause = error instanceof Error && !("code" in error) ? error.cause : error;
+    const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+    if (code !== "40001" && code !== "40P01") throw error;
+    logger.warn({ jobId: job.id, code }, "PRODUCT_EXTRACTION_TRANSACTION_RETRY");
+    return persistExtraction();
+  });
   if (persisted.outcome === "claim_lost") {
     await releaseSupersededGeneration(job);
     logger.info(

@@ -214,6 +214,7 @@ test(
         // Native north/south regional prices on products
         // (applied live as 20261222193644). Sentinels: price_north et al.
         "20261222016000_product_regional_prices.sql",
+        "20261223000000_whatsapp_provider_edited_at.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -250,6 +251,7 @@ test(
     // --- Phase 1: database behind the latest migrations ---
     const missingBefore = await findMissingSchemaRequirements();
     for (const expected of [
+      "mena_whatsapp_messages.provider_edited_at",
       "mena_product_extraction_suggestions.dismissed_from_status",
       "mena_whatsapp_webhook_inbox.dead_lettered_at",
       "mena_whatsapp_group_selections.link_automation",

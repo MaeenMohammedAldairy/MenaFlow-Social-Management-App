@@ -6,6 +6,7 @@ import {
   extractWhatsAppTextFromMessage,
   extractWhatsAppWebhookBatch,
   extractWhatsAppWebhookMessageId,
+  providerEditTime,
   filterHistoryRecordsForGroup,
   getWhatsAppRecordRemoteJids,
   isWhatsAppRevokeProtocolMessage,
@@ -325,4 +326,25 @@ test("extractWhatsAppWebhookBatch expands data.keys delete batches and inherits 
   assert.deepEqual(expanded?.[2], { key: { id: "m3", remoteJid: "789@g.us" } });
 
   assert.deepEqual(extractWhatsAppWebhookBatch({ data: { keys: [] } }), []);
+});
+
+test("only a matching edit envelope supplies a provider revision clock", () => {
+  const ms = Date.now() - 1000;
+  const edit = {
+    type: "MESSAGE_EDIT",
+    key: { id: "m" },
+    editedMessage: { conversation: "updated" },
+    timestampMs: String(ms),
+  };
+  const wrapped = (protocolMessage) => ({
+    editedMessage: { message: { protocolMessage } },
+  });
+  assert.equal(providerEditTime(wrapped(edit), "m").getTime(), ms);
+  assert.equal(providerEditTime(wrapped(edit), "other"), null);
+  assert.equal(providerEditTime({ messageTimestamp: ms }, "m"), null);
+  for (const timestampMs of [null, Math.floor(ms / 1000), ms + 86400000, "bad"])
+    assert.equal(
+      providerEditTime(wrapped({ ...edit, timestampMs }), "m"),
+      null,
+    );
 });

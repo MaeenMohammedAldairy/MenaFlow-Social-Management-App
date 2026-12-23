@@ -1605,3 +1605,24 @@ test("a competing supplier turn blocks lexical links, but another sender does no
     "auto",
   );
 });
+
+test("an index alone is not a paid fingerprint; explicit non-product readings retain their slot", () => {
+  assert.deepEqual(
+    normalizeWhatsAppImageFingerprints(
+      '{"images":[{"index":"1","category":"حقيبة"}]}',
+      2,
+    ),
+    [null, null],
+  );
+  const readings = normalizeWhatsAppImageFingerprints(
+    JSON.stringify([
+      { index: 0 },
+      { index: 1, isProduct: false },
+      { index: 2, category: "حقيبة" },
+    ]),
+    3,
+  );
+  assert.equal(readings[0], null);
+  assert.equal(readings[1].isProduct, false);
+  assert.equal(readings[2].category, "حقيبة");
+});

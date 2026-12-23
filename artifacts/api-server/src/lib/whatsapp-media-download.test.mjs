@@ -189,6 +189,7 @@ async function loadMediaDownloadWorker({
       entryPoints: [
         new URL("./whatsapp-media-download.ts", import.meta.url).pathname,
       ],
+      footer: { js: "export { mediaBuffer };" },
       bundle: true,
       platform: "node",
       format: "esm",
@@ -961,4 +962,33 @@ test("M1-2: selected.length === 0 guards not_required update with pending & non-
   assert.deepEqual(concurrentWorker.ops.requeued, [
     { wsId: "ws-1", msgId: "msg-m1-2" },
   ]);
+});
+
+test("media decoding limits actual bytes even with absent metadata and wrapped Base64", async () => {
+  const { mod } = await loadMediaDownloadWorker({});
+  const max = 20 * 1024 * 1024;
+  const prefix = "A".repeat(Math.floor(max / 3) * 4);
+  const limit = /WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED/;
+  assert.throws(
+    () => mod.mediaBuffer({ data: { base64: prefix + "AAAA" } }),
+    limit,
+  );
+  assert.throws(() => mod.mediaBuffer({ base64: prefix + "\nAAAA" }), limit);
+  assert.throws(
+    () =>
+      mod.mediaBuffer({
+        buffer: {
+          type: "Buffer",
+          data: new Proxy([], {
+            get: (_, key) => (key === "length" ? max + 1 : undefined),
+          }),
+        },
+      }),
+    limit,
+  );
+  const exact = mod.mediaBuffer({
+    base64: "data:image/jpeg;base64," + prefix + "\r\nAAE=",
+  });
+  assert.equal(exact.length, max);
+  assert.equal(exact.at(-1), 1);
 });

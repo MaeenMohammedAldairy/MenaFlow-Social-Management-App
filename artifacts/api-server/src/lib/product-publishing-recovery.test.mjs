@@ -39,3 +39,10 @@ test("post-publish persistence failures preserve confirmed and uncertain Meta ou
     /channelResult\?\.status === "publishing"[\s\S]*?channelResult\?\.status === "unknown"[\s\S]*?status: "publishing"/,
   );
 });
+
+test("a lost job claim stops the engine before the external write", () => {
+  assert.match(
+    source,
+    /async \(channel, result\) => \{[\s\S]*?const \[saved\] = await db[\s\S]*?publicationJobFence\(job\)[\s\S]*?\.returning\(\{ id: posts.id \}\);[\s\S]*?if \(!saved\) throw/,
+  );
+});

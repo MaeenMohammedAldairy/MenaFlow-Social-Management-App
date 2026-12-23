@@ -224,3 +224,46 @@ test("no new workers start after driver ownership is lost", async () => {
   assert.deepEqual(result.ran, ["first"]);
   assert.deepEqual(result.deferred, ["second"]);
 });
+
+test("limited ticks prioritize wrapped replies without starving extraction or changing explicit runs", async () => {
+  let clock = 0;
+  const names = [
+    "meta-auto-replies",
+    "whatsapp-auto-replies",
+    "maintenance",
+    "product-extraction",
+  ];
+  const definitions = names.map((name) =>
+    worker(name, {
+      run: async () => {
+        if (name === "product-extraction") clock += 20;
+      },
+    }),
+  );
+  const run = (options) =>
+    runWorkerPass({
+      definitions,
+      now: () => clock,
+      budgetMs: 10,
+      inFlight: new Set(),
+      ...options,
+    });
+  const wrapped = await run({ startOffset: 2 });
+  assert.deepEqual(wrapped.ran, [
+    "maintenance",
+    "meta-auto-replies",
+    "whatsapp-auto-replies",
+    "product-extraction",
+  ]);
+  const leading = await run({ startOffset: 3 });
+  assert.deepEqual(leading.ran, ["product-extraction"]);
+  assert.deepEqual(leading.deferred, names.slice(0, 3));
+  assert.deepEqual((await run({ startOffset: 2, budgetMs: 0 })).ran, [
+    ...names.slice(2),
+    ...names.slice(0, 2),
+  ]);
+  assert.deepEqual(
+    (await run({ only: ["product-extraction"], startOffset: 2 })).ran,
+    ["product-extraction"],
+  );
+});

@@ -14,6 +14,7 @@ const state = { media: [], fingerprints: [], messages: [] };
 const warnings = [];
 let meteredCalls = 0;
 let meteredFailure = null;
+let visionContent = null;
 let mediaReads = 0;
 const readIds = [];
 
@@ -120,17 +121,18 @@ mock.module("./metered-ai-provider.ts", {
       user: input.user,
     }),
     resolveVisionGroupingMaxQuotaShare: () => 0.2,
-    callMeteredAiProvider: async () => {
+    callMeteredAiProvider: async (_workspaceId, _options, guard) => {
       meteredCalls += 1;
-      if (!meteredFailure)
-        return {
-          provider: "test",
-          model: "stub",
-          content: JSON.stringify({
-            images: [{ isProduct: true, category: "مشط" }],
-          }),
-        };
-      throw meteredFailure;
+      if (meteredFailure) throw meteredFailure;
+      const response = {
+        provider: "test",
+        model: "stub",
+        content:
+          visionContent ??
+          JSON.stringify({ images: [{ isProduct: true, category: "مشط" }] }),
+      };
+      await guard(response);
+      return response;
     },
   },
 });
@@ -908,4 +910,40 @@ test("informational review notes reach persisted candidates without entering rev
   );
   assert.deepEqual(incomplete.notes, ["incomplete_album"]);
   assert.equal(incomplete.result.reviewOnlyIds?.has("img-1"), true);
+});
+
+test("empty vision answers are rejected by the meter and never cached", async (t) => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  t.after(() => {
+    visionContent = null;
+    resetWhatsAppVisionGroupingState();
+  });
+  state.media = [mediaRow];
+  state.fingerprints = [];
+  savedReadings.length = warnings.length = meteredCalls = 0;
+  mediaReadError =
+    meteredFailure =
+    storedPause =
+    storedHeadroom =
+    preCallHeadroom =
+      null;
+  visionContent = '{"images":[{"index":0}]}';
+  const result = await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+  assert.equal(meteredCalls, 1);
+  assert.equal(result.read, 0);
+  assert.equal(savedReadings.length, 0);
+  assert.ok(
+    warnings.some(
+      (row) =>
+        row.fields.error?.message ===
+        "WHATSAPP_VISION_EMPTY_FINGERPRINT_RESPONSE",
+    ),
+  );
 });

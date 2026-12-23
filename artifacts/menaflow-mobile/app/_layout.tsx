@@ -74,6 +74,7 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { useColors } from "@/hooks/useColors";
 import { WebFocusRing } from "@/components/WebFocusRing";
 import { installWebStyleSafety } from "@/lib/web-style-safety";
+import { isNetworkReadError } from "@/lib/user-error-message";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import {
   markNetworkAvailable,
@@ -123,7 +124,7 @@ function reportApiError(
     apiErrorListener?.(notice);
     return;
   }
-  if (apiErrorStatus(error) === null && error instanceof TypeError) {
+  if (isNetworkReadError(error)) {
     markNetworkUnavailable();
   }
 }
@@ -167,7 +168,7 @@ queryClient = new QueryClient({
       // query could raise "حدث خطأ في الخادم" over a perfectly usable screen,
       // and a screen with an inline retry showed the same error twice.
       if (meta?.suppressGlobalApiError === true) {
-        if (apiErrorStatus(error) === null && error instanceof TypeError) {
+        if (isNetworkReadError(error)) {
           markNetworkUnavailable();
         }
         return;
@@ -204,6 +205,7 @@ queryClient = new QueryClient({
       // Never poll in the background across web tabs or backgrounded native apps.
       refetchIntervalInBackground: false,
       retry: (failureCount, error) => {
+        if (error instanceof Error && error.name === "AbortError") return false;
         const status = apiErrorStatus(error);
         if (status !== null && status >= 400 && status < 500) return false;
         // A deadline expiring means twenty seconds already went by; three of those
@@ -420,7 +422,15 @@ function SessionAppNavigator({
   const offline = useNetworkStatus();
   React.useEffect(() => {
     if (offline) return;
-    void queryClient.refetchQueries({ type: "active" });
+    // A single recovered request must not restart healthy reads, refetch
+    // unrelated permissions failures, or cancel an already running retry.
+    void queryClient.refetchQueries(
+      {
+        type: "active",
+        predicate: ({ state }) => isNetworkReadError(state.error),
+      },
+      { cancelRefetch: false },
+    );
   }, [offline]);
 
   const workspaceListQuery = useQuery({

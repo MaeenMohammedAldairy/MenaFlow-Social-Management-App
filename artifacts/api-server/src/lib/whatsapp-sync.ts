@@ -26,7 +26,7 @@ import {
   whatsappProductExtractionJobs,
 } from "@workspace/db";
 import { randomUUID } from "node:crypto";
-import { ensureSyncState } from "./whatsapp-sync-state.ts";
+import { ensureSyncState, refreshEditedMessageJob } from "./whatsapp-sync-state.ts";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 import {
@@ -46,7 +46,7 @@ import {
   extractWhatsAppReplyToRemoteId,
   extractWhatsAppWebhookBatch,
   extractWhatsAppWebhookMessageId,
-  getWhatsAppRecordRemoteJids,
+  getWhatsAppRecordRemoteJids, providerEditTime,
   getWhatsAppWebhookGroupJidCandidates,
   hasWhatsAppMessageContent,
   isWhatsAppAlbumContainer,
@@ -480,6 +480,7 @@ async function persistImportedMessage(
       payload.source && typeof payload.source === "string"
         ? payload.source
         : "import",
+    providerEditedAt: payload.source === "webhook" ? providerEditTime(message, remoteMessageId) : null,
     messageTimestamp,
     replyToRemoteId: extractWhatsAppReplyToRemoteId(payload),
     updatedAt: new Date(),
@@ -591,6 +592,8 @@ async function persistImportedMessage(
       }
     }
 
+    if (shouldAutoExtractProducts && effectiveRow.source === "webhook" && effectiveRow.messageStatus === "received")
+      await refreshEditedMessageJob(transaction, effectiveRow);
     const [saved] = await transaction
       .insert(menaWhatsAppMessages)
       .values(effectiveRow)
@@ -601,9 +604,12 @@ async function persistImportedMessage(
           menaWhatsAppMessages.groupId,
           menaWhatsAppMessages.remoteMessageId,
         ],
-        setWhere: eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        setWhere: and(eq(menaWhatsAppMessages.workspaceId, workspaceId),
+          sql`(excluded.provider_edited_at IS NULL OR ${menaWhatsAppMessages.providerEditedAt} IS NULL
+            OR excluded.provider_edited_at > ${menaWhatsAppMessages.providerEditedAt})`),
         set: {
           ...waDelete.preserveColumnsOnDeletedWhatsAppMessage({
+            providerEditedAt: sql`coalesce(excluded.provider_edited_at, ${menaWhatsAppMessages.providerEditedAt})`,
             senderId:
               effectiveRow.senderId ?? sql`${menaWhatsAppMessages.senderId}`,
             senderName:
@@ -613,9 +619,8 @@ async function persistImportedMessage(
               effectiveRow.messageType === "unknown"
                 ? sql`${menaWhatsAppMessages.messageType}`
                 : effectiveRow.messageType,
-            textBody:
-              effectiveRow.textBody ?? sql`${menaWhatsAppMessages.textBody}`,
-            caption: effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
+            textBody: waDelete.whatsappUpsertText(menaWhatsAppMessages.textBody, effectiveRow.textBody, effectiveRow.source),
+            caption: waDelete.whatsappUpsertText(menaWhatsAppMessages.caption, effectiveRow.caption, effectiveRow.source),
             ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
             source: sql`CASE
               WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive'
@@ -654,6 +659,7 @@ async function persistImportedMessage(
         mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
         messageStatus: menaWhatsAppMessages.messageStatus,
       });
+    if (!saved) return null;
     await recordWhatsAppSenderObservation(
       {
       workspaceId,
@@ -799,7 +805,7 @@ async function persistImportedMessage(
   if (!savedMessage) {
     return {
       imported: false,
-      reason: groupNotSelected ? "GROUP_NOT_SELECTED" : "GROUP_NOT_FOUND",
+      reason: groupNotSelected ? "GROUP_NOT_SELECTED" : sourceSelected ? "STALE_EDIT" : "GROUP_NOT_FOUND",
     };
   }
 
@@ -1130,8 +1136,14 @@ export async function syncGroupHistory(
   const latestMessageCursor = persistedWhatsAppCursor(
     latestMessage?.messageTimestamp,
   );
+  // A newer webhook or a successful insert after a failed one is not proof
+  // that history was imported up to that timestamp. The trigger resets counts,
+  // so use the saved checkpoint rather than relying on failedCount.
+  const checkpoint = persistedWhatsAppCursor(syncState.lastCursor);
   const persistedCursor =
-    latestMessageCursor ?? persistedWhatsAppCursor(syncState.lastCursor);
+    checkpoint && latestMessageCursor && checkpoint < latestMessageCursor
+      ? checkpoint
+      : latestMessageCursor ?? checkpoint;
   const syncMode = resolveWhatsAppHistorySyncMode({
     includeHistory,
     persistedCursor,
@@ -1343,6 +1355,12 @@ export async function syncGroupHistory(
     if (!effectiveIncludeHistory && historyCursor) {
       messages = filterWhatsAppHistoryFrom(messages, historyCursor);
     }
+    // Catch up to rows already saved by webhooks only after a complete scan.
+    const canCatchUp = !effectiveIncludeHistory && !archive && !historyBudgetReached && !historyScanCapReached;
+    const catchUp = canCatchUp && latestMessageCursor && persistedCursor && latestMessageCursor > persistedCursor
+      ? existingMessages.find((row) => row.messageTimestamp?.getTime() === latestMessageCursor.getTime() &&
+          fullyPersistedMessageIds.has(row.remoteMessageId))
+      : undefined;
     const candidateMessageCount = messages.length;
     messages = sortWhatsAppHistoryChronologically(
       messages.filter((message) => {
@@ -1371,6 +1389,7 @@ export async function syncGroupHistory(
       await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
         status: stats.status,
         lastSyncedAt: new Date(),
+        ...(catchUp?.messageTimestamp && { lastCursor: catchUp.messageTimestamp.toISOString(), lastMessageId: catchUp.remoteMessageId }),
         importedCount: 0,
         skippedCount: 0,
         failedCount: 0,
@@ -1391,19 +1410,16 @@ export async function syncGroupHistory(
     let firstFailureCode: string | null = null;
     let latestCursor = persistedCursor;
     let latestMessageId = syncState.lastMessageId;
+    const cursorUpdates = () => latestCursor
+      ? { lastCursor: latestCursor.toISOString(), lastMessageId: latestMessageId }
+      : {};
     for (const [index, message] of messages.entries()) {
       if (await cancelIfStopped()) return stats;
       if (isWhatsAppSyncShutdownRequested()) {
         stats.status = "cancelled";
-        const shutdownCursorUpdates = latestCursor
-          ? {
-              lastCursor: latestCursor.toISOString(),
-              lastMessageId: latestMessageId,
-            }
-          : {};
         await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
           status: "cancelled",
-          ...shutdownCursorUpdates,
+          ...cursorUpdates(),
           importedCount: stats.imported,
           skippedCount: stats.skipped,
           failedCount: stats.failed,
@@ -1429,6 +1445,7 @@ export async function syncGroupHistory(
           if (result.imported) {
             stats.imported += 1;
             if (
+              stats.failed === 0 &&
               messageTimestamp &&
               (!latestCursor ||
                 messageTimestamp.getTime() >= latestCursor.getTime())
@@ -1472,6 +1489,17 @@ export async function syncGroupHistory(
             }
           }
         } catch (error) {
+          // Keep importing later messages, but never checkpoint past a gap.
+          // On the initial run there may be no earlier successful message.
+          if (!latestCursor && messageTimestamp) {
+            latestCursor = messageTimestamp;
+            latestMessageId = null;
+          }
+          // Persist the first gap before later commits can advance max(timestamp).
+          // If this write fails, stop rather than leave an unrecoverable gap.
+          if (stats.failed === 0 && latestCursor && !archive) {
+            await updateSyncState(workspaceId, instanceName, groupJid, groupId, cursorUpdates());
+          }
           stats.failed += 1;
           const failureCode = historyImportFailureCode(error);
           firstFailureCode ??= failureCode;
@@ -1507,16 +1535,15 @@ export async function syncGroupHistory(
       (stats.imported === 0 && stats.skipped > 0)
         ? "partial"
         : "complete";
-    const cursorUpdates = latestCursor
-      ? {
-          lastCursor: latestCursor.toISOString(),
-          lastMessageId: latestMessageId,
-        }
-      : {};
+    if (status === "complete" && catchUp?.messageTimestamp &&
+        (!latestCursor || catchUp.messageTimestamp > latestCursor)) {
+      latestCursor = catchUp.messageTimestamp;
+      latestMessageId = catchUp.remoteMessageId;
+    }
     await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
       status,
       lastSyncedAt: new Date(),
-      ...cursorUpdates,
+      ...cursorUpdates(),
       importedCount: stats.imported,
       skippedCount: stats.skipped,
       failedCount: stats.failed,
@@ -1742,6 +1769,8 @@ async function processWhatsAppAutoReplyAsync(input: {
       .where(
         and(
           eq(menaWhatsAppAutoReplyEvents.id, input.claimId),
+          eq(menaWhatsAppAutoReplyEvents.status, "sending"),
+          eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
           eq(
             menaWhatsAppAutoReplyEvents.workspaceId,
             input.connection.workspaceId,
@@ -1757,23 +1786,12 @@ async function processWhatsAppAutoReplyAsync(input: {
   };
   try {
     if (!isWhatsAppDirectPhoneJid(input.remoteJid)) {
-      await db
-        .update(menaWhatsAppAutoReplyEvents)
-        .set({
-          status: "failed",
-          errorCode: "WHATSAPP_RECIPIENT_PHONE_REQUIRED",
-          leaseExpiresAt: null,
-          completedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(menaWhatsAppAutoReplyEvents.id, input.claimId),
-            eq(
-              menaWhatsAppAutoReplyEvents.workspaceId,
-              input.connection.workspaceId,
-            ),
-          ),
-        );
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
+        errorCode: "WHATSAPP_RECIPIENT_PHONE_REQUIRED",
+      });
       return;
     }
     // Re-check the toggle before generating/sending so a merchant who disabled
@@ -1792,23 +1810,12 @@ async function processWhatsAppAutoReplyAsync(input: {
       .limit(1);
 
     if (!latestConnection?.autoReplyEnabled) {
-      await db
-        .update(menaWhatsAppAutoReplyEvents)
-        .set({
-          status: "failed",
-          errorCode: "AUTO_REPLY_DISABLED",
-          leaseExpiresAt: null,
-          completedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(menaWhatsAppAutoReplyEvents.id, input.claimId),
-            eq(
-              menaWhatsAppAutoReplyEvents.workspaceId,
-              input.connection.workspaceId,
-            ),
-          ),
-        );
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
+        errorCode: "AUTO_REPLY_DISABLED",
+      });
       return;
     }
     // WhatsApp has no messaging window like Meta, so a delayed queue could
@@ -2929,17 +2936,12 @@ async function processWhatsAppWebhookForConnection(input: {
   );
 
   if (!persisted.imported) {
+    if (persisted.reason === "STALE_EDIT") return;
     if (persisted.reason === "GROUP_NOT_SELECTED") {
       // Routine for every live event in an unselected group — debug, not warn,
       // or a busy inbox floods the log with expected drops.
-      logger.debug(
-        {
-          instanceName,
-          workspaceId: connection.workspaceId,
-          remoteJid,
-        },
-        "WHATSAPP_WEBHOOK_GROUP_NOT_SELECTED",
-      );
+      logger.debug({ instanceName, workspaceId: connection.workspaceId, remoteJid },
+        "WHATSAPP_WEBHOOK_GROUP_NOT_SELECTED");
     } else {
       logger.warn(
         {

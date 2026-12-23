@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, lte } from "drizzle-orm";
 import { db, posts } from "@workspace/db";
 import { logger } from "./logger.ts";
 import { notifyPostsChanged } from "./post-events.ts";
@@ -27,33 +27,25 @@ const BATCH_LIMIT = 10;
 
 type ScheduledPost = typeof posts.$inferSelect;
 
-async function claimDuePosts(now: Date): Promise<ScheduledPost[]> {
+async function claimDuePost(cutoff: Date): Promise<ScheduledPost | undefined> {
   return db.transaction(async (transaction) => {
-    const due = await transaction
-      .select({ id: posts.id, workspaceId: posts.workspaceId })
+    const [due] = await transaction
+      .select({ id: posts.id })
       .from(posts)
-      .where(and(eq(posts.status, "scheduled"), lte(posts.scheduledAt, now)))
+      .where(and(eq(posts.status, "scheduled"), lte(posts.scheduledAt, cutoff)))
       .orderBy(asc(posts.scheduledAt), asc(posts.id))
-      .limit(BATCH_LIMIT)
+      .limit(1)
       .for("update", { skipLocked: true });
-    if (due.length === 0) return [];
-    const claimed = await transaction
+    if (!due) return undefined;
+    const [claimed] = await transaction
       .update(posts)
       .set({
         status: "publishing",
         autoPublish: true,
         error: null,
-        updatedAt: now,
+        updatedAt: new Date(),
       })
-      .where(
-        and(
-          inArray(
-            posts.id,
-            due.map((row) => row.id),
-          ),
-          eq(posts.status, "scheduled"),
-        ),
-      )
+      .where(and(eq(posts.id, due.id), eq(posts.status, "scheduled")))
       .returning();
     return claimed;
   });
@@ -103,24 +95,22 @@ async function publishDuePost(post: ScheduledPost): Promise<void> {
 export async function processScheduledPostsQueue(): Promise<{
   processed: number;
 }> {
-  const now = new Date();
-  const claimed = await claimDuePosts(now);
-  if (claimed.length === 0) return { processed: 0 };
-
-  // Serial on purpose: Meta rate limits are per-page and a burst of parallel
-  // graph calls buys nothing at this scale.
-  for (const post of claimed) {
-    await publishDuePost(post);
-  }
-
-  const notified = new Set<string>();
-  for (const post of claimed) {
-    for (const key of [post.ownerId, post.workspaceId]) {
-      if (!notified.has(key)) {
-        notified.add(key);
-        notifyPostsChanged(key);
-      }
+  // Freeze eligibility, not the claim timestamp. A long Meta request must not
+  // consume the recovery window of posts that have not started yet.
+  const cutoff = new Date();
+  const changed = new Set<string>();
+  let processed = 0;
+  try {
+    while (processed < BATCH_LIMIT) {
+      const post = await claimDuePost(cutoff);
+      if (!post) break;
+      changed.add(post.ownerId);
+      changed.add(post.workspaceId);
+      await publishDuePost(post);
+      processed++;
     }
+    return { processed };
+  } finally {
+    for (const key of changed) notifyPostsChanged(key);
   }
-  return { processed: claimed.length };
 }

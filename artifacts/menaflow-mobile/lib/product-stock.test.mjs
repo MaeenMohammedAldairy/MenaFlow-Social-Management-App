@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { availableStock, isLowStock } from "./product-stock.ts";
+import {
+  availableStock,
+  isLowStock,
+  reviewDraftSelection,
+} from "./product-stock.ts";
 
 test("available stock is what is on hand minus what is reserved", () => {
   assert.equal(
@@ -86,5 +90,37 @@ test("low stock uses clamped availability, so over-reserved is low", () => {
       lowStockThreshold: 1,
     }),
     true,
+  );
+});
+
+test("a catalog refresh cannot silently drop a draft line or change its value", () => {
+  const line = { name: "حقيبة", currency: "YER", price: "500", quantity: 4 };
+  assert.equal(reviewDraftSelection(line), "unavailable");
+  assert.equal(reviewDraftSelection(line, { ...line, price: "500.00" }), null);
+  assert.equal(
+    reviewDraftSelection(line, { ...line, price: "650" }),
+    "price_changed",
+  );
+  assert.equal(
+    reviewDraftSelection(line, { ...line, currency: "SAR" }),
+    "price_changed",
+  );
+});
+
+test("reducing quantity after a shortage still requires separate price approval", () => {
+  const line = { name: "حقيبة", currency: "SAR", price: "50", quantity: 5 };
+  const product = {
+    ...line,
+    inventoryTracked: true,
+    stockOnHand: 4,
+    stockReserved: 2,
+    price: "55",
+  };
+  assert.equal(reviewDraftSelection(line, product), "shortage");
+  const reduced = { ...line, quantity: availableStock(product) };
+  assert.equal(reviewDraftSelection(reduced, product), "price_changed");
+  assert.equal(
+    reviewDraftSelection({ ...reduced, price: "55" }, product),
+    null,
   );
 });

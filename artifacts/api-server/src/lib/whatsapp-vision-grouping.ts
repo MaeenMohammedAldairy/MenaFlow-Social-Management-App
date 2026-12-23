@@ -868,15 +868,14 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           return message?.createdAt ? Math.max(0, startedAt - new Date(message.createdAt).getTime()) : null;
         });
         logger.info({ ...scope, receivedAgesMs, images: chunk.length }, "WHATSAPP_VISION_ATTEMPT");
+        // Persist exactly the readings accepted by the quota guard.
+        let parsed: ReturnType<typeof normalizeWhatsAppImageFingerprints> = [];
         const response = await callMeteredAiProvider(
           input.workspaceId,
           providerOptions,
           ({ content }) => {
-            if (
-              !normalizeWhatsAppImageFingerprints(content, chunk.length).some(
-                Boolean,
-              )
-            ) {
+            parsed = normalizeWhatsAppImageFingerprints(content, chunk.length);
+            if (!parsed.some(Boolean)) {
               throw new Error("WHATSAPP_VISION_EMPTY_FINGERPRINT_RESPONSE");
             }
           },
@@ -894,10 +893,6 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         }
         logger.info({...scope,purpose:"vision_grouping",calls:1,images:chunk.length,suppliers,
           batchId:batch.id,durationMs:batch.durationMs,provider:response.provider,model:response.model},"WHATSAPP_VISION_METERED_BATCH");
-        const parsed = normalizeWhatsAppImageFingerprints(
-          response.content,
-          chunk.length,
-        );
         for (let index = 0; index < chunk.length; index++) {
           const fingerprint = parsed[index];
           if (!fingerprint) continue;

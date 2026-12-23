@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { randomUUID } from "expo-crypto";
 import {
   FlatList,
@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
-import { buildOrdersCsv } from "@/lib/product-share-export";
+import { collectOrdersCsv } from "@/lib/product-share-export";
 import { deliverCsvExport } from "@/lib/export-delivery";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { useLocalSearchParams } from "expo-router";
@@ -48,7 +48,11 @@ import {
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
-import { availableStock } from "@/lib/product-stock";
+import {
+  availableStock,
+  reviewDraftSelection,
+  type DraftSelection,
+} from "@/lib/product-stock";
 import {
   createOrder,
   getOrders,
@@ -278,7 +282,9 @@ function OrderManagementContent({
     setClientRequestId(null);
   }, [initialCustomerName, initialCustomerPhone, initialSourceId]);
   const [clientRequestId, setClientRequestId] = useState<string | null>(null);
-  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [selections, setSelections] = useState<Record<string, DraftSelection>>(
+    {},
+  );
   const [productSearch, setProductSearch] = useState("");
   const [showOptionalOrderFields, setShowOptionalOrderFields] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -342,11 +348,14 @@ function OrderManagementContent({
   const products = useQuery({
     queryKey: ["order-products", userId ?? "local", activeWorkspaceId],
     queryFn: () => getProductCatalog(),
-    enabled:
-      scopeReady && (isLocalAuthDisabled || Boolean(userId)) && showForm,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)) && showForm,
     meta: { suppressGlobalServerError: true },
   });
+  const submitting = useRef(false);
   const createMutation = useMutation({
+    onSettled: () => {
+      submitting.current = false;
+    },
     mutationFn: createOrder,
     onSuccess: (order) => {
       setFormError(null);
@@ -355,7 +364,7 @@ function OrderManagementContent({
       setCustomerPhone("");
       setDeliveryAddress("");
       setNotes("");
-      setQuantities({});
+      setSelections({});
       setClientRequestId(null);
       setSourceMetaInboxItemId("");
       setShowForm(false);
@@ -370,7 +379,17 @@ function OrderManagementContent({
       });
       void queryClient.invalidateQueries({ queryKey: ["product-catalog"] });
     },
-    onError: (error) => setFormError(orderErrorMessage(error)),
+    onError: (error) => {
+      setFormError(orderErrorMessage(error));
+      if (
+        error &&
+        typeof error === "object" &&
+        "status" in error &&
+        error.status === 409
+      ) {
+        void products.refetch();
+      }
+    },
   });
   const statusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: OrderStatus }) =>
@@ -437,9 +456,16 @@ function OrderManagementContent({
   }, [availableProducts, productSearch]);
   const selectedProducts = useMemo(
     () =>
-      availableProducts.filter((product) => (quantities[product.id] ?? 0) > 0),
-    [availableProducts, quantities],
+      availableProducts.filter(
+        (product) => (selections[product.id]?.quantity ?? 0) > 0,
+      ),
+    [availableProducts, selections],
   );
+  const issues = Object.entries(selections).flatMap(([id, selection]) => {
+    const product = selectedProducts.find((item) => item.id === id);
+    const reason = reviewDraftSelection(selection, product);
+    return reason ? [{ id, selection, product, reason }] : [];
+  });
   const currencies = useMemo(
     () =>
       new Set(
@@ -453,6 +479,68 @@ function OrderManagementContent({
     () => orders.data?.pages.flatMap((page) => page.orders) ?? [],
     [orders.data],
   );
+  const exportRequest = useRef<AbortController | null>(null);
+  const [exportCount, setExportCount] = useState<number | null>(null);
+  useEffect(() => {
+    return () => exportRequest.current?.abort();
+  }, [activeWorkspaceId, userId, scopeReady, search, statusFilter]);
+
+  const exportOrders = async () => {
+    if (exportRequest.current) {
+      exportRequest.current.abort();
+      return;
+    }
+    if (!scopeReady || search.trim() !== debouncedSearch) return;
+    const controller = new AbortController();
+    exportRequest.current = controller;
+    setExportCount(0);
+    try {
+      const result = await collectOrdersCsv(
+        (cursor) =>
+          getOrders(statusFilter, debouncedSearch, cursor, {
+            signal: controller.signal,
+            workspaceId: activeWorkspaceId,
+          }),
+        controller.signal,
+        setExportCount,
+      );
+      if (!result || controller.signal.aborted) return;
+      if (!result.count) {
+        showAppNotice({
+          title: "لا توجد طلبات للتصدير",
+          message: "حدّث النتائج وجرّب مجددًا.",
+          tone: "error",
+        });
+        return;
+      }
+      const stamp = new Date().toISOString().slice(0, 10);
+      const outcome = await deliverCsvExport(
+        `menaflow-orders-${stamp}.csv`,
+        result.csv,
+        "تصدير سجل الطلبات",
+      );
+      if (outcome === "downloaded" && !controller.signal.aborted) {
+        showAppNotice({
+          title: "تم تصدير الطلبات",
+          message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(result.count)} طلب.`,
+          tone: "success",
+        });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted)
+        showAppNotice({
+          title: "تعذر التصدير",
+          message:
+            error instanceof Error && error.message === "ORDER_EXPORT_LIMIT"
+              ? "عدد النتائج كبير. استخدم البحث أو تصفية الحالة لتصدير 5,000 طلب كحد أقصى."
+              : "تعذّر تحميل جميع الطلبات. لم يُصدّر ملف جزئي. أعد المحاولة.",
+          tone: "error",
+        });
+    } finally {
+      exportRequest.current = null;
+      setExportCount(null);
+    }
+  };
   const draftLoadedOrders = useMemo(
     () => loadedOrders.filter((order) => order.status === "draft"),
     [loadedOrders],
@@ -523,16 +611,16 @@ function OrderManagementContent({
         const [whole, fraction = ""] = (product.price ?? "0").split(".");
         const unitPriceMinor =
           Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-        return total + unitPriceMinor * (quantities[product.id] ?? 0);
+        return total + unitPriceMinor * (selections[product.id]?.quantity ?? 0);
       }, 0) / 100,
-    [quantities, selectedProducts],
+    [selections, selectedProducts],
   );
 
   const toggleProduct = (product: CatalogProduct) => {
     setFormError(null);
     setSuccessMessage(null);
-    const currentQuantity = quantities[product.id] ?? 0;
-    if (currentQuantity === 0 && Object.keys(quantities).length >= 30) {
+    const currentQuantity = selections[product.id]?.quantity ?? 0;
+    if (currentQuantity === 0 && Object.keys(selections).length >= 30) {
       setFormError("يمكن إضافة 30 منتجًا كحد أقصى للطلب.");
       return;
     }
@@ -546,13 +634,21 @@ function OrderManagementContent({
       return;
     }
     setClientRequestId(null);
-    setQuantities((current) => {
-      if ((current[product.id] ?? 0) > 0) {
+    setSelections((current) => {
+      if (current[product.id]) {
         const next = { ...current };
         delete next[product.id];
         return next;
       }
-      return { ...current, [product.id]: 1 };
+      return {
+        ...current,
+        [product.id]: {
+          name: product.name,
+          price: product.price,
+          currency: product.currency,
+          quantity: 1,
+        },
+      };
     });
   };
 
@@ -562,24 +658,32 @@ function OrderManagementContent({
     const maxQuantity = product.inventoryTracked
       ? availableStock(product)
       : 999;
-    if ((quantities[productId] ?? 0) + delta > Math.min(999, maxQuantity)) {
+    if (
+      delta > 0 &&
+      (selections[productId]?.quantity ?? 0) + delta >
+        Math.min(999, maxQuantity)
+    ) {
       setFormError("الكمية المطلوبة تتجاوز المخزون المتاح.");
       return;
     }
     setClientRequestId(null);
-    setQuantities((current) => {
-      const quantity = (current[productId] ?? 0) + delta;
+    setSelections((current) => {
+      const item = current[productId];
+      if (!item) return current;
+      const quantity = item.quantity + delta;
       if (quantity < 1) {
         const next = { ...current };
         delete next[productId];
         return next;
       }
       if (quantity > 999) return current;
-      return { ...current, [productId]: quantity };
+      return { ...current, [productId]: { ...item, quantity } };
     });
   };
 
   const submitOrder = () => {
+    // React may not have rendered the disabled button before a second tap.
+    if (submitting.current || issues.length || products.isError) return;
     setFormError(null);
     setSuccessMessage(null);
     if (!customerName.trim()) {
@@ -595,6 +699,7 @@ function OrderManagementContent({
       return;
     }
     const requestId = clientRequestId ?? randomUUID();
+    submitting.current = true;
     setClientRequestId(requestId);
     createMutation.mutate({
       clientRequestId: requestId,
@@ -605,7 +710,11 @@ function OrderManagementContent({
       sourceMetaInboxItemId: sourceMetaInboxItemId || undefined,
       items: selectedProducts.map((product) => ({
         productId: product.id,
-        quantity: quantities[product.id],
+        quantity: selections[product.id].quantity,
+        expectedPrice: {
+          amount: selections[product.id].price!,
+          currency: selections[product.id].currency!,
+        },
       })),
     });
   };
@@ -1250,7 +1359,7 @@ function OrderManagementContent({
                 ) : visibleProducts.length ? (
                   <View style={styles.productList}>
                     {visibleProducts.slice(0, 60).map((product) => {
-                      const quantity = quantities[product.id] ?? 0;
+                      const quantity = selections[product.id]?.quantity ?? 0;
                       return (
                         <View
                           key={product.id}
@@ -1378,7 +1487,60 @@ function OrderManagementContent({
                     }
                   />
                 )}
-                {selectedProducts.length ? (
+                {products.isSuccess &&
+                  issues.map(({ id, selection, product, reason }) => (
+                    <View key={id} style={styles.errorInline}>
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={{
+                          color: colors.destructive,
+                          textAlign: "right",
+                        }}
+                      >
+                        {selection.name} —{" "}
+                        {reason === "unavailable" || !product
+                          ? "لم يعد متاحًا للطلب."
+                          : reason === "shortage"
+                            ? `المطلوب ${formatArabicNumber(selection.quantity)} والمتاح ${formatArabicNumber(availableStock(product))}.`
+                            : `تغيّر السعر من ${formatArabicCurrency(selection.price, selection.currency)} إلى ${formatArabicCurrency(product.price, product.currency)}.`}
+                      </Text>
+                      <ActionButton
+                        label={
+                          reason === "unavailable"
+                            ? "إزالة من المسودة"
+                            : reason === "shortage"
+                              ? "استخدام الكمية المتاحة"
+                              : "اعتماد السعر الجديد"
+                        }
+                        icon={reason === "unavailable" ? "minus" : "check"}
+                        disabled={createMutation.isPending}
+                        onPress={() => {
+                          setFormError(null);
+                          if (reason !== "price_changed")
+                            setClientRequestId(null);
+                          setSelections((current) => {
+                            const next = { ...current };
+                            if (!product) delete next[id];
+                            else if (reason === "shortage")
+                              next[id] = {
+                                ...selection,
+                                quantity: availableStock(product),
+                              };
+                            else
+                              next[id] = {
+                                ...selection,
+                                price: product.price,
+                                currency: product.currency,
+                              };
+                            return next;
+                          });
+                        }}
+                      />
+                    </View>
+                  ))}
+                {selectedProducts.length &&
+                !hasMixedCurrencies &&
+                !issues.length ? (
                   <View
                     style={[styles.totalRow, { borderTopColor: colors.border }]}
                   >
@@ -1402,7 +1564,11 @@ function OrderManagementContent({
                     createMutation.isPending ? "جارٍ حفظ الطلب..." : "حفظ كمسودة"
                   }
                   icon={createMutation.isPending ? "clock" : "save"}
-                  disabled={createMutation.isPending || products.isPending}
+                  disabled={
+                    createMutation.isPending ||
+                    !products.isSuccess ||
+                    issues.length > 0
+                  }
                   onPress={submitOrder}
                 />
               </Panel>
@@ -1440,35 +1606,13 @@ function OrderManagementContent({
                 {loadedOrders.length > 0 ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="تصدير الطلبات كملف CSV"
-                    onPress={() => {
-                      const csv = buildOrdersCsv(loadedOrders);
-                      const stamp = new Date().toISOString().slice(0, 10);
-                      void deliverCsvExport(
-                        `menaflow-orders-${stamp}.csv`,
-                        csv,
-                        "تصدير سجل الطلبات",
-                      )
-                        .then((outcome) => {
-                          if (outcome === "downloaded") {
-                            showAppNotice({
-                              title: "تم تصدير الطلبات",
-                              message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(loadedOrders.length)} طلب.`,
-                              tone: "success",
-                            });
-                          }
-                        })
-                        .catch((exportError) => {
-                          showAppNotice({
-                            title: "تعذر التصدير",
-                            message: formatUserErrorMessage(
-                              exportError,
-                              "تعذّر تصدير سجل الطلبات حاليًا.",
-                            ),
-                            tone: "error",
-                          });
-                        });
-                    }}
+                    accessibilityLabel={
+                      exportCount === null
+                        ? "تصدير جميع الطلبات المطابقة كملف CSV"
+                        : `إلغاء التصدير، تم تجهيز ${formatArabicNumber(exportCount)} طلب`
+                    }
+                    disabled={!scopeReady || search.trim() !== debouncedSearch}
+                    onPress={() => void exportOrders()}
                     style={({ pressed }) => [
                       styles.exportCsvButton,
                       {
@@ -1478,11 +1622,17 @@ function OrderManagementContent({
                       },
                     ]}
                   >
-                    <Icon name="download" size={14} color={colors.primary} />
+                    <Icon
+                      name={exportCount === null ? "download" : "x"}
+                      size={14}
+                      color={colors.primary}
+                    />
                     <Text
                       style={[styles.exportCsvLabel, { color: colors.primary }]}
                     >
-                      CSV
+                      {exportCount === null
+                        ? "CSV"
+                        : `إلغاء · ${formatArabicNumber(exportCount)}`}
                     </Text>
                   </Pressable>
                 ) : null}

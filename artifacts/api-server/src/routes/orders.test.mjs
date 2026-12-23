@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
 
-async function loadOrdersRouter({ summaryRow, orderRows, createOutcome }) {
+async function loadOrdersRouter({
+  summaryRow,
+  orderRows,
+  createOutcome,
+  captures = [],
+}) {
   const routes = [];
   const table = (name) =>
     new Proxy(
@@ -47,8 +52,17 @@ async function loadOrdersRouter({ summaryRow, orderRows, createOutcome }) {
     },
   };
 
-  globalThis.__ordersRouteTest = { routes, db, tables, createOutcome };
+  globalThis.__ordersRouteTest = {
+    routes,
+    db,
+    tables,
+    createOutcome,
+    captures,
+  };
   const stubs = {
+    "posthog.ts": `const { captures } = globalThis.__ordersRouteTest;
+      export const MenaFlowEvent = { ORDER_CREATED: "order_created" };
+      export const capturePostHogEvent = (event) => captures.push(event);`,
     express: `const __or = globalThis.__ordersRouteTest; export const Router = () => ({
       get: (p, ...fns) => __or.routes.push({ method: "GET", path: p, handler: fns.at(-1) }),
       post: (p, ...fns) => __or.routes.push({ method: "POST", path: p, handler: fns.at(-1) }),
@@ -74,7 +88,7 @@ async function loadOrdersRouter({ summaryRow, orderRows, createOutcome }) {
       export const parseOrderStatus = (s) => (["draft", "confirmed"].includes(s) ? s : null);
       export const planDeliveryOrderUpdate = () => ({});
     `,
-    "order-inventory": `export const applyOrderInventoryChanges = async () => ({ ok: true });`,
+    "order-inventory": `export const lockOrderProducts = async () => new Map(); export const applyOrderInventoryChanges = async () => ({ ok: true });`,
     "order-service": `const __or = globalThis.__ordersRouteTest; export const createWorkspaceOrder = async () => __or.createOutcome;`,
     "arabic-digits": `export const normalizeArabicDigits = (s) => s;`,
   };
@@ -215,4 +229,27 @@ test("orders routes validate filters/cursors and map createWorkspaceOrder domain
   const stockConflictRes = makeRes();
   await createHandler({ body: { valid: true, parsed: {} } }, stockConflictRes);
   assert.equal(stockConflictRes.statusCode, 409);
+});
+
+test("order replays return the same payload without duplicating analytics", async () => {
+  const captures = [];
+  const createOutcome = {
+    isNew: true,
+    order: { id: "order-1" },
+    items: [],
+    events: [],
+  };
+  const routes = await loadOrdersRouter({ createOutcome, captures });
+  const create = routes.find(
+    (r) => r.method === "POST" && r.path === "/social/orders",
+  ).handler;
+  const req = { body: { valid: true, parsed: { clientRequestId: "retry" } } };
+  const first = makeRes();
+  const replay = makeRes();
+  await create(req, first);
+  createOutcome.isNew = false;
+  await create(req, replay);
+  assert.equal(first.statusCode, 201);
+  assert.deepEqual(replay.body, first.body);
+  assert.deepEqual(captures, ["order_created"]);
 });
