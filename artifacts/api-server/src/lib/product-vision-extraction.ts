@@ -284,20 +284,37 @@ export async function readStoredVisionMedia(
   return readStoredObject(locator);
 }
 
-/** Reads the object backing one selected image or video-thumbnail entry. */
-export async function readStoredVisionMediaEntry(
+// Limit original buffers across albums, not just within each album. Acquire
+// before storage I/O and hand the slot directly to the oldest waiter.
+let availablePreparations = 4;
+const waitingPreparations: Array<() => void> = [];
+
+export async function prepareStoredVisionEntry(
   entry: SelectedVisionMediaEntry,
   readStoredObject: (locator: {
     provider: "supabase" | "r2" | "local";
     locator: string;
   }) => Promise<Buffer>,
-): Promise<Buffer> {
+): Promise<AiImage> {
   const locator =
     entry.kind === "video_thumbnail"
       ? visionThumbnailStorageLocator(entry.row)
       : visionMediaStorageLocator(entry.row);
   if (!locator) throw new Error("PRODUCT_VISION_MEDIA_UNAVAILABLE");
-  return readStoredObject(locator);
+  if (availablePreparations > 0) availablePreparations--;
+  else await new Promise<void>((resolve) => { waitingPreparations.push(resolve); });
+  try {
+    const buffer = await readStoredObject(locator);
+    if (buffer.length > MAX_VISION_SOURCE_BYTES) throw new Error("AI_IMAGE_TOO_LARGE");
+    return await prepareVisionImage(
+      buffer,
+      entry.kind === "video_thumbnail" ? "image/webp" : entry.row.mimeType,
+    );
+  } finally {
+    const next = waitingPreparations.shift();
+    if (next) next();
+    else availablePreparations++;
+  }
 }
 
 /**

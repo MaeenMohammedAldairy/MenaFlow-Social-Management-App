@@ -511,11 +511,23 @@ function accountContactInfo(
   return "يمكن التواصل عبر الرسائل الخاصة لحساب Instagram المرتبط.";
 }
 
+type MetaReplyJob = typeof menaMetaAutoReplyJobs.$inferSelect;
+
+// A delayed attempt must not settle or requeue its successor's work.
+function ownedAttempt(job: MetaReplyJob, phase: "processing" | "sending") {
+  return and(
+    eq(menaMetaAutoReplyJobs.id, job.id),
+    eq(menaMetaAutoReplyJobs.workspaceId, job.workspaceId),
+    eq(menaMetaAutoReplyJobs.attempts, job.attempts),
+    eq(menaMetaAutoReplyJobs.status, phase),
+  );
+}
+
 async function markJob(
-  id: string,
-  workspaceId: string,
+  job: MetaReplyJob,
   status: "sent" | "failed" | "skipped" | "unknown",
   errorCode: string | null,
+  phase: "processing" | "sending" = "processing",
 ): Promise<void> {
   const now = new Date();
   await db
@@ -527,12 +539,7 @@ async function markJob(
       updatedAt: now,
       completedAt: now,
     })
-    .where(
-      and(
-        eq(menaMetaAutoReplyJobs.id, id),
-        eq(menaMetaAutoReplyJobs.workspaceId, workspaceId),
-      ),
-    );
+    .where(ownedAttempt(job, phase));
 
   // One settlement point for every call site. Customer-message push alerts are
   // created at ingestion time in the webhook, not here: a stopped or failing
@@ -671,6 +678,7 @@ export async function claimNextMetaAutoReplyJob() {
 async function retryOrFail(
   job: typeof menaMetaAutoReplyJobs.$inferSelect,
   error: unknown,
+  phase: "processing" | "sending",
 ): Promise<void> {
   const reason =
     error instanceof Error ? error.message : "META_AUTO_REPLY_FAILED";
@@ -717,7 +725,7 @@ async function retryOrFail(
         attempts: sql`GREATEST(${menaMetaAutoReplyJobs.attempts} - 1, 0)`,
         updatedAt: new Date(),
       })
-      .where(eq(menaMetaAutoReplyJobs.id, job.id));
+      .where(ownedAttempt(job, phase));
     return;
   }
   if (plan.kind === "retry") {
@@ -730,7 +738,7 @@ async function retryOrFail(
         leaseExpiresAt: null,
         updatedAt: new Date(),
       })
-      .where(eq(menaMetaAutoReplyJobs.id, job.id));
+      .where(ownedAttempt(job, phase));
     return;
   }
 
@@ -742,7 +750,7 @@ async function retryOrFail(
     },
     "Meta automatic reply failed",
   );
-  await markJob(job.id, job.workspaceId, plan.status, plan.errorCode);
+  await markJob(job, plan.status, plan.errorCode, phase);
 }
 
 async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
@@ -769,7 +777,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       .limit(1),
   ]);
   if (!item || item.replyText) {
-    await markJob(job.id, job.workspaceId, "skipped", "ITEM_ALREADY_REPLIED");
+    await markJob(job, "skipped", "ITEM_ALREADY_REPLIED");
     return;
   }
   if (
@@ -777,8 +785,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     (item.kind === "message" ? messageReplyWindowMs : commentReplyWindowMs)
   ) {
     await markJob(
-      job.id,
-      job.workspaceId,
+      job,
       "skipped",
       item.kind === "message"
         ? "META_MESSAGE_WINDOW_EXPIRED"
@@ -792,7 +799,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     !settings.enabled ||
     !metaAutoReplyEnabled(settings, item.platform, item.kind)
   ) {
-    await markJob(job.id, job.workspaceId, "skipped", "AUTOMATION_DISABLED");
+    await markJob(job, "skipped", "AUTOMATION_DISABLED");
     return;
   }
   const permission = metaAutoReplyPermission(item.platform, item.kind);
@@ -802,8 +809,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
   );
   if (!connection.authorizationVerifiedAt || missing.includes(permission)) {
     await markJob(
-      job.id,
-      job.workspaceId,
+      job,
       "skipped",
       "META_PERMISSION_REQUIRED",
     );
@@ -813,7 +819,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     connection.accessTokenExpiresAt &&
     connection.accessTokenExpiresAt <= new Date()
   ) {
-    await markJob(job.id, job.workspaceId, "skipped", "META_TOKEN_EXPIRED");
+    await markJob(job, "skipped", "META_TOKEN_EXPIRED");
     return;
   }
   const expectedAccount =
@@ -825,11 +831,11 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     item.kind === "message" &&
     item.parentId !== expectedAccount
   ) {
-    await markJob(job.id, job.workspaceId, "skipped", "META_ACCOUNT_MISMATCH");
+    await markJob(job, "skipped", "META_ACCOUNT_MISMATCH");
     return;
   }
   if (item.kind === "comment" && item.actorId === expectedAccount) {
-    await markJob(job.id, job.workspaceId, "skipped", "OWN_COMMENT");
+    await markJob(job, "skipped", "OWN_COMMENT");
     return;
   }
 
@@ -841,8 +847,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     item.conversationId,
   )) {
     await markJob(
-      job.id,
-      job.workspaceId,
+      job,
       "skipped",
       autoReplyLoopGuardCode,
     );
@@ -854,8 +859,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
   // of sending one AI reply (and one AI generation) per message.
   if (await hasNewerPendingConversationJob(job, item)) {
     await markJob(
-      job.id,
-      job.workspaceId,
+      job,
       "skipped",
       autoReplySupersededCode,
     );
@@ -870,8 +874,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
   if (item.kind === "comment") {
     if (!item.actorId) {
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         "skipped",
         "COMMENT_ACTOR_UNAVAILABLE",
       );
@@ -1094,6 +1097,8 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     }
   }
 
+  let reserved = false;
+  let phase: "processing" | "sending" = "processing";
   let externalSendStarted = false;
   let externalSendSucceeded = false;
   try {
@@ -1157,7 +1162,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         text: reply,
         code: generation.code ?? null,
       });
-      await markJob(job.id, job.workspaceId, "skipped", "AUTO_REPLY_FACTS_UNVERIFIED");
+      await markJob(job, "skipped", "AUTO_REPLY_FACTS_UNVERIFIED");
       await recordAutoReplyDecision({
         table: "meta",
         id: job.id,
@@ -1182,7 +1187,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       !latestSettings.enabled ||
       !metaAutoReplyEnabled(latestSettings, item.platform, item.kind)
     ) {
-      await markJob(job.id, job.workspaceId, "skipped", "AUTOMATION_DISABLED");
+      await markJob(job, "skipped", "AUTOMATION_DISABLED");
       return;
     }
     const [latestItem] = await db
@@ -1196,7 +1201,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       )
       .limit(1);
     if (!latestItem || latestItem.replyText) {
-      await markJob(job.id, job.workspaceId, "skipped", "ITEM_ALREADY_REPLIED");
+      await markJob(job, "skipped", "ITEM_ALREADY_REPLIED");
       return;
     }
     // Final gate immediately before the send: the model may have thought for
@@ -1209,8 +1214,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       item.conversationId,
     )) {
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         "skipped",
         autoReplyLoopGuardCode,
       );
@@ -1218,8 +1222,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     }
     if (await hasNewerPendingConversationJob(job, item)) {
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         "skipped",
         autoReplySupersededCode,
       );
@@ -1229,16 +1232,14 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     if (reservation !== "reserved") {
       if (reservation === "in_progress") {
         await markJob(
-          job.id,
-          job.workspaceId,
+          job,
           "skipped",
           "MANUAL_REPLY_IN_PROGRESS",
         );
         return;
       }
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         reservation === "unknown" ? "unknown" : "skipped",
         reservation === "unknown"
           ? "META_SEND_RESULT_UNKNOWN"
@@ -1246,6 +1247,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       );
       return;
     }
+    reserved = true;
     const [sending] = await db
       .update(menaMetaAutoReplyJobs)
       .set({
@@ -1275,6 +1277,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       return;
     }
 
+    phase = "sending";
     const pageAccessToken = await getAccessToken();
     externalSendStarted = true;
     const replyExternalIds: string[] = [];
@@ -1334,14 +1337,14 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         "unknown",
       );
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         "unknown",
         "META_SEND_RESULT_UNKNOWN",
+        phase,
       );
       return;
     }
-    await markJob(job.id, job.workspaceId, "sent", null);
+    await markJob(job, "sent", null, phase);
     await recordAutoReplyDecision({
       table: "meta",
       id: job.id,
@@ -1361,10 +1364,10 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         "unknown",
       );
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         "unknown",
         "META_SEND_RESULT_UNKNOWN",
+        phase,
       );
       return;
     }
@@ -1379,19 +1382,18 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         "unknown",
       );
       await markJob(
-        job.id,
-        job.workspaceId,
+        job,
         "unknown",
         "META_SEND_RESULT_UNKNOWN",
+        phase,
       );
       return;
     }
-    await releaseMetaInboxReplyReservation(
-      job.workspaceId,
-      item.id,
-      "available",
-    );
-    await retryOrFail(job, error);
+    // Generation can fail while a human or a newer worker owns the inbox.
+    if (reserved) {
+      await releaseMetaInboxReplyReservation(job.workspaceId, item.id, "available");
+    }
+    await retryOrFail(job, error, phase);
   }
 }
 
@@ -1413,8 +1415,7 @@ export async function processMetaAutoReplyQueue(limit = 5): Promise<number> {
           "Meta automatic reply worker failed",
         );
         await markJob(
-          job.id,
-          job.workspaceId,
+          job,
           "failed",
           "WORKER_PROCESSING_FAILED",
         );

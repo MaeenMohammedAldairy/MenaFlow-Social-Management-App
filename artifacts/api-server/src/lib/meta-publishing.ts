@@ -21,18 +21,24 @@ import {
   signedWhatsAppMediaUrl,
 } from "./public-media-url.ts";
 import { metaConnectionAccessToken } from "./meta-connection-token.ts";
-import { getMetaGraphVersion } from "./meta-graph-config.ts";
+import {
+  graphRequest,
+  graphUpload,
+  isTransientMetaApiError,
+  MetaApiError,
+  MetaNetworkError,
+} from "./meta-publishing-graph.ts";
+export { isTransientMetaApiError };
 import { missingMetaPublishPermissions } from "./meta-oauth.ts";
 import { logger } from "./logger.ts";
 import { makePublishActivityEvent } from "./post-activity.ts";
 import { assertPostWorkspace } from "./workspace-record-access.ts";
 import { selectFacebookPhotoMedia } from "./meta-publishing-media.ts";
-import { readMediaObject, resolveWhatsAppMediaStorageRoot } from "./whatsapp-media-storage.ts";
+import { hasMediaObject, readMediaObject, resolveWhatsAppMediaStorageRoot } from "./whatsapp-media-storage.ts";
 import { productMediaInfo } from "./product-utils.ts";
 import { isVerifiedActiveProduct } from "./product-publishing-logic.ts";
 import { INSTAGRAM_CAPTION_LIMIT } from "./product-post-text.ts";
 
-const GRAPH_VERSION = getMetaGraphVersion();
 const INSTAGRAM_REQUEST_TIMEOUT_MS = 120_000;
 const INSTAGRAM_PROCESSING_TIMEOUT_MS = 120_000;
 const MEDIA_ROOT = resolveWhatsAppMediaStorageRoot();
@@ -52,74 +58,6 @@ type ChannelResult = {
  * half the channels sent and a token error nobody can act on.
  */
 export const META_TOKEN_EXPIRY_SKEW_MS = 60_000;
-
-// The two error classes below declare their fields explicitly instead of using
-// TypeScript parameter properties. The test runner loads this module with
-// strip-only type stripping, which cannot erase a parameter property, and a
-// module the engine's tests cannot import is a module nobody can characterize.
-
-class MetaApiError extends Error {
-  readonly details: {
-    status: number;
-    code?: number;
-    subcode?: number;
-    type?: string;
-  };
-
-  constructor(
-    message: string,
-    details: {
-      status: number;
-      code?: number;
-      subcode?: number;
-      type?: string;
-    },
-  ) {
-    super(message);
-    this.details = details;
-  }
-}
-
-export function isTransientMetaApiError(details: {
-  status: number;
-  code?: number;
-}): boolean {
-  // Meta codes 1/2 = temporary unknown/service issue; 4/17/32/613 = rate limits.
-  return (
-    details.status === 429 ||
-    details.status >= 500 ||
-    details.code === 1 ||
-    details.code === 2 ||
-    details.code === 4 ||
-    details.code === 17 ||
-    details.code === 32 ||
-    details.code === 613
-  );
-}
-
-class MetaNetworkError extends Error {
-  readonly stage: string;
-  readonly causeName: string;
-  readonly causeCode?: string;
-
-  constructor(stage: string, cause: unknown) {
-    super("META_GRAPH_NETWORK_FAILED");
-    this.name = "MetaNetworkError";
-    this.stage = stage;
-    this.causeName = cause instanceof Error ? cause.name : "UnknownError";
-    const nestedCause = cause && typeof cause === "object" && "cause" in cause
-      ? cause.cause
-      : cause;
-    if (
-      nestedCause &&
-      typeof nestedCause === "object" &&
-      "code" in nestedCause &&
-      (typeof nestedCause.code === "string" || typeof nestedCause.code === "number")
-    ) {
-      this.causeCode = String(nestedCause.code);
-    }
-  }
-}
 
 /**
  * Why this channel must not be sent to Meta right now, or `null` when it may be.
@@ -163,103 +101,6 @@ export function metaPublishPreflightIssue(
   return missing.length > 0
     ? `META_PUBLISH_PERMISSION_MISSING:${missing.join(",")}`
     : null;
-}
-
-async function graphRequest(
-  endpoint: string,
-  accessToken: string,
-  form: Record<string, string | number | boolean | undefined> = {},
-  method: "GET" | "POST" = "POST",
-  timeoutMs = 30_000,
-  retryNetworkError = false,
-): Promise<Record<string, unknown>> {
-  const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${endpoint}`);
-  const params = new URLSearchParams();
-  if (method === "POST") params.set("access_token", accessToken);
-  for (const [key, value] of Object.entries(form)) {
-    if (value !== undefined) params.set(key, String(value));
-  }
-  const performFetch = () => fetch(
-    method === "GET" ? `${url}?${params}` : url.toString(),
-    {
-      method,
-      headers: method === "POST"
-        ? { "Content-Type": "application/x-www-form-urlencoded" }
-        : { Authorization: `Bearer ${accessToken}` },
-      body: method === "POST" ? params : undefined,
-      signal: AbortSignal.timeout(timeoutMs),
-    },
-  );
-  const retryCount = method === "GET" || retryNetworkError ? 2 : 0;
-  let response: Response | undefined;
-  for (let attempt = 0; attempt <= retryCount; attempt += 1) {
-    try {
-      response = await performFetch();
-      break;
-    } catch (error) {
-      if (attempt === retryCount) {
-        const stage = endpoint.endsWith("/media_publish")
-          ? "media_publish"
-          : endpoint.endsWith("/media")
-            ? "media_creation"
-            : form.fields === "status_code,status"
-              ? "container_status"
-              : endpoint.includes("/")
-                ? "container_status"
-                : "post_lookup";
-        throw new MetaNetworkError(stage, error);
-      }
-      await new Promise((resolve) => {setTimeout(resolve, 500 * (attempt + 1))});
-    }
-  }
-  if (!response) throw new Error("META_GRAPH_RESPONSE_MISSING");
-  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    const error = payload.error && typeof payload.error === "object"
-      ? payload.error as Record<string, unknown>
-      : {};
-    const message = typeof error.message === "string" ? error.message : `META_HTTP_${response.status}`;
-    throw new MetaApiError(message, {
-      status: response.status,
-      ...(typeof error.code === "number" ? { code: error.code } : {}),
-      ...(typeof error.error_subcode === "number" ? { subcode: error.error_subcode } : {}),
-      ...(typeof error.type === "string" ? { type: error.type } : {}),
-    });
-  }
-  return payload;
-}
-
-async function graphUpload(
-  endpoint: string,
-  accessToken: string,
-  fields: Record<string, string>,
-  media: { buffer: Buffer; mimeType: string; fileName: string },
-): Promise<Record<string, unknown>> {
-  const form = new FormData();
-  form.set("access_token", accessToken);
-  for (const [key, value] of Object.entries(fields)) form.set(key, value);
-  const fileBytes = new ArrayBuffer(media.buffer.byteLength);
-  new Uint8Array(fileBytes).set(media.buffer);
-  form.set("source", new Blob([fileBytes], { type: media.mimeType }), media.fileName);
-  const response = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${endpoint}`, {
-    method: "POST",
-    body: form,
-    signal: AbortSignal.timeout(120_000),
-  });
-  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    const error = payload.error && typeof payload.error === "object"
-      ? payload.error as Record<string, unknown>
-      : {};
-    const message = typeof error.message === "string" ? error.message : `META_HTTP_${response.status}`;
-    throw new MetaApiError(message, {
-      status: response.status,
-      ...(typeof error.code === "number" ? { code: error.code } : {}),
-      ...(typeof error.error_subcode === "number" ? { subcode: error.error_subcode } : {}),
-      ...(typeof error.type === "string" ? { type: error.type } : {}),
-    });
-  }
-  return payload;
 }
 
 async function safeLocalMedia(row: typeof posts.$inferSelect) {
@@ -384,13 +225,10 @@ async function safeLocalMedia(row: typeof posts.$inferSelect) {
     if (!resolved.startsWith(`${MEDIA_ROOT}${path.sep}`)) {
       throw new Error("INVALID_PRODUCT_MEDIA_PATH");
     }
-    const buffer = productMediaObjectStorage
-      ? await readMediaObject(info.storagePath)
-      : await readFile(resolved);
     productMedia.push({
       id,
       ...info,
-      buffer,
+      storagePath: productMediaObjectStorage ? info.storagePath : resolved,
       mediaIndex: mediaIds.indexOf(id),
       storageProvider: productMediaR2
         ? ("r2" as const)
@@ -411,21 +249,24 @@ async function safeLocalMedia(row: typeof posts.$inferSelect) {
   const result = [];
   for (const item of orderedMedia) {
     if (item.storageProvider === "supabase" || item.storageProvider === "r2") {
-      result.push({ ...item, buffer: await readMediaObject(item.storagePath) });
+      // Instagram fetches signed URLs. Facebook reads only the selected files,
+      // one at a time, after every reference has passed preflight.
+      if (!await hasMediaObject(item.storagePath)) throw new Error("MEDIA_FILE_MISSING");
+      result.push({ ...item, read: () => readMediaObject(item.storagePath) });
       continue;
     }
     const resolved = path.resolve(item.storagePath);
     if (!resolved.startsWith(`${MEDIA_ROOT}${path.sep}`)) throw new Error("INVALID_MEDIA_STORAGE_PATH");
     const fileStat = await stat(resolved);
     if (!fileStat.isFile() || fileStat.size === 0) throw new Error("MEDIA_FILE_MISSING");
-    result.push({ ...item, buffer: await readFile(resolved) });
+    result.push({ ...item, read: () => readFile(resolved) });
   }
   return result;
 }
 
 async function getPermalink(postId: string, accessToken: string): Promise<string | null> {
   try {
-    const result = await graphRequest(postId, accessToken, { fields: "permalink_url" }, "GET");
+    const result = await graphRequest("post_lookup", postId, accessToken, { fields: "permalink_url" }, "GET");
     return typeof result.permalink_url === "string" ? result.permalink_url : null;
   } catch {
     return null;
@@ -453,7 +294,7 @@ async function verifyFacebookPost(
     after = undefined;
     try {
       for (let page = 0; page < 5; page += 1) {
-        const feed = await graphRequest(`${pageId}/${edge}`, accessToken, {
+        const feed = await graphRequest("post_lookup", `${pageId}/${edge}`, accessToken, {
           fields: "id,message,created_time,permalink_url",
           limit: 100,
           since,
@@ -522,6 +363,18 @@ async function verifyFacebookPost(
   return verification;
 }
 
+// A read failure happens before the final Facebook write, even for albums:
+// preceding photo uploads are unpublished until the feed request.
+class MediaReadError extends Error {}
+
+async function readFacebookMedia(item: { read: () => Promise<Buffer> }) {
+  try {
+    return await item.read();
+  } catch (cause) {
+    throw new MediaReadError("MEDIA_READ_FAILED", { cause });
+  }
+}
+
 async function publishFacebook(
   pageId: string,
   accessToken: string,
@@ -539,7 +392,7 @@ async function publishFacebook(
     const attachments: Record<string, string>[] = [];
     for (const item of facebookPhotos) {
       const uploaded = await graphUpload(`${pageId}/photos`, accessToken, { published: "false" }, {
-        buffer: item.buffer,
+        buffer: await readFacebookMedia(item),
         mimeType: item.mimeType || "image/jpeg",
         fileName: item.fileName || "media",
       });
@@ -547,7 +400,7 @@ async function publishFacebook(
       if (!mediaId) return { status: "unknown", reason: "META_RESPONSE_MISSING_ALBUM_PHOTO_ID" };
       attachments.push({ media_fbid: mediaId });
     }
-    result = await graphRequest(`${pageId}/feed`, accessToken, {
+    result = await graphRequest("facebook_feed_publish", `${pageId}/feed`, accessToken, {
       message,
       ...Object.fromEntries(attachments.map((item, index) => [
         `attached_media[${index}]`,
@@ -556,21 +409,21 @@ async function publishFacebook(
     });
   } else if (facebookPhotos[0]) {
     result = await graphUpload(`${pageId}/photos`, accessToken, { caption: message, published: "true" }, {
-      buffer: facebookPhotos[0].buffer,
+      buffer: await readFacebookMedia(facebookPhotos[0]),
       mimeType: facebookPhotos[0].mimeType || "image/jpeg",
       fileName: facebookPhotos[0].fileName || "media",
     });
   } else if (media.length === 1 && media[0]?.mediaType === "video" &&
     media[0].mimeType?.toLowerCase() === "video/mp4") {
       result = await graphUpload(`${pageId}/videos`, accessToken, { description: message }, {
-        buffer: media[0].buffer,
+        buffer: await readFacebookMedia(media[0]),
         mimeType: media[0].mimeType || "video/mp4",
         fileName: media[0].fileName || "media.mp4",
       });
   } else if (media.length > 0) {
     return { status: "failed", reason: "FACEBOOK_NO_SUPPORTED_MEDIA" };
   } else {
-    result = await graphRequest(`${pageId}/feed`, accessToken, { message, published: true });
+    result = await graphRequest("facebook_feed_publish", `${pageId}/feed`, accessToken, { message, published: true });
   }
 
   const id = typeof result.post_id === "string"
@@ -622,6 +475,7 @@ async function publishInstagram(
   if (media.length > 1) {
     for (const [index, item] of media.entries()) {
       const child = await graphRequest(
+        "media_creation",
         `${instagramUserId}/media`,
         accessToken,
         item.mediaType === "image"
@@ -636,7 +490,6 @@ async function publishInstagram(
             },
         "POST",
         INSTAGRAM_REQUEST_TIMEOUT_MS,
-        true,
       );
       if (typeof child.id !== "string") return { status: "failed", reason: "META_RESPONSE_MISSING_CAROUSEL_ITEM_ID" };
       childIds.push(child.id);
@@ -651,6 +504,7 @@ async function publishInstagram(
   const primaryMedia = media[0];
   const container = media.length > 1
     ? await graphRequest(
+        "media_creation",
         `${instagramUserId}/media`,
         accessToken,
         {
@@ -660,9 +514,9 @@ async function publishInstagram(
         },
         "POST",
         INSTAGRAM_REQUEST_TIMEOUT_MS,
-        true,
       )
     : await graphRequest(
+        "media_creation",
         `${instagramUserId}/media`,
         accessToken,
         {
@@ -676,7 +530,6 @@ async function publishInstagram(
         },
         "POST",
         INSTAGRAM_REQUEST_TIMEOUT_MS,
-        true,
       );
   const creationId = typeof container.id === "string" ? container.id : null;
   if (!creationId) return { status: "failed", reason: "META_RESPONSE_MISSING_CONTAINER_ID" };
@@ -685,6 +538,7 @@ async function publishInstagram(
   if (!ready) return { status: "failed", reason: "INSTAGRAM_MEDIA_PROCESSING_TIMEOUT" };
 
   const published = await graphRequest(
+    "media_publish",
     `${instagramUserId}/media_publish`,
     accessToken,
     { creation_id: creationId },
@@ -692,8 +546,8 @@ async function publishInstagram(
     INSTAGRAM_REQUEST_TIMEOUT_MS,
   );
   const id = typeof published.id === "string" ? published.id : null;
-  if (!id) return { status: "failed", reason: "META_RESPONSE_MISSING_POST_ID" };
-  const permalink = await graphRequest(id, accessToken, { fields: "permalink" }, "GET")
+  if (!id) return { status: "unknown", reason: "META_RESPONSE_MISSING_POST_ID" };
+  const permalink = await graphRequest("post_lookup", id, accessToken, { fields: "permalink" }, "GET")
     .then((response) => typeof response.permalink === "string" ? response.permalink : null)
     .catch(() => null);
   return { status: "published", postId: id, url: permalink };
@@ -704,6 +558,7 @@ async function waitForInstagramContainer(containerId: string, accessToken: strin
   while (Date.now() < deadline) {
     const remainingMs = deadline - Date.now();
     const status = await graphRequest(
+      "container_status",
       containerId,
       accessToken,
       { fields: "status_code,status" },
@@ -768,7 +623,13 @@ export async function publishPostToMeta(
       url: result.url,
       reason: result.reason,
     });
-    if (event) await db.insert(menaPostActivityEvents).values(event);
+    if (event) {
+      try {
+        await db.insert(menaPostActivityEvents).values(event);
+      } catch {
+        logger.error({ channel, postId: post.id }, "Failed to record Meta publish activity");
+      }
+    }
   };
   const output: Record<string, ChannelResult> = {};
   let media: Awaited<ReturnType<typeof safeLocalMedia>>;
@@ -780,6 +641,11 @@ export async function publishPostToMeta(
       reason: error instanceof Error ? error.message : "MEDIA_VALIDATION_FAILED",
     };
     for (const channel of channels) {
+      const existing = (post.publishResults as Record<string, ChannelResult> | null)?.[channel];
+      if (existing?.status === "published" || existing?.status === "unknown" || existing?.status === "publishing") {
+        output[channel] = existing;
+        continue;
+      }
       output[channel] = failure;
       await recordResult(channel, failure);
     }
@@ -881,8 +747,6 @@ export async function publishPostToMeta(
         ? { ...result, attemptedAt }
         : result;
       output[channel] = completed;
-      const { transient: _transient, ...persistedCompleted } = completed;
-      await recordResult(channel, persistedCompleted);
     } catch (error) {
       if (error instanceof MetaNetworkError) {
         logger.error({
@@ -893,7 +757,7 @@ export async function publishPostToMeta(
         }, "Meta Graph API network request failed");
       }
       const result: ChannelResult = {
-        status: error instanceof MetaApiError || error instanceof PublicMediaUrlError
+        status: error instanceof MetaApiError || error instanceof MediaReadError || error instanceof PublicMediaUrlError
           ? "failed"
           : "unknown",
         reason: error instanceof MetaNetworkError
@@ -907,9 +771,10 @@ export async function publishPostToMeta(
           : {}),
       };
       output[channel] = result;
-      const { transient: _transient, ...persistedResult } = result;
-      await recordResult(channel, persistedResult);
     }
+    // A persistence failure is not a second Graph outcome.
+    const { transient: _transient, ...persistedResult } = output[channel];
+    await recordResult(channel, persistedResult);
   }
   return output;
 }

@@ -163,6 +163,20 @@ export function prepareWhatsAppHistoryImportPayload(
   return candidate;
 }
 
+// An in-flight history page can arrive after the live webhook. Resolve the
+// conflict against the locked row, not a snapshot taken before fetching it.
+// History can still fill missing fields, and later live edits can replace them.
+export function whatsappUpsertText(
+  column: typeof menaWhatsAppMessages.textBody | typeof menaWhatsAppMessages.caption,
+  value: string | null,
+  source: string,
+): SQL {
+  if (value === null) return sql`${column}`;
+  if (source === "webhook") return sql`${value}`;
+  return sql`CASE WHEN ${menaWhatsAppMessages.source} = 'webhook'
+    THEN coalesce(${column}, ${value}) ELSE ${value} END`;
+}
+
 export interface WhatsAppMessageUpsertMediaInput {
   messageStatus: string;
   mediaAvailable: boolean;

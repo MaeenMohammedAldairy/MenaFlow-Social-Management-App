@@ -213,7 +213,7 @@ test(
             extractProductCandidatesFromImages: async () => null,
             prepareVisionImage: async () => null,
             readStoredVisionMedia: async () => null,
-            readStoredVisionMediaEntry: async () => null,
+            prepareStoredVisionEntry: async () => null,
             selectVisionMedia: () => [],
             selectVisionMediaEntries: () => [],
             VISION_READ_FAILED_EVENT: "EXTRACTION_VISION_READ_FAILED",

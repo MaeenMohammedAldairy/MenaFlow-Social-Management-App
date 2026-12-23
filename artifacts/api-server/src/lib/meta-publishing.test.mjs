@@ -45,10 +45,15 @@ const db = installFakeDb({
 mock.module("./meta-connection-token.ts", {
   namedExports: { metaConnectionAccessToken: async () => "page-token" },
 });
+const checkMedia = mock.fn(async () => true);
+const readMedia = mock.fn(async (objectPath) =>
+  Buffer.from(`!media:${objectPath}!`).subarray(1, -1),
+);
 mock.module("./whatsapp-media-storage.ts", {
   namedExports: {
     resolveWhatsAppMediaStorageRoot: () => "/tmp/menaflow-media",
-    readMediaObject: async (objectPath) => Buffer.from(`media:${objectPath}`),
+    hasMediaObject: checkMedia,
+    readMediaObject: readMedia,
   },
 });
 mock.module("./logger.ts", {
@@ -139,6 +144,7 @@ function useGraph(handler) {
       );
     }
     const call = {
+      source: init.body instanceof FormData ? init.body.get("source") : null,
       path: url.pathname.split("/").slice(2).join("/"),
       query: Object.fromEntries(url.searchParams),
       method: init.method ?? "GET",
@@ -313,6 +319,8 @@ test("a single photo is uploaded with the caption and published", async () => {
         channels: ["facebook"],
       }),
     });
+    // Bytes surrounding the storage Buffer view must never reach Meta.
+    assert.match(await graph.calls[0].source.text(), /^media:[^!]+$/);
     assert.deepEqual(output.facebook, {
       status: "published",
       postId: "photo-1",
@@ -324,12 +332,14 @@ test("a single photo is uploaded with the caption and published", async () => {
 });
 
 test("an album uploads unpublished photos, attaches them to one post, and reports what it left out", async () => {
+  readMedia.mock.resetCalls();
   const uploads = [];
   const graph = useGraph(
     routes(
       [
         `${PAGE}/photos`,
         (call) => {
+          assert.equal(readMedia.mock.callCount(), uploads.length + 1);
           uploads.push(call.body);
           return ok({ id: `photo-${uploads.length}` });
         },
@@ -368,6 +378,7 @@ test("an album uploads unpublished photos, attaches them to one post, and report
       }),
     });
     assert.equal(uploads.length, 2);
+    assert.equal(readMedia.mock.callCount(), 2);
     assert.ok(uploads.every((body) => body.published === "false"));
     assert.equal(output.facebook.status, "published");
     assert.equal(output.facebook.postId, "page-1_200");
@@ -475,12 +486,11 @@ test("a network failure leaves the channel unknown and names the stage", async (
   );
   try {
     const { output, events } = await publish({ channels: ["facebook"] });
+    assert.equal(graph.calls.length, 1);
     assert.equal(output.facebook.status, "unknown");
-    // The stage is derived from the endpoint shape; any endpoint containing a
-    // slash that is not a container call is labelled `container_status`.
     assert.equal(
       output.facebook.reason,
-      "META_GRAPH_NETWORK_FAILED:container_status",
+      "META_GRAPH_NETWORK_FAILED:facebook_feed_publish",
     );
     assert.deepEqual(eventTypes(events, "facebook"), [
       "publish_attempt_started",
@@ -510,6 +520,8 @@ test("Instagram refuses a post without media before calling Meta", async () => {
 });
 
 test("a single image goes through container creation, readiness and media_publish", async () => {
+  readMedia.mock.resetCalls();
+  checkMedia.mock.resetCalls();
   const mediaId = productMedia("jpg");
   const graph = useGraph(
     routes(
@@ -545,6 +557,8 @@ test("a single image goes through container creation, readiness and media_publis
     const { output } = await publish({
       row: postRow({ mediaUrls: [mediaId], channels: ["instagram"] }),
     });
+    assert.equal(checkMedia.mock.callCount(), 1);
+    assert.equal(readMedia.mock.callCount(), 0);
     assert.deepEqual(output.instagram, {
       status: "published",
       postId: "ig-post-1",
@@ -1330,6 +1344,221 @@ test("verification that cannot read the feed reports unavailable with the reason
       status: "unavailable",
       reason: "FACEBOOK_PAGES_READ_ENGAGEMENT_REQUIRED",
     });
+  } finally {
+    graph.restore();
+  }
+});
+
+test("invalid media cannot downgrade published or uncertain channels", async () => {
+  const foreign = `product-media-image-${workspaceMediaKey("workspace-2")}-${randomUUID()}-jpg`;
+  for (const status of ["unknown", "publishing"]) {
+    const publishResults = {
+      facebook: { status: "published", postId: "page-1_42" },
+      instagram: { status, attemptedAt: new Date().toISOString() },
+    };
+    const { output, recorded } = await publish({
+      row: postRow({ mediaUrls: [foreign], publishResults }),
+    });
+    assert.deepEqual(output, publishResults);
+    assert.deepEqual(recorded, []);
+  }
+});
+
+test("Instagram publish without an ID remains uncertain", async () => {
+  const graph = useGraph(
+    routes(
+      [`${INSTAGRAM}/media`, () => ok({ id: "container-x" })],
+      ["container-x", () => ok({ status_code: "FINISHED" })],
+      [`${INSTAGRAM}/media_publish`, () => ok({})],
+    ),
+  );
+  try {
+    const { output, recorded } = await publish({
+      row: postRow({
+        mediaUrls: [productMedia("jpg")],
+        channels: ["instagram"],
+      }),
+    });
+    assert.equal(output.instagram.status, "unknown");
+    assert.equal(output.instagram.reason, "META_RESPONSE_MISSING_POST_ID");
+    assert.ok(output.instagram.attemptedAt);
+    assert.equal(recorded.at(-1).status, "unknown");
+  } finally {
+    graph.restore();
+  }
+});
+
+test("result persistence errors do not write a second Graph outcome", async () => {
+  const graph = useGraph(
+    routes(
+      [`${PAGE}/feed`, () => ok({ id: "page-1_42" })],
+      ["page-1_42", () => ok({})],
+    ),
+  );
+  try {
+    const row = postRow({ channels: ["facebook"], mediaUrls: [] });
+    db.state.tables.posts = [row];
+    db.state.tables.menaMetaConnections = [connectionRow()];
+    const statuses = [];
+    await assert.rejects(
+      publishPostToMeta(
+        row,
+        row.channels,
+        async (_, result) => {
+          statuses.push(result.status);
+          if (result.status === "published") throw new Error("save failed");
+        },
+        WORKSPACE,
+      ),
+      /save failed/,
+    );
+    assert.deepEqual(statuses, ["publishing", "published"]);
+  } finally {
+    graph.restore();
+  }
+});
+
+test("malformed Graph replies never trigger a second write", async () => {
+  for (const stage of ["facebook_feed_publish", "facebook_media_upload"]) {
+    const graph = useGraph(() => new Response("{broken", { status: 502 }));
+    try {
+      const mediaUrls =
+        stage === "facebook_media_upload" ? [productMedia("jpg")] : [];
+      const { output } = await publish({
+        row: postRow({ mediaUrls }),
+        channels: ["facebook"],
+      });
+      assert.equal(output.facebook.status, "unknown");
+      assert.equal(
+        output.facebook.reason,
+        `META_INVALID_JSON_RESPONSE:${stage}:502`,
+      );
+      assert.equal(graph.calls.length, 1);
+    } finally {
+      graph.restore();
+    }
+  }
+});
+
+test("resuming an interrupted Instagram publish does not resend it", async () => {
+  const graph = useGraph(
+    routes(
+      [`${INSTAGRAM}/media`, () => ok({ id: "resume-container" })],
+      ["resume-container", () => ok({ status_code: "FINISHED" })],
+      [`${INSTAGRAM}/media_publish`, () => ok({ id: "already-live" })],
+      ["already-live", () => ok({})],
+    ),
+  );
+  try {
+    const row = postRow({
+      channels: ["instagram"],
+      mediaUrls: [productMedia("jpg")],
+    });
+    db.state.tables.posts = [row];
+    db.state.tables.menaMetaConnections = [connectionRow()];
+    let saved;
+    await assert.rejects(
+      publishPostToMeta(
+        row,
+        row.channels,
+        async (_, result) => {
+          if (result.status === "published")
+            throw new Error("interrupted before save");
+          saved = result;
+        },
+        WORKSPACE,
+      ),
+      /interrupted before save/,
+    );
+    assert.equal(saved.status, "publishing");
+    const { output } = await publish({
+      row: { ...row, publishResults: { instagram: saved } },
+    });
+    assert.equal(output.instagram.status, "unknown");
+    assert.equal(
+      graph.calls.filter((call) => call.path.endsWith("/media_publish")).length,
+      1,
+    );
+  } finally {
+    graph.restore();
+  }
+});
+
+test("a missing album item blocks all uploads during preflight", async () => {
+  readMedia.mock.resetCalls();
+  checkMedia.mock.resetCalls();
+  checkMedia.mock.mockImplementationOnce(async () => false, 1);
+  const graph = useGraph(routes());
+  try {
+    const { output } = await publish({
+      row: postRow({
+        mediaUrls: [productMedia(), productMedia()],
+        channels: ["facebook"],
+      }),
+    });
+    assert.equal(output.facebook.reason, "MEDIA_FILE_MISSING");
+    assert.equal(readMedia.mock.callCount(), 0);
+    assert.equal(graph.calls.length, 0);
+  } finally {
+    graph.restore();
+  }
+});
+
+test("a failed read after preflight is not an uncertain Facebook write", async () => {
+  readMedia.mock.mockImplementationOnce(async () => {
+    throw new Error("storage unavailable");
+  });
+  const graph = useGraph(routes());
+  try {
+    const { output } = await publish({
+      row: postRow({ mediaUrls: [productMedia()], channels: ["facebook"] }),
+    });
+    assert.equal(output.facebook.status, "failed");
+    assert.equal(output.facebook.reason, "MEDIA_READ_FAILED");
+    assert.equal(graph.calls.length, 0);
+  } finally {
+    graph.restore();
+  }
+});
+
+test("Instagram retries container creation but never repeats the final write", async () => {
+  let creations = 0;
+  const graph = useGraph(
+    routes(
+      [
+        `${INSTAGRAM}/media`,
+        () => {
+          if (++creations === 1) throw new TypeError("temporary disconnect");
+          return ok({ id: "retry-container" });
+        },
+      ],
+      ["retry-container", () => ok({ status_code: "FINISHED" })],
+      [
+        `${INSTAGRAM}/media_publish`,
+        () => {
+          throw new TypeError("response lost");
+        },
+      ],
+    ),
+  );
+  try {
+    const { output } = await publish({
+      row: postRow({ channels: ["instagram"], mediaUrls: [productMedia()] }),
+    });
+    assert.equal(output.instagram.status, "unknown");
+    assert.equal(
+      output.instagram.reason,
+      "META_GRAPH_NETWORK_FAILED:media_publish",
+    );
+    assert.deepEqual(
+      graph.calls.map((call) => call.path),
+      [
+        `${INSTAGRAM}/media`,
+        `${INSTAGRAM}/media`,
+        "retry-container",
+        `${INSTAGRAM}/media_publish`,
+      ],
+    );
   } finally {
     graph.restore();
   }

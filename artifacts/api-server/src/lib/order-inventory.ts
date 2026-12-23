@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db, menaInventoryMovements, products } from "@workspace/db";
 import type { InventoryMovementType } from "@workspace/db/schema";
 
@@ -20,6 +20,37 @@ type TrackedProduct = {
   inventoryTracked: boolean;
 };
 
+type OrderTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// Call after locking the order. Both transition paths must acquire product
+// locks in the same order, even when their line items are reversed.
+export async function lockOrderProducts(
+  transaction: OrderTransaction,
+  workspaceId: string,
+  items: readonly { productId: string | null }[],
+): Promise<Map<string, TrackedProduct>> {
+  const ids = [
+    ...new Set(
+      items.flatMap(({ productId }) => (productId === null ? [] : [productId])),
+    ),
+  ];
+  if (!ids.length) return new Map();
+  const rows = await transaction
+    .select({
+      id: products.id,
+      stockOnHand: products.stockOnHand,
+      stockReserved: products.stockReserved,
+      inventoryTracked: products.inventoryTracked,
+    })
+    .from(products)
+    .where(
+      and(eq(products.workspaceId, workspaceId), inArray(products.id, ids)),
+    )
+    .orderBy(products.id)
+    .for("update");
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
 const movementReasonLabels: Record<OrderInventoryChange["type"], string> = {
   reservation: "حجز لطلب",
   release: "تحرير حجز الطلب",
@@ -33,7 +64,7 @@ const movementReasonLabels: Record<OrderInventoryChange["type"], string> = {
  * Caller must hold `FOR UPDATE` locks on both the order row and the products.
  */
 export async function applyOrderInventoryChanges(
-  transaction: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  transaction: OrderTransaction,
   input: {
     workspaceId: string;
     orderId: string;
@@ -44,19 +75,19 @@ export async function applyOrderInventoryChanges(
     now: Date;
   },
 ): Promise<void> {
+  const totals = new Map<string, OrderInventoryChange>();
+  for (const change of input.inventoryChanges) {
+    const total = totals.get(change.productId);
+    if (!total) totals.set(change.productId, { ...change });
+    else {
+      total.stockDelta += change.stockDelta;
+      total.reservedDelta += change.reservedDelta;
+    }
+  }
   for (const product of input.productById.values()) {
-    const changes = input.inventoryChanges.filter(
-      (entry) => entry.productId === product.id,
-    );
-    if (!changes.length) continue;
-    const stockDelta = changes.reduce(
-      (total, entry) => total + entry.stockDelta,
-      0,
-    );
-    const reservedDelta = changes.reduce(
-      (total, entry) => total + entry.reservedDelta,
-      0,
-    );
+    const total = totals.get(product.id);
+    if (!total) continue;
+    const { stockDelta, reservedDelta, type } = total;
     if (stockDelta === 0 && reservedDelta === 0) continue;
     await transaction
       .update(products)
@@ -85,10 +116,10 @@ export async function applyOrderInventoryChanges(
       productId: product.id,
       orderId: input.orderId,
       actorId: input.ownerId,
-      type: changes[0].type,
+      type,
       stockDelta,
       reservedDelta,
-      reason: `${movementReasonLabels[changes[0].type]} ${input.orderNumber}`,
+      reason: `${movementReasonLabels[type]} ${input.orderNumber}`,
       createdAt: input.now,
     });
   }

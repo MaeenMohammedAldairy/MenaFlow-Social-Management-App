@@ -25,9 +25,9 @@ import {
 import {
   extractTrustedInstructionNumbers,
   safeUngroundedAutoReplyText,
-  verifyAutoReplyFacts,
 } from "./auto-reply-verification.ts";
 import {
+  checkedAutoReply,
   autoReplySelfCorrectionEnabled,
   buildAutoReplyCorrectionPrompt,
   type AutoReplyCorrectionCaller,
@@ -585,7 +585,11 @@ export async function analyzeMetaAutoReplyUnderstanding(
   const result = await provider(
     buildMetaAutoReplyUnderstandingProviderOptions(turns),
   );
-  const understanding = parseMetaAutoReplyUnderstanding(result.content, turns);
+  return requireUnderstanding(result.content, turns);
+}
+
+function requireUnderstanding(content: string, turns: MetaAutoReplyContextTurn[]) {
+  const understanding = parseMetaAutoReplyUnderstanding(content, turns);
   if (!understanding) {
     throw new Error("META_AUTO_REPLY_UNDERSTANDING_INVALID_RESPONSE");
   }
@@ -633,13 +637,17 @@ export async function attemptAutoReplyFollowUpUnderstanding(input: {
     return null;
   }
   try {
-    const provider =
-      input.provider ??
-      (async (options: AiProviderOptions) => {
-        const result = await callMeteredAiProvider(workspaceId, options, undefined, { purpose: "auto_reply" });
-        return result;
-      });
-    return await analyzeMetaAutoReplyUnderstanding(turns, provider);
+    if (input.provider) return await analyzeMetaAutoReplyUnderstanding(turns, input.provider);
+    // An invalid analysis is discarded, so reject it while the meter still
+    // knows the period to refund, before the main reply needs its quota.
+    let checked: MetaAutoReplyUnderstanding | undefined;
+    const result = await callMeteredAiProvider(
+      workspaceId,
+      buildMetaAutoReplyUnderstandingProviderOptions(turns),
+      ({ content }) => { checked = requireUnderstanding(content, turns); },
+      { purpose: "auto_reply" },
+    );
+    return checked ?? requireUnderstanding(result.content, turns);
   } catch (error) {
     logger.warn(
       {
@@ -1496,21 +1504,6 @@ input: {
     maxTokens: 1024,
     timeoutMs: 20_000,
   };
-  const result = input.aiProvider
-    ? await input.aiProvider(replyOptions)
-    : await callMeteredAiProvider(input.workspaceId, replyOptions, undefined, { purpose: "auto_reply" });
-  const reply = result.content.trim();
-  if (!reply) {
-    throw new Error("META_AUTO_REPLY_INVALID_RESPONSE");
-  }
-  const finalized = finalizeMetaAutoReplyText(
-    truncateAutoReplyText(reply, autoReplyMaxReplyLength),
-    input.productImagesWillBeSent,
-  );
-  if (!finalized && !input.productImagesWillBeSent) {
-    // The model's whole answer was an image apology with no images attached.
-    return { text: safeUngroundedAutoReplyText(), decision: "withheld" };
-  }
   const factCheckInput = {
     matchingProduct: input.matchingProduct ?? null,
     catalogSummary: input.catalogSummary,
@@ -1520,7 +1513,19 @@ input: {
       input.settings.instructions,
     ),
   };
-  const verification = verifyAutoReplyFacts({ reply: finalized, ...factCheckInput });
+  const { text: finalized, verification } = await checkedAutoReply(
+    input.workspaceId, replyOptions, input.aiProvider, factCheckInput,
+    (content) => {
+      if (!content.trim()) throw new Error("META_AUTO_REPLY_INVALID_RESPONSE");
+      return finalizeMetaAutoReplyText(
+        truncateAutoReplyText(content.trim(), autoReplyMaxReplyLength),
+        input.productImagesWillBeSent,
+      );
+    },
+  );
+  if (!finalized && !input.productImagesWillBeSent) {
+    return { text: safeUngroundedAutoReplyText(), decision: "withheld" };
+  }
   if (verification.ok) {
     return { text: finalized, decision: "grounded" };
   }
@@ -1548,16 +1553,14 @@ input: {
   let corrected: string | null = null;
   try {
     if (correctionOptions) {
-      const correction = input.correctionProvider
-        ? await input.correctionProvider(correctionOptions)
-        : await callMeteredAiProvider(input.workspaceId, correctionOptions, undefined, { purpose: "auto_reply" });
-      corrected = truncateAutoReplyText(
-        finalizeMetaAutoReplyText(
-          correction.content.trim(),
-          input.productImagesWillBeSent,
-        ),
-        autoReplyMaxReplyLength,
+      const candidate = await checkedAutoReply(
+        input.workspaceId, correctionOptions, input.correctionProvider, factCheckInput,
+        (content) => truncateAutoReplyText(finalizeMetaAutoReplyText(content.trim(), input.productImagesWillBeSent), autoReplyMaxReplyLength),
       );
+      corrected = candidate.text;
+      if (corrected && candidate.verification.ok) {
+        return { text: corrected, decision: "corrected", code: verification.code };
+      }
     }
   } catch (error) {
     logger.warn(
@@ -1568,9 +1571,6 @@ input: {
       },
       "Automatic reply self-correction pass failed",
     );
-  }
-  if (corrected && verifyAutoReplyFacts({ reply: corrected, ...factCheckInput }).ok) {
-    return { text: corrected, decision: "corrected", code: verification.code };
   }
   logger.warn(
     { workspaceId: input.workspaceId, code: verification.code },

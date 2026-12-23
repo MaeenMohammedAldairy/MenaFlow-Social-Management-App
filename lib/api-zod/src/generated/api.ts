@@ -2316,6 +2316,8 @@ export const createOrderBodyItemsItemProductIdMax = 200;
 
 export const createOrderBodyItemsItemQuantityMin = 1;
 
+export const createOrderBodyItemsItemExpectedPriceAmountRegExp = new RegExp('^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$');
+export const createOrderBodyItemsItemExpectedPriceCurrencyRegExp = new RegExp('^[A-Z]{3}$');
 export const createOrderBodyItemsMin = 1;
 
 
@@ -2329,7 +2331,11 @@ export const CreateOrderBody = zod.object({
   "sourceMetaInboxItemId": zod.string().max(createOrderBodySourceMetaInboxItemIdMax).optional().describe('Set when the order was captured from an inbox conversation'),
   "items": zod.array(zod.object({
   "productId": zod.string().min(createOrderBodyItemsItemProductIdMin).max(createOrderBodyItemsItemProductIdMax),
-  "quantity": zod.number().int().min(createOrderBodyItemsItemQuantityMin)
+  "quantity": zod.number().int().min(createOrderBodyItemsItemQuantityMin),
+  "expectedPrice": zod.object({
+  "amount": zod.string().regex(createOrderBodyItemsItemExpectedPriceAmountRegExp),
+  "currency": zod.string().regex(createOrderBodyItemsItemExpectedPriceCurrencyRegExp)
+}).optional().describe('Reject with 409 if the catalog unit price or currency changed since review.')
 })).min(createOrderBodyItemsMin)
 })
 

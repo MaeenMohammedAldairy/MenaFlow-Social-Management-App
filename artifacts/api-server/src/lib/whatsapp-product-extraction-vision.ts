@@ -9,8 +9,8 @@ import type {
 } from "./product-extraction.ts";
 import { isSettledWhatsAppMediaDownloadStatus } from "./product-extraction-media-policy.ts";
 import {
-  prepareVisionImage,
-  readStoredVisionMediaEntry,
+  MAX_VISION_SOURCE_BYTES,
+  prepareStoredVisionEntry,
   selectVisionMediaEntries,
   visionProductExtractionEnabled,
 } from "./product-vision-extraction.ts";
@@ -21,7 +21,7 @@ async function readStoredVisionObject(locator: {
   locator: string;
 }): Promise<Buffer> {
   return locator.provider === "supabase" || locator.provider === "r2"
-    ? readMediaObject(locator.locator)
+    ? readMediaObject(locator.locator, undefined, MAX_VISION_SOURCE_BYTES)
     : readFile(locator.locator);
 }
 
@@ -118,16 +118,7 @@ export async function collectStoredVisionImages(
     const row = entry.row;
     if (!row.messageId) continue;
     try {
-      const buffer = await readStoredVisionMediaEntry(
-        entry,
-        readStoredVisionObject,
-      );
-      images.push(
-        await prepareVisionImage(
-          buffer,
-          entry.kind === "video_thumbnail" ? "image/webp" : row.mimeType,
-        ),
-      );
+      images.push(await prepareStoredVisionEntry(entry, readStoredVisionObject));
       sourceIds.push(row.messageId);
       mediaIds.push(row.id);
       if (entry.kind === "video_thumbnail") videoThumbnails += 1;

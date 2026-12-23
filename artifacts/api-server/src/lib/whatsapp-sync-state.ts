@@ -8,13 +8,15 @@
  * Callers that already loaded the connection row pass it in and the gate costs
  * a single insert.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 
 import {
   db,
   menaWhatsAppConnections,
   menaWhatsAppSyncStates,
+  menaWhatsAppMessages,
+  whatsappProductExtractionJobs,
 } from "@workspace/db";
 
 export async function ensureSyncState(
@@ -101,4 +103,86 @@ export async function ensureSyncState(
     return existingByJid;
   }
   throw new Error("WHATSAPP_SYNC_STATE_CREATE_FAILED");
+}
+
+/** Compare under the message lock so concurrent deliveries of the same edit
+ * advance the generation once. The caller persists the edit in this transaction. */
+export async function refreshEditedMessageJob(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  incoming: Pick<
+    typeof menaWhatsAppMessages.$inferSelect,
+    | "workspaceId"
+    | "groupId"
+    | "instanceName"
+    | "remoteMessageId"
+    | "providerEditedAt"
+    | "textBody"
+    | "caption"
+  >,
+) {
+  if (!incoming.groupId || (!incoming.textBody && !incoming.caption)) return;
+  const m = menaWhatsAppMessages;
+  const [prior] = await tx
+    .select({
+      id: m.id,
+      providerEditedAt: m.providerEditedAt,
+      textBody: m.textBody,
+      caption: m.caption,
+    })
+    .from(m)
+    .where(
+      and(
+        eq(m.workspaceId, incoming.workspaceId),
+        eq(m.instanceName, incoming.instanceName),
+        eq(m.groupId, incoming.groupId),
+        eq(m.remoteMessageId, incoming.remoteMessageId),
+        eq(m.messageStatus, "received"),
+      ),
+    )
+    .for("update");
+  if (
+    !prior ||
+    (incoming.providerEditedAt &&
+      prior.providerEditedAt &&
+      incoming.providerEditedAt <= prior.providerEditedAt) ||
+    ((incoming.textBody ?? prior.textBody) === prior.textBody &&
+      (incoming.caption ?? prior.caption) === prior.caption)
+  )
+    return;
+  // Pending jobs already read current content. Leave association, media and
+  // failure gates alone. A running worker must retain its claim and timeout
+  // so it can hand off the newer generation without committing stale results.
+  const j = whatsappProductExtractionJobs;
+  const [job] = await tx
+    .select({ id: j.id, status: j.status })
+    .from(j)
+    .where(
+      and(
+        eq(j.workspaceId, incoming.workspaceId),
+        eq(j.messageId, prior.id),
+        inArray(j.status, ["complete", "processing"]),
+      ),
+    )
+    .for("update");
+  if (!job) return;
+  const now = new Date();
+  await tx
+    .update(j)
+    .set({
+      requestGeneration: sql`${j.requestGeneration} + 1`,
+      ...(job.status === "complete"
+        ? {
+            status: "pending" as const,
+            stage: "received" as const,
+            attempts: 0,
+            claimToken: null,
+            reasonCode: null,
+            lastError: null,
+            deadLetterAt: null,
+            nextRunAt: now,
+            updatedAt: now,
+          }
+        : {}),
+    })
+    .where(and(eq(j.workspaceId, incoming.workspaceId), eq(j.id, job.id)));
 }

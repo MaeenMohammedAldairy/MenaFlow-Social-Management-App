@@ -8,6 +8,7 @@ import { mock } from "node:test";
 import {
   MAX_VISION_IMAGES,
   prepareVisionImage,
+  prepareStoredVisionEntry,
   selectVisionMedia,
   totalVisionReadFailure,
   visionMediaStorageLocator,
@@ -646,3 +647,34 @@ test("only a total read failure counts: stored photos, none read, every read fai
     null,
   );
 });
+
+test(
+  "concurrent albums bound original reads and release slots after failure",
+  { timeout: 5000 },
+  async () => {
+    let active = 0,
+      peak = 0;
+    const entry = { kind: "image", row: mediaRow({ mimeType: "image/png" }) };
+    const results = await Promise.allSettled(
+      Array.from({ length: 12 }, (_, index) =>
+        prepareStoredVisionEntry(entry, async () => {
+          peak = Math.max(peak, ++active);
+          await new Promise((resolve) => {
+            setImmediate(resolve);
+          });
+          active--;
+          if (index < 4) throw new Error("storage unavailable");
+          return Buffer.from([index]);
+        }),
+      ),
+    );
+    assert.equal(peak, 4);
+    assert.equal(results.filter((r) => r.status === "rejected").length, 4);
+    for (const [index, result] of results.entries())
+      if (index >= 4)
+        assert.equal(
+          result.value.dataBase64,
+          Buffer.from([index]).toString("base64"),
+        );
+  },
+);

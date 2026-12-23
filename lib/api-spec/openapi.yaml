@@ -5889,6 +5889,17 @@ components:
               quantity:
                 type: integer
                 minimum: 1
+              expectedPrice:
+                type: object
+                description: Reject with 409 if the catalog unit price or currency changed since review.
+                required: [amount, currency]
+                properties:
+                  amount:
+                    type: string
+                    pattern: '^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$'
+                  currency:
+                    type: string
+                    pattern: '^[A-Z]{3}$'
     OrderStatusUpdateRequest:
       type: object
       required: [status]

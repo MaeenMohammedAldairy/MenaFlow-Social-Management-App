@@ -59,6 +59,18 @@ export function buildApiErrorNotice(
   if (status === 403) {
     return { kind: "forbidden" };
   }
+  if (error instanceof Error && error.name === "TimeoutError") {
+    if (options.suppressServerError) return null;
+    // Only reads have a retry callback. A timed-out write may have committed.
+    return {
+      kind: "server",
+      message: options.retry
+        ? "استغرق تحميل البيانات وقتًا طويلًا. تحقق من اتصالك وأعد المحاولة."
+        : "انتهت مهلة الاتصال ولم نتأكد من إتمام العملية. تحقّق من النتيجة قبل تكرارها.",
+      queryKeyHash: options.queryKeyHash,
+      retry: options.retry,
+    };
+  }
   if (status !== null && status >= 500) {
     if (options.suppressServerError) {
       return null;

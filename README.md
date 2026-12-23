@@ -57,8 +57,14 @@ pnpm typecheck  # tsc --build للمكتبات ثم tsc --noEmit لكل حزمة
 pnpm test       # كل اختبارات node:test (وحدة، مسارات، مكوّنات jsdom، حراسات نشر، وتكامل PG)
 pnpm build      # typecheck ثم بناء الخادم + لوحة المالك + تصدير Expo للويب إلى dist/ (غير هدّام)
 pnpm verify     # lint + typecheck + test (بدون PostgreSQL) — البوابة المحلية قبل الدفع
+pnpm verify:ci  # lint + الترحيلات + test:ci + فحص الأنواع وبناء التطبيقات
+pnpm test:ci    # اختبارات إلزامية لقاعدة البيانات والاستعادة مع فحص تقرير TAP
 pnpm test:pg   # الاختبارات مع MENAFLOW_REQUIRE_PG=true (تتطلب MENAFLOW_TEST_DATABASE_URL)
 ```
+
+يتطلب `pnpm verify:ci` قاعدة اختبار محلية وأدوات PostgreSQL الموضحة أدناه. عند فشل الاختبارات يُطبع مسار مجلد مؤقت يحتوي على `results.tap` و`files.log`. يبقى توليد العقود ولقطة المخطط وبناء صورة Docker منفصلاً عن هذا الأمر. يحدد `.nvmrc` إصدار Node المستخدم في CI.
+
+دليل التشغيل: [استعادة النشر على Meta](docs/PUBLISHING_RECOVERY.md).
 
 ### اختبارات PostgreSQL الحقيقية
 
@@ -70,13 +76,14 @@ pnpm test:pg   # الاختبارات مع MENAFLOW_REQUIRE_PG=true (تتطلب 
   ```sh
   MENAFLOW_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test node scripts/verify-migrations.mjs
   ```
-- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات PG الـ27 (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
+- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات اختبارات PostgreSQL التي يكتشفها السكربت.
+- لتجربة النسخ الاحتياطي والاستعادة محليًا، اضبط `MENAFLOW_TEST_DATABASE_URL` لخادم اختبار محلي يسمح بإنشاء قواعد مؤقتة، ووفّر `pg_dump` و`pg_restore` و`psql` بإصدار متوافق مع الخادم. شغّل `MENAFLOW_REQUIRE_BACKUP_DRILL=true node --test scripts/db-backup-restore-drill.test.mjs` لرفض تخطّي التجربة كما في CI.
 
 ### توليد العقود والمخططات (لا تُعدَّل المخرجات يدوياً)
 
 ```sh
 pnpm --filter @workspace/api-spec run codegen   # يعيد توليد lib/api-zod و lib/api-client-react
-pnpm --filter @workspace/db run generate         # فحص انحراف لقطة Drizzle مقابل supabase/migrations
+pnpm --filter @workspace/db run generate         # تحديث لقطة Drizzle من تعريفات المخطط؛ يتحقق verify-migrations.mjs من الترحيلات مقابل اللقطة
 ```
 
 كلا الأمرين بوابة `git diff --exit-code` في CI.

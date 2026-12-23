@@ -740,6 +740,7 @@ export const menaWhatsAppMessages = pgTable(
     messageStatus: text("message_status").notNull().default("received"),
     source: text("source").notNull().default("import"),
     messageTimestamp: timestamp("message_timestamp", { withTimezone: true }),
+    providerEditedAt: timestamp("provider_edited_at", { withTimezone: true }),
     replyToRemoteId: text("reply_to_remote_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

@@ -12,6 +12,8 @@ import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { mock, test } from "node:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import sharp from "sharp";
@@ -61,6 +63,9 @@ test(
 
     const realDbSchema = await import("@workspace/db/schema");
     const mocks = [
+      mock.module("@clerk/express", {
+        namedExports: { getAuth: () => ({ userId: "owner" }) },
+      }),
       mock.module("@workspace/db", {
         namedExports: { ...realDbSchema, db: drizzle(pool), pool },
       }),
@@ -196,6 +201,273 @@ test(
         await pool.query(
           `DELETE FROM mena_whatsapp_direct_messages WHERE id IN ('ordered-wa-1', 'ordered-wa-2')`,
         );
+      },
+    );
+
+    await t.test(
+      "order status races and rollback preserve the last unit",
+      async () => {
+        const { default: router } = await import("../routes/orders.ts");
+        const { createWorkspaceOrder } = await import("./order-service.ts");
+        await pool.query(`INSERT INTO mena_products
+        (owner_id,id,workspace_id,name,normalized_name,aliases,status,availability,price,currency,verified_at,inventory_tracked,stock_on_hand,stock_reserved)
+        VALUES ('owner','race','ws','حقيبة','حقيبة','[]','active','in_stock',100,'SAR',now(),true,1,0)`);
+        async function draft(
+          clientRequestId = randomUUID(),
+          expectedPrice = { amount: "100", currency: "SAR" },
+        ) {
+          const result = await createWorkspaceOrder(
+            {
+              clientRequestId,
+              customerName: "سارة",
+              customerPhone: "+967777000000",
+              deliveryAddress: "صنعاء - حدة",
+              notes: "",
+              sourceMetaInboxItemId: null,
+              items: [{ productId: "race", quantity: 1, expectedPrice }],
+            },
+            "owner",
+            "ws",
+          );
+          return result;
+        }
+        async function update(id, status = "confirmed") {
+          const res = {
+            code: 200,
+            status(code) {
+              this.code = code;
+              return this;
+            },
+            json() {},
+          };
+          const returning = status === "returned" || status === "delivered";
+          const path = returning
+            ? "/social/orders/:id/delivery"
+            : "/social/orders/:id/status";
+          const stack = router.stack.find((layer) => layer.route?.path === path)
+            .route.stack;
+          const req = {
+            params: { id },
+            body: returning ? { deliveryStatus: status } : { status },
+            get: () => "ws",
+          };
+          await new Promise((resolve, reject) => {
+            stack[0].handle(req, { status: () => ({ json: reject }) }, (err) =>
+              err ? reject(err) : resolve(),
+            );
+          });
+          await stack.at(-1).handle(req, res);
+          return res.code;
+        }
+        async function stock() {
+          return (
+            await pool.query(`SELECT stock_on_hand, stock_reserved,
+          (SELECT count(*)::int FROM mena_inventory_movements WHERE product_id='race') AS movements
+          FROM mena_products WHERE id='race'`)
+          ).rows[0];
+        }
+        const key = randomUUID();
+        for (const changed of [
+          { amount: "99.99", currency: "SAR" },
+          { amount: "100", currency: "YER" },
+        ]) {
+          assert.deepEqual(await draft(key, changed), {
+            error: "PRODUCT_PRICE_CHANGED",
+          });
+        }
+        const concurrent = await Promise.all([
+          draft(key),
+          draft(key),
+          draft(key),
+        ]);
+        await pool.query("UPDATE mena_products SET price=120 WHERE id='race'");
+        const replay = await draft(key);
+        assert.equal(replay.order.total, "100.00");
+        assert.deepEqual(await draft(), { error: "PRODUCT_PRICE_CHANGED" });
+        await pool.query("UPDATE mena_products SET price=100 WHERE id='race'");
+        const a = replay.order.id;
+        assert.equal(replay.isNew, false);
+        assert.equal(concurrent.filter((r) => r.isNew).length, 1);
+        assert.equal(replay.items.length, 1);
+        assert.equal(replay.events.length, 1);
+        for (const result of concurrent) {
+          assert.equal(result.order.id, a);
+          assert.deepEqual(result.items, replay.items);
+          assert.deepEqual(result.events, replay.events);
+        }
+        const b = (await draft()).order.id;
+        assert.notEqual(a, b);
+        await pool.query(
+          `ALTER TABLE mena_order_events ADD CONSTRAINT reject_confirmation CHECK (to_status <> 'confirmed') NOT VALID`,
+        );
+        try {
+          await assert.rejects(
+            update(a),
+            (err) => (err.cause ?? err).constraint === "reject_confirmation",
+          );
+        } finally {
+          await pool.query(
+            `ALTER TABLE mena_order_events DROP CONSTRAINT reject_confirmation`,
+          );
+        }
+        assert.deepEqual(await stock(), {
+          stock_on_hand: 1,
+          stock_reserved: 0,
+          movements: 0,
+        });
+        // Exceed the default pool size so queued transactions also see the reservation.
+        const extra = await Promise.all(
+          Array.from({ length: 30 }, () => draft()),
+        );
+        const ids = [a, b, ...extra.map((result) => result.order.id)];
+        assert.equal(new Set(ids).size, 32);
+        const codes = await Promise.all(ids.map((id) => update(id)));
+        assert.equal(codes.filter((code) => code === 200).length, 1);
+        assert.equal(codes.filter((code) => code === 409).length, 31);
+        const winner = ids[codes.indexOf(200)];
+        assert.deepEqual(await stock(), {
+          stock_on_hand: 1,
+          stock_reserved: 1,
+          movements: 1,
+        });
+        assert.equal(await update(winner, "cancelled"), 200);
+        const other = winner === a ? b : a;
+        assert.deepEqual(
+          (await Promise.all([update(other), update(other)])).sort(),
+          [200, 409],
+        );
+        assert.deepEqual(await stock(), {
+          stock_on_hand: 1,
+          stock_reserved: 1,
+          movements: 3,
+        });
+        assert.equal(await update(other, "preparing"), 200);
+        const race = await Promise.all([
+          update(other, "shipped"),
+          update(other, "cancelled"),
+        ]);
+        assert.deepEqual([...race].sort(), [200, 409]);
+        assert.deepEqual(await stock(), {
+          stock_on_hand: race[0] === 200 ? 0 : 1,
+          stock_reserved: 0,
+          movements: 4,
+        });
+        let shipped = other;
+        if (race[0] !== 200) {
+          shipped = (await draft()).order.id;
+          for (const status of ["confirmed", "preparing", "shipped"]) {
+            assert.equal(await update(shipped, status), 200);
+          }
+        }
+        assert.equal(await update(shipped, "delivered"), 200);
+        const before = await stock();
+        const returns = await Promise.all([
+          update(shipped, "returned"),
+          update(shipped, "returned"),
+        ]);
+        assert.ok(returns.includes(200));
+        assert.ok(returns.every((code) => code === 200 || code === 409));
+        assert.deepEqual(await stock(), {
+          stock_on_hand: 1,
+          stock_reserved: 0,
+          movements: before.movements + 1,
+        });
+      },
+    );
+
+    await t.test(
+      "scheduled worker restart preserves completed and uncertain channels without replay",
+      async () => {
+        await pool.query(`INSERT INTO mena_workspace_subscriptions(id,workspace_id,plan_id,status) VALUES ('scheduler-test','ws','free','active'); INSERT INTO mena_posts(id,owner_id,workspace_id,status,channels,scheduled_at) VALUES
+      ('interrupted','owner','ws','scheduled','["facebook","instagram"]',now()-interval '2 minutes'),
+      ('waiting','owner','ws','scheduled','["facebook"]',now()-interval '1 minute')`);
+        const run = (phase) =>
+          promisify(execFile)(
+            process.execPath,
+            [
+              "--experimental-strip-types",
+              "--experimental-test-module-mocks",
+              path.join(
+                import.meta.dirname,
+                "test-support/scheduled-worker.mjs",
+              ),
+              schemaName,
+              phase,
+            ],
+            { timeout: 15000 },
+          );
+        const read = async () =>
+          (
+            await pool.query(
+              `SELECT status,publish_results FROM mena_posts WHERE id IN ('interrupted','waiting') ORDER BY id`,
+            )
+          ).rows;
+        await assert.rejects(run("interrupt"), { code: 73 });
+        assert.deepEqual(
+          (await read()).map((row) => row.status),
+          ["publishing", "scheduled"],
+        );
+        await run("resume");
+        const [first, second] = await read();
+        assert.equal(first.status, "failed");
+        assert.deepEqual(first.publish_results.facebook, {
+          status: "published",
+          id: "remote-1",
+        });
+        assert.deepEqual(first.publish_results.instagram, {
+          status: "unknown",
+          reason: "PUBLISH_INTERRUPTED",
+          attemptedAt: "2026-01-01T00:00:00Z",
+        });
+        assert.equal(second.status, "published");
+        assert.equal(second.publish_results.facebook.id, "remote-2");
+        await pool.query(
+          "DELETE FROM mena_workspace_subscriptions WHERE id='scheduler-test'",
+        );
+      },
+    );
+
+    await t.test(
+      "publication worker claims only its current job and skips locked rows",
+      async () => {
+        const { processProductPublicationQueue } =
+          await import("./product-publishing.ts");
+        // An incomplete product exercises settlement without contacting Meta.
+        await pool.query(`
+        INSERT INTO mena_products (owner_id,id,workspace_id,name,normalized_name,aliases,status,verified_at)
+        VALUES ('owner','queue-product','ws','test','test','[]','active',now());
+        INSERT INTO mena_product_publication_jobs
+          (id,owner_id,workspace_id,request_key,product_id,channel,account_id,created_by,created_at,next_run_at)
+        SELECT 'job-' || n,'owner','ws','key-' || n,'queue-product','facebook','page-' || n,'owner',
+          now() + n * interval '1 second', now() - interval '1 minute' FROM generate_series(1,4) n;
+      `);
+        await pool.query(`
+        -- Test-only invariant: this sequential worker must never reserve a second row in advance.
+        CREATE UNIQUE INDEX one_processing_job ON mena_product_publication_jobs ((1)) WHERE status='processing';
+      `);
+        const locker = await pool.connect();
+        try {
+          await locker.query("BEGIN");
+          await locker.query(
+            "SELECT id FROM mena_product_publication_jobs WHERE id='job-1' FOR UPDATE",
+          );
+          const first = processProductPublicationQueue();
+          assert.equal(await processProductPublicationQueue(), 0);
+          assert.equal(await first, 2);
+          const { rows } = await pool.query(
+            `SELECT status, attempts FROM mena_product_publication_jobs WHERE product_id='queue-product' ORDER BY id`,
+          );
+          assert.deepEqual(rows, [
+            { status: "queued", attempts: 0 },
+            { status: "action_required", attempts: 1 },
+            { status: "action_required", attempts: 1 },
+            { status: "queued", attempts: 0 },
+          ]);
+        } finally {
+          await locker.query("ROLLBACK");
+          locker.release();
+          await pool.query("DROP INDEX one_processing_job");
+        }
       },
     );
 
@@ -882,6 +1154,79 @@ test(
         );
         assert.equal(jobs.length, 1, "auto-extract backfill job enqueued once");
         assert.equal(jobs[0].status, "pending");
+      },
+    );
+    await t.test(
+      "owner totals follow effective plans and exclude daily and stale billing usage",
+      async () => {
+        const { default: router } = await import("../routes/owner.ts");
+        async function get(path) {
+          const route = router.stack.find(
+            (layer) => layer.route?.path === path,
+          );
+          let body;
+          await route.route.stack.at(-1).handle(
+            { query: {} },
+            {
+              json(value) {
+                body = value;
+              },
+            },
+          );
+          return body;
+        }
+        const before = await get("/overview");
+        await pool.query(`
+        INSERT INTO mena_workspaces (id,name,created_by) SELECT 'dashboard-'||n,'shop','owner' FROM generate_series(1,5) n;
+        INSERT INTO mena_workspace_subscriptions (id,workspace_id,plan_id,status,trial_ends_at,current_period_start,current_period_end) VALUES
+          ('s1','dashboard-1','growth','trialing',now()-interval '1 day',null,null),
+          ('s2','dashboard-2','starter','active',null,now()-interval '60 days',now()-interval '30 days'),
+          ('s3','dashboard-3','free','trialing',now()+interval '1 day',null,null),
+          ('s4','dashboard-4','starter','active',null,now()-interval '5 days',now()+interval '25 days');
+        INSERT INTO mena_workspace_subscription_usage(workspace_id,period_key,ai_generations) VALUES
+          ('dashboard-4','billing:'||to_char((now()-interval '5 days') at time zone 'UTC','YYYY-MM-DD'),7),
+          ('dashboard-5',to_char(now() at time zone 'UTC','YYYY-MM'),3),
+          ('dashboard-4','vision-day:'||to_char(now() at time zone 'UTC','YYYY-MM-DD'),50),
+          ('dashboard-2','billing:'||to_char((now()-interval '60 days') at time zone 'UTC','YYYY-MM-DD'),90);`);
+        const after = await get("/overview");
+        assert.equal(
+          after.usage.aiGenerations - before.usage.aiGenerations,
+          10,
+        );
+        const list = await get("/workspaces");
+        const added = list.items.filter((row) =>
+          row.id.startsWith("dashboard-"),
+        );
+        assert.equal(added.length, 5);
+        for (const [field, key, expected] of [
+          ["byPlan", "planId", { free: 3, growth: 1, starter: 1 }],
+          [
+            "byStatus",
+            "status",
+            {
+              trialing: 1,
+              trial_expired: 1,
+              active: 1,
+              expired: 1,
+              missing: 1,
+            },
+          ],
+        ]) {
+          for (const [label, n] of Object.entries(expected)) {
+            const count = (data) =>
+              data.workspaces[field].find((entry) => entry[key] === label)
+                ?.total ?? 0;
+            assert.equal(count(after) - count(before), n, label);
+            assert.equal(
+              added.filter(
+                (row) =>
+                  row[key === "status" ? "subscriptionStatus" : key] === label,
+              ).length,
+              n,
+              label,
+            );
+          }
+        }
       },
     );
   },

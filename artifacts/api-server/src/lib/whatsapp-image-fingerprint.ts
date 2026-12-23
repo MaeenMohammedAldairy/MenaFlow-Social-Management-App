@@ -212,10 +212,10 @@ export function normalizeWhatsAppImageFingerprints(
   const end = trimmed.lastIndexOf("}");
   const arrayStart = trimmed.indexOf("[");
   const arrayEnd = trimmed.lastIndexOf("]");
-  const json = start >= 0 && end > start
-    ? trimmed.slice(start, end + 1)
-    : arrayStart >= 0 && arrayEnd > arrayStart
-      ? trimmed.slice(arrayStart, arrayEnd + 1)
+  const json = arrayStart >= 0 && arrayEnd > arrayStart && (start < 0 || arrayStart < start)
+    ? trimmed.slice(arrayStart, arrayEnd + 1)
+    : start >= 0 && end > start
+      ? trimmed.slice(start, end + 1)
       : trimmed;
   let parsed: unknown;
   try {
@@ -232,11 +232,18 @@ export function normalizeWhatsAppImageFingerprints(
   items.forEach((item, position) => {
     if (!item || typeof item !== "object") return;
     const raw = item as { index?: unknown };
-    const index = typeof raw.index === "number" && Number.isInteger(raw.index)
-      ? raw.index
-      : position;
+    const index = raw.index === undefined ? position : raw.index;
+    if (typeof index !== "number" || !Number.isInteger(index)) return;
     if (index < 0 || index >= imageCount || result[index]) return;
-    result[index] = cleanFingerprint(item);
+    // Defaults alone turn {} into a seemingly valid product. An explicit
+    // classification (including non-product) is useful even without text.
+    const reading = cleanFingerprint(item);
+    if (!reading) return;
+    const fields = item as Record<string, unknown>;
+    if (!reading.brand && !reading.model && !reading.visibleText &&
+        !reading.category && !reading.colors.length &&
+        typeof fields.isProduct !== "boolean" && !reading.isLogoOnly) return;
+    result[index] = reading;
   });
   return result;
 }

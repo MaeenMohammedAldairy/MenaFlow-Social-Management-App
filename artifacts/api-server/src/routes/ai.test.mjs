@@ -60,9 +60,11 @@ async function withAiRoute(run) {
         }
       }
       export const textAiProviderOptions = (options) => options;
-      export const callMeteredAiProvider = async (workspaceId, options) => {
+      export const callMeteredAiProvider = async (workspaceId, options, guard) => {
         if (x.quotaError) throw new SubscriptionAiQuotaError(x.quotaError.used, x.quotaError.limit);
         if (x.providerError) throw x.providerError;
+        try { await guard?.(x.generated); }
+        catch (error) { x.refused = true; throw error; }
         return x.generated;
       };
     `,
@@ -249,5 +251,22 @@ test("a misconfigured model is distinct from a provider outage", async () => {
     });
     assert.equal(outage.status, 502);
     assert.equal((await outage.json()).code, "AI_PROVIDER_ERROR");
+  });
+});
+
+test("empty sanitized marketing copy is rejected inside the refundable guard", async () => {
+  await withAiRoute(async (base) => {
+    globalThis.__aiTest.generated = {
+      content: "   ",
+      provider: "gemini",
+      model: "test",
+    };
+    const res = await fetch(`${base}/ai/content`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(res.status, 502);
+    assert.equal(globalThis.__aiTest.refused, true);
   });
 });

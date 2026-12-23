@@ -8,6 +8,8 @@
  * `pg.Pool`. Only external I/O boundaries (Evolution API, media object storage,
  * bundle requeue spy, and unrelated auto-reply/push helpers) are stubbed.
  */
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -736,6 +738,307 @@ test(
                 l.msg === "WHATSAPP_DELETE_TARGET_NOT_FOUND" &&
                 l.meta?.unmatchedRemoteMessageIds?.includes(missingRemoteId),
             ),
+          );
+        },
+      );
+
+      for (const interrupted of [false, true])
+        await t.test(
+          interrupted
+            ? "history recovers a gap even when the final checkpoint write fails"
+            : "incremental history revisits a failed message behind a newer successful insert",
+          async () => {
+            resetSpies();
+            const ids = ["gap-first", "gap-middle", "gap-last"].map((id) =>
+              interrupted ? `retry-${id}` : id,
+            );
+            const ts = Math.floor(Date.now() / 1000) - (interrupted ? 30 : 60);
+            state.evolutionRequest = async () => ({
+              messages: {
+                records: ids
+                  .map((id, i) => ({
+                    key: {
+                      id,
+                      remoteJid: groupJid,
+                      participant: "967700000003@s.whatsapp.net",
+                    },
+                    messageTimestamp: ts + i,
+                    message: { conversation: "offer " + id },
+                  }))
+                  .reverse(),
+              },
+            });
+            const sync = () =>
+              worker.syncGroupHistory(
+                workspaceId,
+                instanceName,
+                groupJid,
+                "Merchants L1",
+                groupId,
+                false,
+                false,
+                50,
+              );
+            if (interrupted)
+              await pool.query(`UPDATE mena_whatsapp_sync_states SET last_cursor=NULL,last_message_id=NULL;
+            ALTER TABLE mena_whatsapp_sync_states ADD CONSTRAINT block_final CHECK(status <> 'partial') NOT VALID`);
+            await pool.query(
+              `ALTER TABLE mena_whatsapp_messages ADD CONSTRAINT block_gap CHECK(remote_message_id <> '${ids[1]}')`,
+            );
+            try {
+              const first = await sync();
+              assert.equal(first.status, interrupted ? "failed" : "partial");
+              assert.equal(first.failed, 1);
+              assert.equal(first.imported, 2);
+            } finally {
+              if (interrupted)
+                await pool.query(
+                  "ALTER TABLE mena_whatsapp_sync_states DROP CONSTRAINT block_final",
+                );
+              await pool.query(
+                "ALTER TABLE mena_whatsapp_messages DROP CONSTRAINT block_gap",
+              );
+            }
+            await sync();
+            assert.deepEqual(
+              (
+                await pool.query(
+                  "SELECT remote_message_id FROM mena_whatsapp_messages WHERE remote_message_id=ANY($1) ORDER BY message_timestamp",
+                  [ids],
+                )
+              ).rows.map((row) => row.remote_message_id),
+              ids,
+            );
+          },
+        );
+
+      await t.test(
+        "stale history cannot replace the live price or duplicate the extraction job",
+        async () => {
+          resetSpies();
+          const record = {
+            key: {
+              id: "live-history-overlap",
+              remoteJid: groupJid,
+              participant: "967700000003@s.whatsapp.net",
+              fromMe: false,
+            },
+            messageTimestamp: Math.floor(Date.now() / 1000) - 5,
+            message: {
+              imageMessage: {
+                caption: "حقيبة بسعر 120 ريال",
+                mimetype: "image/jpeg",
+                fileLength: "120",
+              },
+            },
+          };
+          const webhook = () =>
+            worker.processAcceptedWhatsAppWebhookEvent({
+              event: "messages.upsert",
+              instance: instanceName,
+              data: structuredClone(record),
+            });
+          let delivered = false;
+          state.evolutionRequest = async () => {
+            // History has already read the IDs to skip. Deliver the live event
+            // before returning the same message from the provider.
+            if (!delivered) {
+              delivered = true;
+              await Promise.all(Array.from({ length: 4 }, webhook));
+            }
+            const stale = structuredClone(record);
+            stale.message.imageMessage.caption = "حقيبة بسعر 100 ريال";
+            return { messages: { records: [stale] } };
+          };
+          const stats = await worker.syncGroupHistory(
+            workspaceId,
+            instanceName,
+            groupJid,
+            "Merchants L1",
+            groupId,
+            false,
+            false,
+            50,
+          );
+          assert.equal(stats.failed, 0);
+          assert.equal(stats.imported, 1);
+          assert.equal(delivered, true);
+          const { rows } = await pool.query(
+            "SELECT id,source,caption,media_download_status FROM mena_whatsapp_messages WHERE workspace_id=$1 AND remote_message_id=$2",
+            [workspaceId, record.key.id],
+          );
+          assert.equal(rows.length, 1);
+          assert.equal(rows[0].source, "webhook");
+          assert.equal(rows[0].caption, record.message.imageMessage.caption);
+          assert.equal(rows[0].media_download_status, "pending");
+          assert.equal(await countExtractionJobs(rows[0].id), 1);
+
+          const readJob = async () =>
+            (
+              await pool.query(
+                `SELECT status,request_generation,claim_token FROM mena_whatsapp_product_extraction_jobs WHERE message_id=$1`,
+                [rows[0].id],
+              )
+            ).rows[0];
+          await pool.query(
+            `UPDATE mena_whatsapp_product_extraction_jobs SET status='complete' WHERE message_id=$1`,
+            [rows[0].id],
+          );
+          const before = await readJob();
+          await webhook();
+          assert.deepEqual(await readJob(), before);
+          record.message.imageMessage.caption = "حقيبة بسعر 130 ريال";
+          await webhook();
+          const edited = await fetchMessage(rows[0].id);
+          assert.equal(edited.caption, record.message.imageMessage.caption);
+          assert.equal(await countExtractionJobs(rows[0].id), 1);
+          await webhook();
+          assert.deepEqual(await readJob(), {
+            status: "pending",
+            request_generation: before.request_generation + 1,
+            claim_token: null,
+          });
+          await pool.query(
+            `UPDATE mena_whatsapp_product_extraction_jobs SET status='processing',claim_token='running' WHERE message_id=$1`,
+            [rows[0].id],
+          );
+          record.message.imageMessage.caption = "حقيبة بسعر 140 ريال";
+          await Promise.all([webhook(), webhook()]);
+          assert.deepEqual(await readJob(), {
+            status: "processing",
+            request_generation: before.request_generation + 2,
+            claim_token: "running",
+          });
+        },
+      );
+
+      await t.test(
+        "incremental history resumes after SIGKILL inside a message transaction",
+        async () => {
+          resetSpies();
+          const args = [
+            workspaceId,
+            instanceName,
+            groupJid,
+            "Merchants L1",
+            groupId,
+            false,
+            false,
+            50,
+          ];
+          // Same-second timestamps exercise inclusive resume and ID deduplication.
+          const timestamp = Math.floor(Date.now() / 1000);
+          const records = Array.from({ length: 30 }, (_, i) => ({
+            key: {
+              id: `restart-${i}`,
+              remoteJid: groupJid,
+              participant: "967700000003@s.whatsapp.net",
+              fromMe: false,
+            },
+            messageTimestamp: timestamp,
+            message: { conversation: `offer ${i}` },
+          }));
+          const snapshot = async () =>
+            (
+              await pool.query(
+                `SELECT count(DISTINCT m.remote_message_id)::int AS messages,count(j.id)::int AS jobs FROM mena_whatsapp_messages m LEFT JOIN mena_whatsapp_product_extraction_jobs j ON j.message_id=m.id WHERE m.workspace_id=$1 AND m.remote_message_id=ANY($2)`,
+                [workspaceId, records.map((r) => r.key.id)],
+              )
+            ).rows[0];
+          // Reuse the same production bundle in an isolated process. Terminate
+          // after writing message 13 but before Drizzle can commit it.
+          const child = `
+          import pg from 'pg';
+          import {drizzle} from 'drizzle-orm/node-postgres';
+          import {pgConnectionOptions} from '../test-support/pg-test-harness.mjs';
+          import * as schema from './schema.mjs';
+          const pool=new pg.Pool(pgConnectionOptions({options:'-c search_path=${schemaName},public'}));
+          const db=drizzle(pool);
+          const transaction=db.transaction.bind(db);
+          let writes=0;
+          db.transaction=(callback,config)=>transaction(async tx=>{
+            const result=await callback(tx);
+            if(++writes===13) process.kill(process.pid,'SIGKILL');
+            return result;
+          },config);
+          globalThis.__waLifecyclePg={schema,pool,db,logs:[],requeues:[],evolutionRequest:async()=>(${JSON.stringify({ messages: { records } })})};
+          const {syncGroupHistory}=await import('./worker.mjs');
+          try {await syncGroupHistory(...${JSON.stringify(args)});}finally{await pool.end();}
+        `;
+          await assert.rejects(
+            promisify(execFile)(
+              process.execPath,
+              ["--input-type=module", "-e", child],
+              { cwd: tempDir, timeout: 15000 },
+            ),
+            { signal: "SIGKILL" },
+          );
+          assert.deepEqual(await snapshot(), { messages: 12, jobs: 12 });
+          state.evolutionRequest = async () => ({
+            messages: { records: structuredClone(records) },
+          });
+          const resumed = await worker.syncGroupHistory(...args);
+          assert.equal(resumed.failed, 0);
+          assert.equal(resumed.imported, 18);
+          assert.deepEqual(await snapshot(), { messages: 30, jobs: 30 });
+          assert.equal((await worker.syncGroupHistory(...args)).imported, 0);
+        },
+      );
+
+      await t.test(
+        "older protocol edits cannot roll back a price or requeue a completed job",
+        async () => {
+          const key = {
+            id: "reverse-edit",
+            remoteJid: groupJid,
+            participant: "967700000003@s.whatsapp.net",
+            fromMe: false,
+          };
+          const now = Date.now();
+          const send = (message) =>
+            worker.processAcceptedWhatsAppWebhookEvent({
+              event: "messages.upsert",
+              instance: instanceName,
+              data: {
+                key,
+                messageTimestamp: Math.floor(now / 1000) - 60,
+                message,
+              },
+            });
+          const edit = (text, time) =>
+            send({
+              protocolMessage: {
+                key,
+                type: 14,
+                timestampMs: String(time),
+                editedMessage: { conversation: text },
+              },
+            });
+          const read = async () =>
+            (
+              await pool.query(
+                `SELECT m.id,m.text_body,m.provider_edited_at,j.status,j.request_generation FROM mena_whatsapp_messages m JOIN mena_whatsapp_product_extraction_jobs j ON j.message_id=m.id WHERE m.remote_message_id=$1`,
+                [key.id],
+              )
+            ).rows[0];
+          await send({ conversation: "10000" });
+          await edit("15000", now - 1000);
+          await pool.query(
+            "UPDATE mena_whatsapp_product_extraction_jobs SET status='complete' WHERE message_id=$1",
+            [(await read()).id],
+          );
+          const before = await read();
+          await edit("12000", now - 10000);
+          assert.deepEqual(await read(), before);
+          assert.equal(before.text_body, "15000");
+          assert.equal(before.provider_edited_at.getTime(), now - 1000);
+          await edit("16000", now);
+          const latest = await read();
+          assert.equal(latest.text_body, "16000");
+          assert.equal(latest.status, "pending");
+          assert.equal(
+            latest.request_generation,
+            before.request_generation + 1,
           );
         },
       );

@@ -459,7 +459,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
     "thumbnail_lease_expires_at",
     "thumbnail_error",
   ],
-  mena_whatsapp_messages: ["from_me"],
+  mena_whatsapp_messages: ["from_me", "provider_edited_at"],
   mena_whatsapp_opt_outs: [
     "id",
     "owner_id",

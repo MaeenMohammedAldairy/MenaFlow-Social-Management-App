@@ -297,6 +297,16 @@ export interface OrderResponse {
   order: Order;
 }
 
+/**
+ * Reject with 409 if the catalog unit price or currency changed since review.
+ */
+export type CreateOrderRequestItemsItemExpectedPrice = {
+  /** @pattern ^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$ */
+  amount: string;
+  /** @pattern ^[A-Z]{3}$ */
+  currency: string;
+};
+
 export type CreateOrderRequestItemsItem = {
   /**
      * @minLength 1
@@ -305,6 +315,8 @@ export type CreateOrderRequestItemsItem = {
   productId: string;
   /** @minimum 1 */
   quantity: number;
+  /** Reject with 409 if the catalog unit price or currency changed since review. */
+  expectedPrice?: CreateOrderRequestItemsItemExpectedPrice;
 };
 
 export interface CreateOrderRequest {

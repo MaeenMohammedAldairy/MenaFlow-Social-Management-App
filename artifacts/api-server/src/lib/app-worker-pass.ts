@@ -87,22 +87,29 @@ export async function runWorkerPass(input: {
     durationMs: 0,
   };
 
-  const definitions =
-    !only && input.definitions.length > 0 && input.startOffset
-      ? [
-          ...input.definitions.slice(
-            ((input.startOffset % input.definitions.length) +
-              input.definitions.length) %
-              input.definitions.length,
-          ),
-          ...input.definitions.slice(
-            0,
-            ((input.startOffset % input.definitions.length) +
-              input.definitions.length) %
-              input.definitions.length,
-          ),
-        ]
-      : input.definitions;
+  const count = input.definitions.length;
+  const offset =
+    !only && count && input.startOffset
+      ? ((input.startOffset % count) + count) % count
+      : 0;
+  const definitions = [
+    ...input.definitions.slice(offset),
+    ...input.definitions.slice(0, offset),
+  ];
+  // Keep the round-robin leader: even a slow extraction queue gets its turn.
+  // Otherwise, don't let extraction consume a limited tick before replies
+  // that wrapped around to the tail. Never reorder explicit or unlimited runs.
+  if (!only && budgetMs > 0) {
+    const extraction = definitions.findIndex(
+      (w) => w.name === "product-extraction",
+    );
+    if (extraction > 0) {
+      const tail = definitions.splice(extraction);
+      const reply = (w: WorkerPassDefinition) =>
+        w.name === "meta-auto-replies" || w.name === "whatsapp-auto-replies";
+      definitions.push(...tail.filter(reply), ...tail.filter((w) => !reply(w)));
+    }
+  }
 
   for (const definition of definitions) {
     if (only && !only.has(definition.name)) continue;

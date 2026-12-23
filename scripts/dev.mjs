@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,7 @@ const children = targets.map((target) => {
   const child = spawn(pnpm, ["--filter", target.filter, "run", "dev"], {
     cwd: root,
     env: process.env,
+    detached: process.platform !== "win32",
     shell: process.platform === "win32",
     stdio: ["inherit", "pipe", "pipe"],
   });
@@ -69,29 +70,48 @@ const children = targets.map((target) => {
   return { ...target, child };
 });
 
+// pnpm may exit before its server. Signal its isolated process group, not
+// the terminal's group, and keep the deadline even if the leader exits.
+function signalGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (error) {
+    if (error.code !== "ESRCH") process.stderr.write(`${error.message}\n`);
+    return false;
+  }
+}
+
 let shuttingDown = false;
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  process.exitCode = code;
+  const groups = new Set();
   for (const { child } of children) {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
+    if (!child.pid) continue; // spawn failed: no exit event will follow.
+    if (process.platform === "win32") {
+      if (child.exitCode !== null || child.signalCode !== null) continue;
+      const result = spawnSync(
+        "taskkill.exe",
+        ["/PID", String(child.pid), "/T", "/F"],
+        { windowsHide: true, timeout: 5000 },
+      );
+      if (result.status !== 0) child.kill();
+    } else if (signalGroup(child.pid, "SIGTERM")) {
+      groups.add(child.pid);
     }
   }
-  const force = setTimeout(() => {
-    for (const { child } of children) child.kill("SIGKILL");
-    process.exit(code);
-  }, 10_000);
-  force.unref();
-  Promise.all(
-    children.map(
-      ({ child }) =>
-        new Promise((resolve) => {
-          if (child.exitCode !== null || child.signalCode !== null) resolve();
-          else child.once("exit", resolve);
-        }),
-    ),
-  ).then(() => process.exit(code));
+  if (!groups.size) return;
+  const deadline = Date.now() + 10_000;
+  const check = setInterval(() => {
+    for (const pid of groups) {
+      if (!signalGroup(pid, 0)) groups.delete(pid);
+    }
+    if (groups.size && Date.now() < deadline) return;
+    clearInterval(check);
+    for (const pid of groups) signalGroup(pid, "SIGKILL");
+  }, 100);
 }
 
 for (const { name, child } of children) {

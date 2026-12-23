@@ -41,5 +41,36 @@ export function isLowStock(
   available = availableStock(product),
 ): boolean {
   const threshold = product.lowStockThreshold ?? 0;
-  return Boolean(product.inventoryTracked) && threshold > 0 && available <= threshold;
+  return (
+    Boolean(product.inventoryTracked) && threshold > 0 && available <= threshold
+  );
+}
+
+export type DraftSelection = {
+  name: string;
+  price: string | null;
+  currency: string | null;
+  quantity: number;
+};
+
+// Compare with the full orderable catalog, never the filtered search results.
+export function reviewDraftSelection(
+  selection: DraftSelection,
+  product?: Omit<DraftSelection, "quantity"> &
+    Parameters<typeof availableStock>[0],
+) {
+  if (!product) return "unavailable";
+  if (
+    product.inventoryTracked &&
+    selection.quantity > availableStock(product)
+  ) {
+    return "shortage";
+  }
+  if (
+    selection.currency !== product.currency ||
+    Number(selection.price) !== Number(product.price)
+  ) {
+    return "price_changed";
+  }
+  return null;
 }

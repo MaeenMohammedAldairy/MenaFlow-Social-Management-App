@@ -1,3 +1,9 @@
+import { callMeteredAiProvider } from "./metered-ai-provider.ts";
+import {
+  verifyAutoReplyFacts,
+  type AutoReplyFactCheckInput,
+} from "./auto-reply-verification.ts";
+
 /**
  * auto-reply-correction.ts
  *
@@ -64,6 +70,41 @@ export function buildAutoReplyCorrectionPrompt(
     "لا تضف أي رقم أو سعر أو كمية أو موعد غير موجود في البيانات المعتمدة.",
     "لا تعتذر عن الأخطاء السابقة ولا تذكر أنه كانت هناك مسودة.",
     "إن تعذر التصحيح، اكتب فقط أنك غير متأكد من هذه المعلومة وأنك ستتأكد من صاحب المتجر.",
-  ]
-    .join("\n");
+  ].join("\n");
+}
+
+// Keep a refused draft for correction/review, but reject it inside the meter
+// so the correction can use even the last remaining subscription unit.
+export async function checkedAutoReply(
+  workspaceId: string,
+  options: Parameters<AutoReplyCorrectionCaller>[0],
+  provider: AutoReplyCorrectionCaller | undefined,
+  facts: Omit<AutoReplyFactCheckInput, "reply">,
+  finalize: (content: string) => string,
+) {
+  const check = (content: string) => {
+    const text = finalize(content);
+    return {
+      text,
+      verification: verifyAutoReplyFacts({ reply: text, ...facts }),
+    };
+  };
+  if (provider) return check((await provider(options)).content);
+  let draft: ReturnType<typeof check> | undefined;
+  const refused = new Error("AUTO_REPLY_DRAFT_REFUSED");
+  try {
+    const result = await callMeteredAiProvider(
+      workspaceId,
+      options,
+      ({ content }) => {
+        draft = check(content);
+        if (!draft.text || !draft.verification.ok) throw refused;
+      },
+      { purpose: "auto_reply" },
+    );
+    return draft ?? check(result.content);
+  } catch (error) {
+    if (error === refused && draft) return draft;
+    throw error;
+  }
 }

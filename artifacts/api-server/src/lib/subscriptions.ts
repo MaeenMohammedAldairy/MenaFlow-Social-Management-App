@@ -179,7 +179,6 @@ export async function consumeSubscriptionUsage(
   planLimit: number;
   periodKey: string;
 }> {
-  const now = new Date();
   const runConsumeTx = () =>
     db.transaction(async (transaction) => {
       const [subscription] = await transaction
@@ -190,6 +189,8 @@ export async function consumeSubscriptionUsage(
         .limit(1);
       if (!subscription) return null;
 
+      // The lock wait may cross a renewal or UTC daily reset.
+      const now = new Date();
       const entitlements = resolveEntitlements(
         {
           planId: subscription.planId,

@@ -19,6 +19,7 @@ export type CreateOrderError =
   | "PRODUCT_UNAVAILABLE"
   | "PRODUCT_NOT_ORDERABLE"
   | "INSUFFICIENT_STOCK"
+  | "PRODUCT_PRICE_CHANGED"
   | "INVALID_PRODUCT_PRICE"
   | "ORDER_TOTAL_TOO_LARGE"
   | "SOURCE_NOT_FOUND";
@@ -28,34 +29,21 @@ export async function createWorkspaceOrder(
   ownerId: string,
   workspaceId: string,
 ) {
-  // Set only on the branch that inserts a genuinely new order. Two of this
-  // function's three exits are idempotency replays of a request that already
-  // created the order, and announcing it again would tell the merchant about a
-  // sale that happened earlier.
-  // Held in an object rather than a `let`: TypeScript narrows a variable that
-  // is only ever assigned inside a closure to `null`, which would type the
-  // check below as unreachable. Property narrowing is reset by the awaited call.
-  const created: {
-    order: {
-      id: string;
-      customerName: string;
-      total: string;
-      currency: string;
-    } | null;
-  } = { order: null };
-
   const result = await db.transaction(async (transaction) => {
-    const [existingOrder] = await transaction
-      .select()
-      .from(menaOrders)
-      .where(
-        and(
-          eq(menaOrders.workspaceId, workspaceId),
-          eq(menaOrders.clientRequestId, input.clientRequestId),
-        ),
-      )
-      .limit(1);
-    if (existingOrder) {
+    // Both a client retry and a concurrent insert winner must replay the
+    // same workspace-scoped order, items and history without side effects.
+    const readReplay = async () => {
+      const [existingOrder] = await transaction
+        .select()
+        .from(menaOrders)
+        .where(
+          and(
+            eq(menaOrders.workspaceId, workspaceId),
+            eq(menaOrders.clientRequestId, input.clientRequestId),
+          ),
+        )
+        .limit(1);
+      if (!existingOrder) return null;
       const [existingItems, existingEvents] = await Promise.all([
         transaction
           .select()
@@ -79,14 +67,17 @@ export async function createWorkspaceOrder(
           .orderBy(menaOrderEvents.createdAt),
       ]);
       return {
+        isNew: false,
         order: existingOrder,
         items: existingItems,
         events: existingEvents,
       };
-    }
+    };
+    const replay = await readReplay();
+    if (replay) return replay;
 
     const productIds = input.items.map((item) => item.productId);
-    const selectedProducts = await transaction
+    const catalogQuery = transaction
       .select({
         id: products.id,
         sku: products.sku,
@@ -107,6 +98,10 @@ export async function createWorkspaceOrder(
           inArray(products.id, productIds),
         ),
       );
+    // Keep the reviewed prices stable through commit; use a consistent lock order.
+    const selectedProducts = input.items.some((item) => item.expectedPrice)
+      ? await catalogQuery.orderBy(products.id).for("share")
+      : await catalogQuery;
     if (selectedProducts.length !== productIds.length) {
       return { error: "PRODUCT_NOT_FOUND" as const };
     }
@@ -198,8 +193,7 @@ export async function createWorkspaceOrder(
           source?.platform ?? (input.sourceWhatsApp ? "whatsapp" : null),
         sourceConversationId:
           source?.conversationId ?? input.sourceWhatsApp?.remoteJidHash ?? null,
-        sourceWhatsAppInstanceName:
-          input.sourceWhatsApp?.instanceName ?? null,
+        sourceWhatsAppInstanceName: input.sourceWhatsApp?.instanceName ?? null,
         status: "draft",
         currency: calculation.order.currency,
         total: calculation.order.total,
@@ -211,46 +205,9 @@ export async function createWorkspaceOrder(
       })
       .returning();
     if (!order) {
-      const [idempotentOrder] = await transaction
-        .select()
-        .from(menaOrders)
-        .where(
-          and(
-            eq(menaOrders.workspaceId, workspaceId),
-            eq(menaOrders.clientRequestId, input.clientRequestId),
-          ),
-        )
-        .limit(1);
-      if (!idempotentOrder) {
-        throw new Error("ORDER_IDEMPOTENCY_CONFLICT_WITHOUT_ORDER");
-      }
-      const [idempotentItems, idempotentEvents] = await Promise.all([
-        transaction
-          .select()
-          .from(menaOrderItems)
-          .where(
-            and(
-              eq(menaOrderItems.workspaceId, workspaceId),
-              eq(menaOrderItems.orderId, idempotentOrder.id),
-            ),
-          )
-          .orderBy(menaOrderItems.createdAt),
-        transaction
-          .select()
-          .from(menaOrderEvents)
-          .where(
-            and(
-              eq(menaOrderEvents.workspaceId, workspaceId),
-              eq(menaOrderEvents.orderId, idempotentOrder.id),
-            ),
-          )
-          .orderBy(menaOrderEvents.createdAt),
-      ]);
-      return {
-        order: idempotentOrder,
-        items: idempotentItems,
-        events: idempotentEvents,
-      };
+      const winner = await readReplay();
+      if (!winner) throw new Error("ORDER_IDEMPOTENCY_CONFLICT_WITHOUT_ORDER");
+      return winner;
     }
 
     const createdItems = await transaction
@@ -276,17 +233,11 @@ export async function createWorkspaceOrder(
         createdAt: now,
       })
       .returning();
-    created.order = {
-      id: order.id,
-      customerName: order.customerName,
-      total: order.total,
-      currency: order.currency,
-    };
-    return { order, items: createdItems, events: [event] };
+    return { isNew: true, order, items: createdItems, events: [event] };
   });
 
-  const newOrder = created.order;
-  if (newOrder) {
+  if ("isNew" in result && result.isNew) {
+    const newOrder = result.order;
     // After the commit, and never throwing: an order that was created must not
     // be reported as failed because the alert could not be queued.
     await notifyNewOrder({
