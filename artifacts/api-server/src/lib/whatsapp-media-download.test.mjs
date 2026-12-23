@@ -144,6 +144,9 @@ async function loadMediaDownloadWorker({
       export const MEDIA_UPSTREAM_EXPIRY_AGE_MS = 21 * 24 * 60 * 60 * 1000;
       export const shouldReviveFailedMedia = () => false;
       export const mediaDownloadRetryAt = (attempt, now = new Date()) => new Date(now.getTime() + Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, (Number.isFinite(attempt) ? attempt : 0) - 1)));
+      export const MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS = 6 * 60 * 60_000;
+      export const isStorageQuotaUploadError = (code) => code?.trim() === "SUPABASE_STORAGE_UPLOAD_HTTP_402";
+      export const mediaStorageQuotaRetryAt = (now = new Date()) => new Date(now.getTime() + MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS);
       const __waUrgencyTime = (v) => v instanceof Date ? v.getTime() : v ? new Date(v).getTime() : null;
       export const sortWhatsAppMediaByUrgency = (rows) => [...rows].sort((a, b) => {
         const aSent = __waUrgencyTime(a.messageTimestamp), bSent = __waUrgencyTime(b.messageTimestamp);
@@ -186,6 +189,7 @@ async function loadMediaDownloadWorker({
       entryPoints: [
         new URL("./whatsapp-media-download.ts", import.meta.url).pathname,
       ],
+      footer: { js: "export { mediaBuffer };" },
       bundle: true,
       platform: "node",
       format: "esm",
@@ -958,4 +962,33 @@ test("M1-2: selected.length === 0 guards not_required update with pending & non-
   assert.deepEqual(concurrentWorker.ops.requeued, [
     { wsId: "ws-1", msgId: "msg-m1-2" },
   ]);
+});
+
+test("media decoding limits actual bytes even with absent metadata and wrapped Base64", async () => {
+  const { mod } = await loadMediaDownloadWorker({});
+  const max = 20 * 1024 * 1024;
+  const prefix = "A".repeat(Math.floor(max / 3) * 4);
+  const limit = /WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED/;
+  assert.throws(
+    () => mod.mediaBuffer({ data: { base64: prefix + "AAAA" } }),
+    limit,
+  );
+  assert.throws(() => mod.mediaBuffer({ base64: prefix + "\nAAAA" }), limit);
+  assert.throws(
+    () =>
+      mod.mediaBuffer({
+        buffer: {
+          type: "Buffer",
+          data: new Proxy([], {
+            get: (_, key) => (key === "length" ? max + 1 : undefined),
+          }),
+        },
+      }),
+    limit,
+  );
+  const exact = mod.mediaBuffer({
+    base64: "data:image/jpeg;base64," + prefix + "\r\nAAE=",
+  });
+  assert.equal(exact.length, max);
+  assert.equal(exact.at(-1), 1);
 });

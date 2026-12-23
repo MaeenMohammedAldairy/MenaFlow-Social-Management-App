@@ -30,6 +30,7 @@ process.env.PRODUCT_EXTRACTION_MANUAL_REPROCESS_LIMIT = "1000";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const names = [
   "menaWhatsAppGroups",
+  "menaWhatsAppLinkCandidates",
   "menaWhatsAppMessageMedia",
   "menaInventoryMovements",
   "menaProductChanges",
@@ -233,6 +234,7 @@ const stubs = {
   "product-extraction-reasons": `export const extractionReasonMessage=()=>{};`,
   "product-extraction-media-policy": `export const productExtractionMediaStateMessage=(state)=>state==='partial'?'لم تُقرأ كل الصور':state==='included'?'قُرئت كل الصور':null,productExtractionAlbumCompletionMessage=(completion,counts)=>completion==='sealed_partial'?'لم يكتمل الألبوم خلال مهلة الانتظار'+(counts&&typeof counts.expected==='number'&&typeof counts.stored==='number'?\`: وصلت \${counts.stored} من \${counts.expected}\`:''):completion==='complete'?'وصلت كل صور الألبوم':null;`,
   "product-route-helpers": `export const mediaUrls=()=>{},mediaRequestOrigin=()=>{},productMediaUrl=()=>{},catalogProductResponse=async x=>x;`,
+  "metered-ai-provider": `export const aiProviderCooldownSnapshot=()=>({openai:{coolingDown:false,remainingMs:0,lastReason:null,failureStreak:0},gemini:{coolingDown:false,remainingMs:0,lastReason:null,failureStreak:0}});`,
   logger: `const x=globalThis.__productRouteFixture; export const logger={warn(){},error(e){x.errors.push(String(e&&e.stack||e))},info(){}};`,
 };
 
@@ -587,6 +589,82 @@ test("source-specific review rejects blank and repeated message IDs", async () =
       assert.equal(response.status, 400);
       assert.deepEqual(fixture.lookups, []);
     }
+  });
+});
+
+test("the list names the accepted bundle behind a suggestion so its card can split it", async () => {
+  await withRoutes(async (url) => {
+    fixture.rows.productExtractionSuggestions = [
+      {
+        id: "s1",
+        workspaceId: "ws",
+        status: "review",
+        classification: "product",
+        groupKey: "g1",
+        version: 1,
+        senderRole: "merchant",
+        supplierId: null,
+        matchedProductId: null,
+        mediaState: null,
+        extractedData: {},
+        evidence: {},
+        createdAt: new Date(),
+      },
+    ];
+    fixture.rows.productExtractionSources = [
+      {
+        workspaceId: "ws",
+        suggestionId: "s1",
+        messageId: "m1",
+        textBody: "عرض",
+        caption: null,
+        senderId: "sender",
+        senderName: "متجر",
+        groupId: "group",
+        instanceName: "instance",
+        groupName: null,
+        messageTimestamp: new Date(),
+        cover: null,
+      },
+      {
+        workspaceId: "ws",
+        suggestionId: "s1",
+        messageId: "m2",
+        textBody: null,
+        caption: null,
+        senderId: "sender",
+        senderName: "متجر",
+        groupId: "group",
+        instanceName: "instance",
+        groupName: null,
+        messageTimestamp: new Date(),
+        cover: null,
+      },
+    ];
+    const headers = { "x-workspace": "ws", "x-owner": "owner" };
+    const list = async () => {
+      const response = await fetch(
+        `${url}/social/products/whatsapp-extractions`,
+        { headers },
+      );
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    // No accepted bundle covers the group: nothing to split.
+    fixture.bundle = null;
+    let body = await list();
+    assert.equal(body.suggestions[0].bundleId, null);
+    assert.deepEqual(body.suggestions[0].bundleMemberIds, []);
+    // An accepted bundle covers it: the card gets its identity and members.
+    fixture.bundle = {
+      bundleId: "bundle-1",
+      memberIds: ["m1", "m2"],
+      conflict: false,
+    };
+    body = await list();
+    assert.equal(body.suggestions[0].bundleId, "bundle-1");
+    assert.deepEqual(body.suggestions[0].bundleMemberIds, ["m1", "m2"]);
+    assert.ok(fixture.lookups.some((l) => l.w === "ws" && l.id === "m1"));
   });
 });
 

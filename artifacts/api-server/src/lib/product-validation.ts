@@ -18,6 +18,16 @@ export type ProductInput = {
    */
   costPrice?: string | null;
   /**
+   * Native north/south prices (strict plan Phase 5). Same convention as
+   * costPrice: absent means "leave it alone", null clears. A regional price
+   * needs its currency, exactly like the main price.
+   */
+  priceNorth?: string | null;
+  currencyNorth?: string | null;
+  priceSouth?: string | null;
+  currencySouth?: string | null;
+  /**
+
    * Literal category phrase and workspace supplier. Absent means "leave it
    * alone" on update (the costPrice convention); null clears it.
    */
@@ -131,6 +141,29 @@ export function parseProductInput(value: unknown): ProductInput | null {
     typeof currencyValue === "string" && currencyValue.trim()
       ? currencyValue.trim().toUpperCase()
       : null;
+  // Regional prices mirror the main price/cost parsing exactly, including
+  // the absent-vs-null convention for optional fields.
+  const parseOptionalMoney = (value: unknown) =>
+    value === null || value === ""
+      ? null
+      : value === undefined
+        ? undefined
+        : typeof value === "string" || typeof value === "number"
+          ? normalizeArabicMoneyInput(String(value).trim()) || null
+          : null;
+  const parseOptionalCurrency = (value: unknown) =>
+    value === null
+      ? null
+      : value === undefined
+        ? undefined
+        : typeof value === "string" && value.trim()
+          ? value.trim().toUpperCase()
+          : null;
+  const priceNorth = parseOptionalMoney(input.priceNorth);
+  const currencyNorth = parseOptionalCurrency(input.currencyNorth);
+  const priceSouth = parseOptionalMoney(input.priceSouth);
+  const currencySouth = parseOptionalCurrency(input.currencySouth);
+
   const category =
     input.category === undefined
       ? undefined
@@ -179,6 +212,38 @@ export function parseProductInput(value: unknown): ProductInput | null {
     // A cost with no price can never produce a margin: the row would hold a
     // number nothing can use, and the database refuses it too.
     (costPrice !== undefined && costPrice !== null && price === null) ||
+    (priceNorth !== undefined &&
+      priceNorth !== null &&
+      !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(priceNorth)) ||
+    (priceSouth !== undefined &&
+      priceSouth !== null &&
+      !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(priceSouth)) ||
+    (currencyNorth !== undefined &&
+      currencyNorth !== null &&
+      !/^[A-Z]{3}$/.test(currencyNorth)) ||
+    (currencySouth !== undefined &&
+      currencySouth !== null &&
+      !/^[A-Z]{3}$/.test(currencySouth)) ||
+    // A regional price without its currency is the same half-written state
+    // the main price+currency pair refuses (and the database CHECK enforces).
+    (priceNorth !== undefined && priceNorth !== null && !currencyNorth) ||
+    (priceSouth !== undefined && priceSouth !== null && !currencySouth) ||
+    (input.priceNorth !== undefined &&
+      input.priceNorth !== null &&
+      input.priceNorth !== "" &&
+      typeof input.priceNorth !== "string" &&
+      typeof input.priceNorth !== "number") ||
+    (input.priceSouth !== undefined &&
+      input.priceSouth !== null &&
+      input.priceSouth !== "" &&
+      typeof input.priceSouth !== "string" &&
+      typeof input.priceSouth !== "number") ||
+    (input.currencyNorth !== undefined &&
+      input.currencyNorth !== null &&
+      typeof input.currencyNorth !== "string") ||
+    (input.currencySouth !== undefined &&
+      input.currencySouth !== null &&
+      typeof input.currencySouth !== "string") ||
     !availabilities.has(availability as ProductAvailability) ||
     !statuses.has(status as ProductStatus) ||
     (inventoryTracked !== undefined && typeof inventoryTracked !== "boolean") ||
@@ -221,6 +286,11 @@ export function parseProductInput(value: unknown): ProductInput | null {
     status: status as ProductStatus,
     mediaUrls: [...new Set(mediaUrls.map((url) => url.trim()))],
     ...(costPrice !== undefined ? { costPrice } : {}),
+    ...(priceNorth !== undefined ? { priceNorth } : {}),
+    ...(currencyNorth !== undefined ? { currencyNorth } : {}),
+    ...(priceSouth !== undefined ? { priceSouth } : {}),
+    ...(currencySouth !== undefined ? { currencySouth } : {}),
+
     ...(category !== undefined ? { category } : {}),
     ...(supplierId !== undefined ? { supplierId } : {}),
     ...(inventoryTracked !== undefined ? { inventoryTracked } : {}),

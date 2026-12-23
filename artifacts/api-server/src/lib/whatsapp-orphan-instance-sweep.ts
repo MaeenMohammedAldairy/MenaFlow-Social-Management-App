@@ -18,11 +18,11 @@
  * consent, which no diagnostics row can undo.
  */
 
-import { inArray } from "drizzle-orm";
 import { db, menaWhatsAppConnections } from "@workspace/db";
 import { EvolutionApiError, evolutionRequest } from "./whatsapp-evolution.ts";
 import { logger } from "./logger.ts";
 import {
+  computeLiveClaimedInstanceNames,
   isMenaFlowInstanceName,
   parseEvolutionInstanceList,
   planOrphanInstanceCleanup,
@@ -136,11 +136,23 @@ async function runOrphanInstanceSweep(
   const claimedNames = new Set<string>();
   if (candidateNames.length > 0) {
     try {
-      const claimed = await db
-        .select({ instanceName: menaWhatsAppConnections.instanceName })
-        .from(menaWhatsAppConnections)
-        .where(inArray(menaWhatsAppConnections.instanceName, candidateNames));
-      for (const row of claimed) claimedNames.add(row.instanceName);
+      // Live claims, not every historical row: a disconnected row that a
+      // newer connected row for the same phone superseded no longer protects
+      // its leftover instance (see computeLiveClaimedInstanceNames). The
+      // successor row is looked up across all rows, not just candidates,
+      // because the live instance may itself be absent from Evolution's list
+      // on a bad day while its claim must still count.
+      const rows = await db
+        .select({
+          instanceName: menaWhatsAppConnections.instanceName,
+          phoneDigits: menaWhatsAppConnections.phoneDigits,
+          status: menaWhatsAppConnections.status,
+          connectedAt: menaWhatsAppConnections.connectedAt,
+        })
+        .from(menaWhatsAppConnections);
+      for (const name of computeLiveClaimedInstanceNames(rows)) {
+        claimedNames.add(name);
+      }
     } catch (error) {
       // Without the claim list the sweep cannot tell an orphan from another
       // workspace's live session, so it must not delete anything at all.

@@ -54,6 +54,11 @@ export const emptyDraft: ProductDraft = {
   price: null,
   currency: null,
   costPrice: null,
+  priceNorth: null,
+  currencyNorth: null,
+  priceSouth: null,
+  currencySouth: null,
+
   category: null,
   supplierId: null,
   availability: "unknown",
@@ -86,6 +91,11 @@ export function draftFromProduct(product: CatalogProduct): ProductDraft {
     price: normalizeProductPriceInput(product.price),
     currency: product.currency,
     costPrice: normalizeProductPriceInput(product.costPrice),
+    priceNorth: normalizeProductPriceInput(product.priceNorth ?? null),
+    currencyNorth: product.currencyNorth ?? null,
+    priceSouth: normalizeProductPriceInput(product.priceSouth ?? null),
+    currencySouth: product.currencySouth ?? null,
+
     category: product.category,
     supplierId: product.supplierId,
     availability: product.availability,
@@ -169,6 +179,33 @@ function normalizedDraftForSave(
       costPrice: value.costPrice?.trim()
         ? normalizeMoneyForSave(value.costPrice)
         : null,
+      // Regional pairs travel together (strict plan Phase 5): undefined
+      // keeps the server value on older autosaved drafts; blank clears.
+      priceNorth:
+        value.priceNorth === undefined
+          ? undefined
+          : value.priceNorth?.trim()
+            ? normalizeMoneyForSave(value.priceNorth)
+            : null,
+      currencyNorth:
+        value.currencyNorth === undefined
+          ? undefined
+          : value.currencyNorth?.trim()
+            ? value.currencyNorth.trim()
+            : null,
+      priceSouth:
+        value.priceSouth === undefined
+          ? undefined
+          : value.priceSouth?.trim()
+            ? normalizeMoneyForSave(value.priceSouth)
+            : null,
+      currencySouth:
+        value.currencySouth === undefined
+          ? undefined
+          : value.currencySouth?.trim()
+            ? value.currencySouth.trim()
+            : null,
+
       // Undefined keeps the server value (an older autosaved draft that
       // predates these fields); an explicit null/blank clears it.
       category:

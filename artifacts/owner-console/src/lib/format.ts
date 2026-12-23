@@ -89,7 +89,10 @@ export function formatPlan(planId: string | null): string {
 }
 
 const subscriptionStatusLabels: Record<string, string> = {
-  trialing: "تجربة",
+  trialing: "تجربة سارية",
+  trial_expired: "تجربة منتهية",
+  expired: "اشتراك منتهٍ",
+  missing: "بلا سجل اشتراك",
   active: "نشط",
   canceled: "ملغى",
   past_due: "متأخر",

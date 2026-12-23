@@ -86,15 +86,41 @@ test("applying a cooldown never mutates the input state and never shortens a win
   assert.deepEqual(unrelated, cooled);
 });
 
-test("the plan tries OpenAI first and Gemini second when both are usable", () => {
+test("the plan tries Gemini first and OpenAI second when both are usable", () => {
   const plan = planAiProviders({
     openAiKeyPresent: true,
     geminiKeyPresent: true,
     cooldowns: emptyAiProviderCooldowns,
     now,
   });
-  assert.deepEqual(plan.order, ["openai", "gemini"]);
+  assert.deepEqual(plan.order, ["gemini", "openai"]);
   assert.deepEqual(plan.skipped, []);
+});
+
+test("providerOrder overrides the default order and ignores junk tokens", () => {
+  const base = {
+    openAiKeyPresent: true,
+    geminiKeyPresent: true,
+    cooldowns: emptyAiProviderCooldowns,
+    now,
+  };
+  assert.deepEqual(
+    planAiProviders({ ...base, providerOrder: "openai,gemini" }).order,
+    ["openai", "gemini"],
+  );
+  assert.deepEqual(
+    planAiProviders({ ...base, providerOrder: " bogus , GEMINI " }).order,
+    ["gemini"],
+  );
+  // An explicit preferred provider still wins over the configured order.
+  assert.deepEqual(
+    planAiProviders({
+      ...base,
+      providerOrder: "gemini,openai",
+      preferredProvider: "openai",
+    }).order,
+    ["openai"],
+  );
 });
 
 test("a cooling-down OpenAI is skipped without burning a request", () => {
@@ -136,7 +162,7 @@ test("an explicit retry ignores the cooldown window", () => {
     now: now + 1000,
     ignoreCooldowns: true,
   });
-  assert.deepEqual(plan.order, ["openai", "gemini"]);
+  assert.deepEqual(plan.order, ["gemini", "openai"]);
 });
 
 test("a preferred provider is not silently replaced while it is usable", () => {
@@ -182,7 +208,7 @@ test("missing keys are reported instead of producing an empty silent plan", () =
   );
   assert.equal(
     describeAiProviderPlan(plan),
-    "attempted=none skipped=openai:MISSING_KEY,gemini:MISSING_KEY",
+    "attempted=none skipped=gemini:MISSING_KEY,openai:MISSING_KEY",
   );
 });
 
@@ -295,4 +321,55 @@ test("allowProviderFallback keeps the other provider behind a preferred one", ()
     }).order,
     ["openai"],
   );
+});
+
+test("circuit breaker escalates throttle cooldowns with the failure streak, capped", async () => {
+  const { providerCooldownMsForStreak, DEFAULT_AI_PROVIDER_COOLDOWN_MS } =
+    await import("./ai-provider-fallback.ts");
+  const reason = "OPENAI_HTTP_429";
+  assert.equal(
+    providerCooldownMsForStreak(reason, 0, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 1, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 2, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 3,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 3, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 9,
+  );
+  // The cap binds no matter how long the storm runs.
+  assert.equal(
+    providerCooldownMsForStreak(reason, 12, {}),
+    DEFAULT_AI_PROVIDER_COOLDOWN_MS * 9,
+  );
+  assert.equal(
+    providerCooldownMsForStreak(reason, 12, {
+      AI_PROVIDER_COOLDOWN_MAX_MS: "600000",
+    }),
+    600_000,
+  );
+});
+
+test("circuit breaker leaves credential and gateway windows un-escalated", async () => {
+  const { providerCooldownMsForStreak, providerCooldownMs } =
+    await import("./ai-provider-fallback.ts");
+  for (const reason of [
+    "OPENAI_HTTP_401",
+    "GEMINI_HTTP_403",
+    "OPENAI_HTTP_502",
+    "GEMINI_HTTP_504",
+  ]) {
+    assert.equal(
+      providerCooldownMsForStreak(reason, 6, {}),
+      providerCooldownMs(reason, {}),
+      reason,
+    );
+  }
+  assert.equal(providerCooldownMsForStreak("SOME_OTHER_ERROR", 4, {}), 0);
 });

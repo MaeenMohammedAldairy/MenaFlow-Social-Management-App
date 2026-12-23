@@ -37,8 +37,11 @@ export async function saveWhatsAppGroupSelections(input: {
     );
     const explicitAuto =
       input.autoJids === undefined ? null : new Set(input.autoJids);
+    // New groups default to automatic extraction (Phase 5 owner decision):
+    // the merchant selecting a group for product work is the opt-in; the
+    // toggle exists to turn it back off. An explicit client list always wins.
     const autoFor = (jid: string) =>
-      explicitAuto ? explicitAuto.has(jid) : (savedAuto.get(jid) ?? false);
+      explicitAuto ? explicitAuto.has(jid) : (savedAuto.get(jid) ?? true);
     const linkColumn = await transaction.execute(sql`
       SELECT 1 AS present FROM information_schema.columns
       WHERE table_schema = current_schema()

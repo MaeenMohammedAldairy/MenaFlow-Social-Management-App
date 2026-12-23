@@ -9,9 +9,10 @@ export function normalizeArabicDigits(value: string): string {
 }
 
 export function normalizeArabicMoneyInput(value: string): string {
-  const asciiDigits = normalizeArabicDigits(value).replace(/٫/g, ".");
-  // Strip thousands separators (ASCII comma or Arabic thousands separator) only when formatted as grouping.
-  return asciiDigits
-    .replace(/([0-9])[٬,](?=[0-9]{3}(?:[٬,.]|$))/g, "$1")
-    .trim();
+  const asciiDigits = normalizeArabicDigits(value).replace(/٫/g, ".").trim();
+  // Validate the whole grouping before removing separators. A malformed
+  // amount such as 1234,567 must not silently become 1234567.
+  return /^\d{1,3}(?:[٬,]\d{3})+(?:\.\d+)?$/.test(asciiDigits)
+    ? asciiDigits.replace(/[٬,]/g, "")
+    : asciiDigits;
 }

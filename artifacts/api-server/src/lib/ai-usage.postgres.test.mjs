@@ -38,9 +38,26 @@ test(
         notifySubscriptionWarning: async () => {},
       },
     });
+    const provider = t.mock.fn(async () => ({ content: "test" }));
     t.mock.module("./ai-provider.ts", {
       namedExports: {
-        callAiProvider: async () => ({ content: "test" }),
+        callAiProvider: provider,
+        // metered-ai-provider re-exports the read-only snapshot; the mock
+        // must provide it or module linking fails before any meter runs.
+        aiProviderCooldownSnapshot: () => ({
+          openai: {
+            coolingDown: false,
+            remainingMs: 0,
+            lastReason: null,
+            failureStreak: 0,
+          },
+          gemini: {
+            coolingDown: false,
+            remainingMs: 0,
+            lastReason: null,
+            failureStreak: 0,
+          },
+        }),
       },
     });
     const previous = process.env.AI_VISION_GROUPING_MAX_QUOTA_SHARE;
@@ -55,7 +72,8 @@ test(
       getSubscriptionOverview,
       releaseSubscriptionUsage,
     } = await import("./subscriptions.ts");
-    const { callMeteredAiProvider } = await import("./metered-ai-provider.ts");
+    const { callMeteredAiProvider, SubscriptionAiQuotaError } =
+      await import("./metered-ai-provider.ts");
     const { readVisionGroupingQuotaState } =
       await import("./whatsapp-vision-quota-pause.ts");
     await pool.query(`INSERT INTO mena_workspaces (id,name,created_by) VALUES ('ws','Example','owner'),('other','Other','owner');
@@ -158,5 +176,164 @@ test(
       500,
     );
     assert.ok(alerts.length > 0);
+
+    await t.test(
+      "async rejection after renewal refunds only the original workspace and period",
+      async () => {
+        const before = await getSubscriptionOverview("other");
+        await assert.rejects(
+          callMeteredAiProvider(
+            "other",
+            {},
+            async () => {
+              await pool.query(`UPDATE mena_workspace_subscriptions
+            SET status='active', plan_id='growth', current_period_start=now()-interval '1 hour',
+                current_period_end=now()+interval '30 days'
+            WHERE workspace_id='other'`);
+              // An independent successful call already exists in the new period.
+              await callMeteredAiProvider("other", {}, undefined, {
+                purpose: "auto_reply",
+              });
+              throw new Error("REJECTED_AFTER_RENEWAL");
+            },
+            { purpose: "auto_reply" },
+          ),
+          /REJECTED_AFTER_RENEWAL/,
+        );
+        const after = await getSubscriptionOverview("other");
+        assert.notEqual(after.periodKey, before.periodKey);
+        assert.equal(after.usage.aiGenerations, 1);
+        assert.equal(after.usage.aiBreakdown.autoReply, 1);
+        const { rows } = await pool.query(
+          `SELECT ai_generations, ai_auto_reply FROM mena_workspace_subscription_usage
+        WHERE workspace_id='other' AND period_key=$1`,
+          [before.periodKey],
+        );
+        assert.equal(rows[0].ai_generations, before.usage.aiGenerations);
+        assert.equal(rows[0].ai_auto_reply, before.usage.aiBreakdown.autoReply);
+        assert.equal(
+          (await getSubscriptionOverview("ws")).usage.aiGenerations,
+          500,
+        );
+      },
+    );
+
+    await t.test(
+      "only the winner of the last unit reaches the provider",
+      async () => {
+        await pool.query(
+          `UPDATE mena_workspace_subscription_usage SET ai_generations=499 WHERE workspace_id='ws' AND period_key=$1`,
+          [periodKey],
+        );
+        provider.mock.resetCalls();
+        const results = await Promise.allSettled(
+          ["content", "auto_reply", "product_extraction"].map((purpose) =>
+            callMeteredAiProvider("ws", {}, undefined, { purpose }),
+          ),
+        );
+        assert.equal(provider.mock.callCount(), 1);
+        assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+        for (const result of results) {
+          if (result.status === "rejected")
+            assert.ok(result.reason instanceof SubscriptionAiQuotaError);
+        }
+        assert.equal(
+          (await getSubscriptionOverview("ws")).usage.aiGenerations,
+          500,
+        );
+      },
+    );
+    await t.test(
+      "invalid follow-up evidence refunds the last auto-reply unit",
+      async () => {
+        const { attemptAutoReplyFollowUpUnderstanding } =
+          await import("./meta-auto-reply.ts");
+        await pool.query(
+          `UPDATE mena_workspace_subscription_usage SET ai_generations=499 WHERE workspace_id='ws' AND period_key=$1`,
+          [periodKey],
+        );
+        const before = (await getSubscriptionOverview("ws")).usage;
+        provider.mock.resetCalls();
+        provider.mock.mockImplementation(async () => ({ content: "{}" }));
+        const analysis = await attemptAutoReplyFollowUpUnderstanding({
+          workspaceId: "ws",
+          turns: [
+            { role: "customer", text: "دفاية فليم" },
+            { role: "business", text: "نعم" },
+            { role: "customer", text: "طيب كم سعره؟" },
+          ],
+        });
+        assert.equal(analysis, null);
+        assert.equal(provider.mock.callCount(), 1);
+        const after = (await getSubscriptionOverview("ws")).usage;
+        assert.equal(after.aiGenerations, 499);
+        assert.equal(after.aiBreakdown.autoReply, before.aiBreakdown.autoReply);
+      },
+    );
+    await t.test(
+      "a refused draft leaves the last unit for correction; a withheld correction is refunded",
+      async () => {
+        const { generateWhatsAppAutoReplyDecision } =
+          await import("./whatsapp-auto-reply.ts");
+        const { generateMetaAutoReplyDecision } =
+          await import("./meta-auto-reply.ts");
+        const settings = {
+          language: "ar",
+          tone: "friendly_professional",
+          instructions: "",
+        };
+        const product = {
+          name: "دفاية فليم",
+          sku: "HEATER-17",
+          price: "6500",
+          currency: "YER",
+          availability: "in_stock",
+          availableQuantity: 3,
+          verifiedAt: "2026-11-01T00:00:00.000Z",
+        };
+        const ask = "كم سعر الدفاية؟";
+        for (const generate of [
+          () =>
+            generateWhatsAppAutoReplyDecision("ws", ask, settings, [], product),
+          () =>
+            generateMetaAutoReplyDecision({
+              workspaceId: "ws",
+              context: [{ role: "customer", text: ask }],
+              post: null,
+              contactInfo: "",
+              pageBusinessInfo: null,
+              customerRequestedImages: false,
+              productImagesWillBeSent: false,
+              isFirstCustomerMessage: true,
+              platform: "facebook",
+              kind: "message",
+              settings,
+              matchingProduct: product,
+            }),
+        ]) {
+          await pool.query(
+            `UPDATE mena_workspace_subscription_usage SET ai_generations=499 WHERE workspace_id='ws' AND period_key=$1`,
+            [periodKey],
+          );
+          const before = (await getSubscriptionOverview("ws")).usage.aiBreakdown
+            .autoReply;
+          for (const valid of [false, true]) {
+            const answers = [
+              "السعر 5200 ريال.",
+              valid ? "السعر 6500 ريال." : "السعر 7000 ريال.",
+            ];
+            provider.mock.mockImplementation(async () => ({
+              content: answers.shift(),
+            }));
+            const decision = await generate();
+            assert.equal(answers.length, 0);
+            assert.equal(decision.decision, valid ? "corrected" : "withheld");
+            const { usage } = await getSubscriptionOverview("ws");
+            assert.equal(usage.aiGenerations, valid ? 500 : 499);
+            assert.equal(usage.aiBreakdown.autoReply, before + Number(valid));
+          }
+        }
+      },
+    );
   },
 );

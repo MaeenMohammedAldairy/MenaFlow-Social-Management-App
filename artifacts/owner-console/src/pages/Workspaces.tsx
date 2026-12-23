@@ -175,13 +175,13 @@ function WorkspaceDetail({
           <div>
             <dt className="text-xs text-slate-400">الخطة</dt>
             <dd className="mt-1 text-slate-200">
-              {formatPlan(data.subscription?.planId ?? null)}
+              {formatPlan(data.effectiveSubscription?.planId ?? data.subscription?.planId ?? null)}
             </dd>
           </div>
           <div>
             <dt className="text-xs text-slate-400">حالة الاشتراك</dt>
             <dd className="mt-1 text-slate-200">
-              {formatSubscriptionStatus(data.subscription?.status ?? null)}
+              {formatSubscriptionStatus(data.effectiveSubscription?.status ?? data.subscription?.status ?? null)}
             </dd>
           </div>
           <div>

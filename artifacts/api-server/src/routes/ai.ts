@@ -80,7 +80,8 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
   };
   res.on("close", handleClose);
   try {
-    const generated = await callMeteredAiProvider(workspaceId, {
+    let draft: ReturnType<typeof GenerateAiContentResponse.parse> | undefined;
+    await callMeteredAiProvider(workspaceId, {
       preferredProvider: provider === "gemini" ? "gemini" : undefined,
       ...textAiProviderOptions({
         system: "أنت مساعد كتابة تسويقية. التزم بالتعليمات واكتب بالعربية فقط.",
@@ -90,15 +91,19 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
       maxTokens: 700,
       timeoutMs: 30_000,
       signal: abortController.signal,
-    });
-    if (abortController.signal.aborted || res.writableEnded) return;
-    res.json(
-      GenerateAiContentResponse.parse({
-        content: sanitizeAiGeneratedPostDraft(generated.content),
+    }, (generated) => {
+      // Validate the actual response inside the refundable reservation.
+      abortController.signal.throwIfAborted();
+      const content = sanitizeAiGeneratedPostDraft(generated.content);
+      if (!content) throw new Error("AI_EMPTY_RESPONSE");
+      draft = GenerateAiContentResponse.parse({
+        content,
         provider: generated.provider,
         model: generated.model,
-      }),
-    );
+      });
+    });
+    if (abortController.signal.aborted || res.writableEnded) return;
+    res.json(draft);
   } catch (error) {
     if (abortController.signal.aborted || res.writableEnded) return;
     if (error instanceof SubscriptionAiQuotaError) {

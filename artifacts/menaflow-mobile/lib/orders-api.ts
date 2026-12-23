@@ -52,13 +52,20 @@ export async function getOrders(
   status: OrderStatus | "all",
   search: string,
   cursor?: string,
+  options?: { signal: AbortSignal; workspaceId: string | null },
 ): Promise<{ orders: CustomerOrder[]; nextCursor: string | null }> {
   const params: ListOrdersParams = {};
   if (status !== "all") params.status = status;
   const trimmedSearch = search.trim();
   if (trimmedSearch) params.search = trimmedSearch;
   if (cursor) params.cursor = cursor;
-  return listOrders(params);
+  if (!options) return listOrders(params);
+  return listOrders(params, {
+    signal: options.signal,
+    headers: options.workspaceId
+      ? { "x-workspace-id": options.workspaceId }
+      : undefined,
+  });
 }
 
 export async function createOrder(

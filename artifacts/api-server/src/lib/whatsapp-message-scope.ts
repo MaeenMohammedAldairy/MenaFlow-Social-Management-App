@@ -685,3 +685,16 @@ export function isWhatsAppMessageWebhookEvent(eventName: string | null): boolean
     eventName === "MESSAGES_UPDATE"
   );
 }
+
+/** Only an edit envelope for this message carries a revision clock. */
+export function providerEditTime(message: Record<string, unknown>, id: string): Date | null {
+  for (const layer of collectMessageLayers(message)) {
+    const edit = asRecord(layer.protocolMessage);
+    if (!edit || (edit.type !== 14 && edit.type !== "MESSAGE_EDIT") ||
+        !asRecord(edit.editedMessage) || asRecord(edit.key)?.id !== id) continue;
+    const raw = edit.timestampMs;
+    const ms = typeof raw === "string" && /^\d{13}$/.test(raw) ? Number(raw) : raw;
+    if (typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 1e12 && ms <= Date.now() + 300_000) return new Date(ms);
+  }
+  return null;
+}

@@ -317,7 +317,7 @@ test("POST /social/whatsapp/reconfigure-webhook returns an error when reconfigur
 
 test("repairWhatsAppInbound records reconfigureFailures when configureWhatsAppWebhook throws", async () => {
   const stubs = {
-    "drizzle-orm": `export const and = () => {}; export const desc = () => {}; export const eq = () => {}; export const gte = () => {};`,
+    "drizzle-orm": `export const and = () => {}; export const desc = () => {}; export const eq = () => {}; export const gte = () => {}; export const inArray = () => {}; export const sql = () => {};`,
     "@workspace/db": `export const db = {}; export const menaInboundWebhookEvents = {}; export const menaWhatsAppConnections = {}; export const pool = {};`,
     "./logger.ts": `export const logger = { debug() {}, info() {}, warn() {}, error() {} };`,
     "./whatsapp-evolution.ts": `
@@ -332,8 +332,11 @@ test("repairWhatsAppInbound records reconfigureFailures when configureWhatsAppWe
       export const configureWhatsAppWebhook = async () => {
         throw new EvolutionApiError(504, "EVOLUTION_API_TIMEOUT");
       };
+      export const evolutionConnectionState = async () => "open";
+      export const evolutionRequest = async () => ({});
     `,
     "./inbound-webhook-diagnostics.ts": `export const isInboundWebhookRejection = () => false;`,
+    "./whatsapp-pending-unlink.ts": `export const finishPendingWhatsAppUnlinks = async () => 0;`,
     "./whatsapp-orphan-instance-sweep.ts": `export const sweepOrphanWhatsAppInstances = async () => { throw new Error("unexpected sweep"); };`,
   };
 

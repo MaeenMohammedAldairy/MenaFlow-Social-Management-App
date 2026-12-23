@@ -8,6 +8,7 @@ import {
   parseProductExtractionListQuery,
   productExtractionHiddenStatuses,
   PRODUCT_EXTRACTION_DEFAULT_HIDDEN_STATUSES,
+  suggestionHasPrice,
   summarizeProductExtractionSuggestions,
 } from "./product-extraction-list-policy.ts";
 
@@ -16,6 +17,7 @@ test("no query at all is today's behaviour: everything but dismissed, newest fir
     ok: true,
     classification: null,
     statuses: [],
+    pricePresence: "any",
     limit: 50,
     offset: 0,
   });
@@ -165,6 +167,7 @@ test("the summary separates products from post candidates", () => {
     notProduct: 18,
     pendingReview: 21,
     pendingProductReview: 3,
+    pendingProductReviewMissingPrice: 0,
     draftCreated: 2,
     possibleDuplicate: 1,
     updateProposed: 0,
@@ -181,6 +184,7 @@ test("an empty catalog summarizes to zeros, not to missing keys", () => {
     notProduct: 0,
     pendingReview: 0,
     pendingProductReview: 0,
+    pendingProductReviewMissingPrice: 0,
     draftCreated: 0,
     possibleDuplicate: 0,
     updateProposed: 0,
@@ -278,4 +282,63 @@ test("pagination never returns an offset the parser will clamp to a repeated pag
       .nextOffset,
     null,
   );
+});
+
+test("the price filter accepts missing and present, defaults to any, rejects the rest", () => {
+  assert.equal(
+    parseProductExtractionListQuery({ price: "missing" }).pricePresence,
+    "missing",
+  );
+  assert.equal(
+    parseProductExtractionListQuery({ price: " PRESENT " }).pricePresence,
+    "present",
+  );
+  assert.equal(
+    parseProductExtractionListQuery({ price: "any" }).pricePresence,
+    "any",
+  );
+  assert.equal(
+    parseProductExtractionListQuery({ price: "   " }).pricePresence,
+    "any",
+  );
+  assert.deepEqual(parseProductExtractionListQuery({ price: "free" }), {
+    ok: false,
+    error: "قيمة فلتر السعر غير صالحة.",
+  });
+});
+
+test("the summary counts only pending product reviews that carry no price", () => {
+  const counts = summarizeProductExtractionSuggestions([
+    { classification: "product", status: "review", hasPrice: true, total: 4 },
+    { classification: "product", status: "review", hasPrice: false, total: 3 },
+    {
+      classification: "product",
+      status: "draft_created",
+      hasPrice: false,
+      total: 2,
+    },
+    {
+      classification: "not_product",
+      status: "review",
+      hasPrice: false,
+      total: 5,
+    },
+    // A caller that predates the hasPrice dimension must not invent a gap.
+    { classification: "product", status: "review", total: 1 },
+  ]);
+  assert.equal(counts.pendingProductReview, 8);
+  assert.equal(counts.pendingProductReviewMissingPrice, 3);
+});
+
+test("suggestionHasPrice reads the stored amount string and nothing else", () => {
+  assert.equal(suggestionHasPrice({ price: "2750" }), true);
+  assert.equal(suggestionHasPrice({ price: " 27,500 " }), true);
+  assert.equal(suggestionHasPrice({ price: null }), false);
+  assert.equal(suggestionHasPrice({ price: "" }), false);
+  assert.equal(suggestionHasPrice({ price: "   " }), false);
+  assert.equal(suggestionHasPrice({ price: 1500 }), true);
+  assert.equal(suggestionHasPrice({ price: 0 }), false);
+  assert.equal(suggestionHasPrice({}), false);
+  assert.equal(suggestionHasPrice(null), false);
+  assert.equal(suggestionHasPrice("2750"), false);
 });

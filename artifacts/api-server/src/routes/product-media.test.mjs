@@ -27,7 +27,7 @@ async function loadProductMediaRouter(
     `,
     logger: `const __pm = globalThis.__productMediaTest; export const logger = { error: (...a) => __pm.errors?.push(a), warn: () => {}, info: () => {} };`,
     "meta-inbox-utils": `export const metaString = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);`,
-    "public-media-url": `const __pm = globalThis.__productMediaTest; export const verifySignedMediaRequest = (...a) => __pm.verify(...a); export const signedProductMediaUrl = (...a) => __pm.signedProductMediaUrl(...a);`,
+    "public-media-url": `const __pm = globalThis.__productMediaTest; export const verifySignedMediaRequest = (...a) => __pm.verify(...a); export const signedProductMediaUrl = (...a) => __pm.signedProductMediaUrl(...a); export const signedMediaCacheMaxAgeSeconds=(variant)=>variant==="thumbnail"?21600:300;`,
     "whatsapp-media-storage": `
       const __pm = globalThis.__productMediaTest;
       export const createMediaJpeg = async (b) => (__pm.createMediaJpeg ? __pm.createMediaJpeg(b) : b);

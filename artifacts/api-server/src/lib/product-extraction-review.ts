@@ -31,7 +31,8 @@ export type ProductReviewField =
   | "media"
   | "description"
   | "source"
-  | "sku";
+  | "sku"
+  | "category";
 
 export type ProductReviewReasonCode =
   | "possible_duplicate"
@@ -51,7 +52,8 @@ export type ProductReviewReasonCode =
   | "media_lost"
   | "missing_description"
   | "customer_sender"
-  | "generated_sku";
+  | "generated_sku"
+  | "missing_category";
 
 export type ProductReviewReason = {
   code: ProductReviewReasonCode;
@@ -68,6 +70,7 @@ export type ProductReviewInput = {
   status: string;
   extractedData: {
     name?: string | null;
+    category?: string | null;
     description?: string | null;
     price?: string | null;
     currency?: string | null;
@@ -245,6 +248,21 @@ export function productReviewReasons(
         "generated_sku",
         "رقم المنتج مُولّد آلياً — راجعه قبل الحفظ.",
         "sku",
+        false,
+      ),
+    );
+  }
+  // Advisory only (owner decision 2026-12-21): a classified product is a
+  // draft, not a published catalog entry, and the merchant can classify it
+  // in the editor. Blocking the one-tap save over a missing category would
+  // make the quick path useless for the draft-heavy flow the product wants,
+  // so this reason informs without ever gating.
+  if (!data.category?.trim()) {
+    reasons.push(
+      reason(
+        "missing_category",
+        "التصنيف غير محدّد — يمكنك إضافته من تعديل المسودة.",
+        "category",
         false,
       ),
     );

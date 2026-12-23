@@ -354,6 +354,20 @@ export const products = pgTable(
      * shows as such rather than as a 100% margin.
      */
     costPrice: numeric("cost_price", { precision: 12, scale: 2 }),
+    /**
+     * Native north/south prices (strict plan Phase 5). Yemeni merchants
+     * quote one price for الشمال (usually YER) and another for الجنوب/عدن,
+     * often in different currencies; until now the second price could only
+     * live as a review-time price option and the merchant had to choose one
+     * to keep. These are first-class fields next to `price`, with the same
+     * null-means-unknown semantics. NOTE: columns land via
+     * supabase/migrations/20261222016000_product_regional_prices.sql (local
+     * until the owner applies it with this batch).
+     */
+    priceNorth: numeric("price_north", { precision: 12, scale: 2 }),
+    currencyNorth: text("currency_north"),
+    priceSouth: numeric("price_south", { precision: 12, scale: 2 }),
+    currencySouth: text("currency_south"),
     /** The merchant's own words for the number («25 ألف»), never rewritten. */
     rawPriceText: text("raw_price_text"),
     priceStatus: text("price_status").$type<ProductPriceStatus>(),
@@ -462,6 +476,22 @@ export const products = pgTable(
     check(
       "mena_products_currency_check",
       sql`${table.currency} IS NULL OR ${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "mena_products_price_north_check",
+      sql`${table.priceNorth} IS NULL OR (${table.priceNorth} >= 0 AND ${table.currencyNorth} IS NOT NULL)`,
+    ),
+    check(
+      "mena_products_currency_north_check",
+      sql`${table.currencyNorth} IS NULL OR ${table.currencyNorth} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "mena_products_price_south_check",
+      sql`${table.priceSouth} IS NULL OR (${table.priceSouth} >= 0 AND ${table.currencySouth} IS NOT NULL)`,
+    ),
+    check(
+      "mena_products_currency_south_check",
+      sql`${table.currencySouth} IS NULL OR ${table.currencySouth} ~ '^[A-Z]{3}$'`,
     ),
     check(
       "mena_products_price_currency_check",

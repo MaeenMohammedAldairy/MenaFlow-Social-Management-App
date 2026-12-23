@@ -3,6 +3,26 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import sharp from "sharp";
 
+import { logger } from "./logger.ts";
+import {
+  r2CreateSignedGetUrl,
+  r2DeleteObject,
+  r2DeleteObjectsByPrefixes,
+  r2HeadObject,
+  r2PutObject,
+  r2StorageConfig,
+  r2StorageStatus,
+  r2StreamObject,
+} from "./r2-media-storage.ts";
+
+/**
+ * Where an object's bytes live. `"r2"` and `"supabase"` are both object
+ * storage (callers branch on object-path vs local-disk semantics and treat
+ * them alike); `"local"` is the development disk fallback. R2 is preferred
+ * when configured because it charges no egress — see r2-media-storage.ts.
+ */
+export type MediaStorageProvider = "supabase" | "r2" | "local";
+
 const DEFAULT_BUCKET = "whatsapp-media";
 const MAX_THUMBNAIL_EDGE = 640;
 
@@ -44,7 +64,20 @@ function storageConfig(): SupabaseStorageConfig | null {
 }
 
 /**
- * Whether Supabase Storage is configured well enough to hold media.
+ * Supabase config or null when it cannot be built — used only as the
+ * dual-read fallback once R2 is the configured primary provider, where a
+ * missing/partial Supabase setup must not mask the R2 path.
+ */
+function storageConfigSafe(): SupabaseStorageConfig | null {
+  try {
+    return storageConfig();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether object storage is configured well enough to hold media.
  *
  * Publishes the same decision `storeMediaObject` makes internally, so startup
  * validation can refuse to boot a production process that would otherwise accept
@@ -55,6 +88,15 @@ function storageConfig(): SupabaseStorageConfig | null {
 export function mediaStorageConfigurationStatus():
   | { configured: true }
   | { configured: false; reason: "missing" | "incomplete" | "invalid" | "insecure" } {
+  // R2, when its variables are present, is the configured provider: complete
+  // R2 settings satisfy startup validation on their own, and broken ones
+  // fail it loudly instead of silently demoting media back to Supabase.
+  const r2 = r2StorageStatus();
+  if (r2.present) {
+    return r2.configured
+      ? { configured: true }
+      : { configured: false, reason: r2.reason };
+  }
   const baseUrl = process.env.SUPABASE_URL?.trim();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   const bucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || DEFAULT_BUCKET;
@@ -111,8 +153,16 @@ export async function storeMediaObject(
   objectPath: string,
   buffer: Buffer,
   contentType: string,
-): Promise<"supabase" | "local"> {
+): Promise<MediaStorageProvider> {
   assertMediaObjectPath(objectPath);
+  // R2, when configured, is the write target: new bytes never enter the
+  // egress-billed Supabase bucket again. No dual-write — duplicating into
+  // Supabase would keep paying the meter the switch exists to escape.
+  const r2config = r2StorageConfig();
+  if (r2config) {
+    await r2PutObject(r2config, objectPath, buffer, contentType);
+    return "r2";
+  }
   const config = storageConfig();
   if (!config) {
     if (process.env.NODE_ENV === "production") {
@@ -146,10 +196,29 @@ function signedObjectUrl(config: SupabaseStorageConfig, objectPath: string): str
 const SIGNED_URL_CACHE_MAX_ENTRIES = 5_000;
 const signedUrlCache = new Map<string, { url: string; expiresAtMs: number }>();
 
+function putSignedUrlCache(
+  cacheKey: string,
+  url: string,
+  expiresInSeconds: number,
+  nowMs: number,
+): void {
+  // Half the signed lifetime, capped at 12h: a 24h thumbnail signature stays
+  // cached for 12h instead of re-signing every 30 minutes.
+  const cacheTtlMs = Math.min(Math.floor(expiresInSeconds / 2), 43_200) * 1000;
+  if (signedUrlCache.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
+    const oldestKey = signedUrlCache.keys().next().value;
+    if (oldestKey !== undefined) signedUrlCache.delete(oldestKey);
+  }
+  signedUrlCache.set(cacheKey, { url, expiresAtMs: nowMs + cacheTtlMs });
+}
+
 /**
- * Generates a Supabase Storage signed URL for direct client delivery (302
- * redirect), caching it in-process for half its lifetime so repeated requests
- * skip the signing round-trip while guaranteeing plenty of remaining TTL.
+ * Generates a signed URL for direct client delivery (302 redirect), caching
+ * it in-process for half its lifetime so repeated requests skip the signing
+ * round-trip while guaranteeing plenty of remaining TTL. When R2 is the
+ * configured provider, objects stored there get a locally minted R2
+ * pre-signed URL (no network call); objects that only exist in Supabase
+ * (stored before the switch) fall through to the Supabase signer.
  */
 export async function createSignedMediaUrl(
   objectPath: string,
@@ -157,12 +226,55 @@ export async function createSignedMediaUrl(
   signal?: AbortSignal,
 ): Promise<string> {
   assertMediaObjectPath(objectPath);
-  const config = storageConfig();
-  if (!config) throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
-
   const safeExpiresIn = Math.max(60, Math.trunc(expiresInSeconds));
-  const cacheKey = `${config.baseUrl}:${config.bucket}:${safeExpiresIn}:${objectPath}`;
   const now = Date.now();
+
+  const r2config = r2StorageConfig();
+  if (r2config) {
+    const r2CacheKey = `r2:${r2config.bucket}:${safeExpiresIn}:${objectPath}`;
+    const cachedR2 = signedUrlCache.get(r2CacheKey);
+    if (cachedR2 && cachedR2.expiresAtMs > now) return cachedR2.url;
+    const headDeadline = AbortSignal.timeout(10_000);
+    let existsInR2 = false;
+    try {
+      existsInR2 = await r2HeadObject(
+        r2config,
+        objectPath,
+        signal ? AbortSignal.any([signal, headDeadline]) : headDeadline,
+      );
+    } catch (error) {
+      // A client disconnect is not a storage failure — keep it an abort.
+      if (signal?.aborted) throw error;
+      // A failed probe (network blip, R2 outage, or a token that can write
+      // but not read) must not 500 every display request: fall through to
+      // the Supabase signer, which still serves pre-switch objects, and log
+      // the probe failure so a misconfigured token is obvious in the logs.
+      logger.warn(
+        { err: error, objectPath },
+        "R2 object check failed; falling back to Supabase signer",
+      );
+    }
+    if (existsInR2) {
+      const url = r2CreateSignedGetUrl(r2config, objectPath, safeExpiresIn);
+      putSignedUrlCache(r2CacheKey, url, safeExpiresIn, now);
+      return url;
+    }
+    // Not in R2: fall through to the Supabase copy below.
+  }
+
+  const config = r2config ? storageConfigSafe() : storageConfig();
+  if (!config) {
+    // R2 is the configured provider and the object is in neither store.
+    // Report the historical not-found code: route handlers branch on it to
+    // distinguish "derived cache missing, generate it" from real failures.
+    throw new Error(
+      r2config
+        ? "SUPABASE_STORAGE_READ_HTTP_404"
+        : "SUPABASE_STORAGE_CONFIGURATION_REQUIRED",
+    );
+  }
+
+  const cacheKey = `${config.baseUrl}:${config.bucket}:${safeExpiresIn}:${objectPath}`;
   const cached = signedUrlCache.get(cacheKey);
   if (cached && cached.expiresAtMs > now) {
     return cached.url;
@@ -208,15 +320,7 @@ export async function createSignedMediaUrl(
     resolvedUrl = parsed.toString();
   }
 
-  const cacheTtlMs = Math.min(Math.floor(safeExpiresIn / 2), 1800) * 1000;
-  if (signedUrlCache.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
-    const oldestKey = signedUrlCache.keys().next().value;
-    if (oldestKey !== undefined) signedUrlCache.delete(oldestKey);
-  }
-  signedUrlCache.set(cacheKey, {
-    url: resolvedUrl,
-    expiresAtMs: now + cacheTtlMs,
-  });
+  putSignedUrlCache(cacheKey, resolvedUrl, safeExpiresIn, now);
   return resolvedUrl;
 }
 
@@ -256,8 +360,53 @@ export async function streamMediaObject(
   range?: string,
   signal?: AbortSignal,
 ): Promise<{ stream: Readable; contentLength: string | null; contentRange?: string | null; unsatisfied?: boolean }> {
+  const r2config = r2StorageConfig();
+  if (r2config) {
+    let result: Awaited<ReturnType<typeof r2StreamObject>> | null = null;
+    try {
+      result = await r2StreamObject(r2config, objectPath, { range, signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      logger.warn(
+        { err: error, objectPath },
+        "R2 object read failed; falling back to Supabase copy",
+      );
+    }
+    if (result?.kind === "object") {
+      return {
+        stream: result.stream,
+        contentLength: result.contentLength,
+        contentRange: result.contentRange,
+      };
+    }
+    if (result?.kind === "unsatisfied") {
+      return {
+        stream: Readable.from([]),
+        contentLength: "0",
+        contentRange: result.contentRange,
+        unsatisfied: true,
+      };
+    }
+    // Missing from R2 (or the R2 read failed): the object predates the
+    // switch, so read the Supabase copy. When Supabase is not configured at
+    // all the object simply is not there — report the not-found code.
+    const fallbackConfig = storageConfigSafe();
+    if (!fallbackConfig) {
+      throw new Error("SUPABASE_STORAGE_READ_HTTP_404");
+    }
+    return streamFromSupabase(fallbackConfig, objectPath, range, signal);
+  }
   const config = storageConfig();
   if (!config) throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
+  return streamFromSupabase(config, objectPath, range, signal);
+}
+
+async function streamFromSupabase(
+  config: SupabaseStorageConfig,
+  objectPath: string,
+  range?: string,
+  signal?: AbortSignal,
+): Promise<{ stream: Readable; contentLength: string | null; contentRange?: string | null; unsatisfied?: boolean }> {
   const deadline = AbortSignal.timeout(120_000);
   const response = await fetch(objectUrl(config, objectPath), {
     headers: { ...storageHeaders(config), ...(range ? { Range: range } : {}) },
@@ -284,8 +433,24 @@ export async function streamMediaObject(
 }
 
 export async function hasMediaObject(objectPath: string): Promise<boolean> {
-  const config = storageConfig();
-  if (!config) throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
+  const r2config = r2StorageConfig();
+  if (r2config) {
+    let existsInR2 = false;
+    try {
+      existsInR2 = await r2HeadObject(r2config, objectPath);
+    } catch (error) {
+      logger.warn(
+        { err: error, objectPath },
+        "R2 object check failed; falling back to Supabase check",
+      );
+    }
+    if (existsInR2) return true;
+  }
+  const config = r2config ? storageConfigSafe() : storageConfig();
+  if (!config) {
+    if (r2config) return false;
+    throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
+  }
   const response = await fetch(objectUrl(config, objectPath), {
     method: "HEAD",
     headers: storageHeaders(config),
@@ -346,14 +511,16 @@ export function instagramJpegObjectPath(objectPath: string): string {
 }
 
 /**
- * Deletes ONE exact Supabase object (content-addressed media or thumbnail).
- * Missing objects (404/400) are treated as already gone so retention is
- * idempotent. Never deletes by prefix: sibling messages can share a hash.
+ * Deletes ONE exact object (content-addressed media or thumbnail) from
+ * whichever object store holds it. Missing objects are treated as already
+ * gone so retention is idempotent. Never deletes by prefix: sibling
+ * messages can share a hash.
  */
 export async function deleteMediaObject(objectPath: string): Promise<void> {
   assertMediaObjectPath(objectPath);
-  const config = storageConfig();
-  if (!config) {
+  const r2config = r2StorageConfig();
+  const config = r2config ? storageConfigSafe() : storageConfig();
+  if (!r2config && !config) {
     if (process.env.NODE_ENV === "production") {
       throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
     }
@@ -365,6 +532,11 @@ export async function deleteMediaObject(objectPath: string): Promise<void> {
     await rm(resolved, { force: true });
     return;
   }
+  // During the transition an object may live in either store (or, after a
+  // migration copy, both), so delete from every configured provider. Each
+  // treats a missing object as already gone.
+  if (r2config) await r2DeleteObject(r2config, objectPath);
+  if (!config) return;
   const response = await fetch(objectUrl(config, objectPath), {
     method: "DELETE",
     headers: storageHeaders(config),
@@ -388,7 +560,7 @@ export async function deleteMediaObject(objectPath: string): Promise<void> {
  */
 export async function deleteMediaObjectsByPrefixes(
   prefixes: string[],
-): Promise<"supabase" | "local"> {
+): Promise<MediaStorageProvider> {
   // Trailing slashes are normalized away: both providers treat a prefix as a
   // folder path, and an empty trailing segment would fail validation.
   const cleaned = prefixes
@@ -404,8 +576,9 @@ export async function deleteMediaObjectsByPrefixes(
     }
   }
 
-  const config = storageConfig();
-  if (!config) {
+  const r2config = r2StorageConfig();
+  const config = r2config ? storageConfigSafe() : storageConfig();
+  if (!r2config && !config) {
     if (process.env.NODE_ENV === "production") {
       throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
     }
@@ -420,6 +593,11 @@ export async function deleteMediaObjectsByPrefixes(
     return "local";
   }
 
+  // Sweep every configured provider so a workspace teardown removes objects
+  // stored before and after the R2 switch alike.
+  if (r2config) await r2DeleteObjectsByPrefixes(r2config, cleaned);
+  if (!config) return "r2";
+
   const response = await fetch(
     `${config.baseUrl}/storage/v1/object/${encodeURIComponent(config.bucket)}`,
     {
@@ -432,5 +610,5 @@ export async function deleteMediaObjectsByPrefixes(
   if (!response.ok) {
     throw new Error(`SUPABASE_STORAGE_DELETE_HTTP_${response.status}`);
   }
-  return "supabase";
+  return r2config ? "r2" : "supabase";
 }

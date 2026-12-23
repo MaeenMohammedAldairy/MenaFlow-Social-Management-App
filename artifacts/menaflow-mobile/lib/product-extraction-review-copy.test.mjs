@@ -217,6 +217,11 @@ test("the documented suggestion shape is what the route actually spreads", () =>
       "supplier",
       "matchCandidates",
       "supplierOffers",
+      // The accepted bundle behind the reading, resolved through the single
+      // grouping authority so the card can split mixed photos. Derived, not
+      // a column: the row stores only its extraction `groupKey`.
+      "bundleId",
+      "bundleMemberIds",
     ],
   );
 });

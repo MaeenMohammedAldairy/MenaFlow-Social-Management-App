@@ -40,6 +40,14 @@ export type WhatsAppSuggestionMessage = {
   /** Optional scope guards. A DM (`groupId: null`) is never a product source. */
   workspaceId?: string | null;
   instanceName?: string | null;
+  /**
+   * Content identity (whatsapp-content-identity.ts): messages sharing a key
+   * are re-posts of one offer. `null`/absent means "no strong identity" and
+   * the message never auto-joins another occurrence.
+   */
+  contentKey?: string | null;
+  /** Stored-image fingerprints feeding `contentKey` (also shown in review). */
+  imageSha256s?: readonly string[];
   groupId?: string | null;
   groupJid?: string | null;
 };
@@ -70,6 +78,15 @@ export type WhatsAppLinkEvidence = {
   analyzedImages?: number;
   expectedImages?: number;
   note?: string | null;
+  /**
+   * Content-occurrence annotation (strict plan Phase 2): set when the
+   * source or candidate content was posted more than once, so the review UI
+   * can say "this offer was posted N times" instead of making the merchant
+   * adjudicate each re-post separately.
+   */
+  contentKey?: string;
+  sourceOccurrences?: number;
+  candidateOccurrences?: number;
 };
 
 export type WhatsAppAssociationSuggestion = {
@@ -2055,6 +2072,93 @@ export function findWhatsAppProductBundleSuggestions(
     });
     if (useful.length) suggestions.set(id, useful);
     else suggestions.delete(id);
+  }
+
+  // Content-occurrence auto-join (strict plan Phase 2): a merchant who
+  // re-posts the same offer (identical stored-image fingerprints and/or
+  // identical normalized text) must not get a competing suggestion per
+  // re-post. Occurrences anchor on the earliest message; a later occurrence
+  // keeps only suggestions pointing at genuinely different content, and
+  // within one source, later occurrence-mates of an already-suggested
+  // candidate are dropped. Kept suggestions are annotated with occurrence
+  // counts so review can say "posted N times" once, truthfully.
+  const occurrencesByKey = new Map<string, WhatsAppSuggestionMessage[]>();
+  for (const message of uniqueMessages) {
+    if (!message.contentKey) continue;
+    const list = occurrencesByKey.get(message.contentKey) ?? [];
+    list.push(message);
+    occurrencesByKey.set(message.contentKey, list);
+  }
+  const anchorIdByMessageId = new Map<string, string>();
+  const occurrenceCountByKey = new Map<string, number>();
+  for (const [key, list] of occurrencesByKey) {
+    if (list.length < 2) continue;
+    occurrenceCountByKey.set(key, list.length);
+    const sorted = [...list].sort(
+      (a, b) =>
+        messageTime(a) - messageTime(b) ||
+        messageCreatedAtTime(a) - messageCreatedAtTime(b) ||
+        a.id.localeCompare(b.id),
+    );
+    for (const message of sorted) anchorIdByMessageId.set(message.id, sorted[0].id);
+  }
+  if (anchorIdByMessageId.size > 0) {
+    const contentKeyOf = (id: string) => byId.get(id)?.contentKey ?? null;
+    // For each source anchor, the candidate contents it already points at.
+    const anchorCandidateKeys = new Map<string, Set<string>>();
+    for (const [sourceId, items] of suggestions) {
+      const anchorId = anchorIdByMessageId.get(sourceId);
+      if (!anchorId || anchorId === sourceId) continue;
+      const anchorItems = suggestions.get(anchorId) ?? [];
+      if (anchorItems.length === 0) continue;
+      const covered = new Set<string>();
+      for (const item of anchorItems) {
+        const key = contentKeyOf(item.candidateMessageId);
+        if (key) covered.add(key);
+      }
+      if (covered.size > 0) anchorCandidateKeys.set(anchorId, covered);
+    }
+    for (const [sourceId, items] of [...suggestions]) {
+      const anchorId = anchorIdByMessageId.get(sourceId);
+      const coveredByAnchor =
+        anchorId && anchorId !== sourceId
+          ? anchorCandidateKeys.get(anchorId)
+          : undefined;
+      const seenCandidateKeys = new Set<string>();
+      const kept = items.filter((item) => {
+        const candidateKey = contentKeyOf(item.candidateMessageId);
+        if (candidateKey) {
+          if (seenCandidateKeys.has(candidateKey)) return false;
+          seenCandidateKeys.add(candidateKey);
+        }
+        if (coveredByAnchor?.has(candidateKey ?? "")) return false;
+        return true;
+      });
+      if (kept.length) suggestions.set(sourceId, kept);
+      else suggestions.delete(sourceId);
+    }
+    // Annotate what remains: one truthful "posted N times" per side.
+    for (const items of suggestions.values()) {
+      for (const item of items) {
+        const sourceKey = contentKeyOf(item.sourceMessageId);
+        const candidateKey = contentKeyOf(item.candidateMessageId);
+        const sourceOccurrences = sourceKey
+          ? occurrenceCountByKey.get(sourceKey)
+          : undefined;
+        const candidateOccurrences = candidateKey
+          ? occurrenceCountByKey.get(candidateKey)
+          : undefined;
+        if (!sourceOccurrences && !candidateOccurrences) continue;
+        item.evidence = {
+          ...(item.evidence ?? { rule: "proximity", autoAcceptable: false, confidence: 0 }),
+          ...(sourceOccurrences ? { sourceOccurrences } : {}),
+          ...(candidateOccurrences ? { candidateOccurrences } : {}),
+          ...((sourceOccurrences || candidateOccurrences)
+            ? { contentKey: (sourceKey ?? candidateKey) as string }
+            : {}),
+        };
+      }
+    }
   }
   return suggestions;
 }

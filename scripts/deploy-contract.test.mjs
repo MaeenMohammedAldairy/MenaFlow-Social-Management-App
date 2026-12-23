@@ -138,6 +138,7 @@ test("the production env example only names variables the code reads", () => {
     "API_PORT",
     "EVOLUTION_PORT",
     "EVOLUTION_IMAGE",
+    "EVOLUTION_DATABASE_URL",
     "EVOLUTION_PUBLIC_URL",
     "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
     "MENAFLOW_WORKER_LOCK_KEY",
@@ -183,6 +184,17 @@ test("compose runs exactly one queue driver and no database it cannot reach", ()
     compose,
     /evolution_instances:/,
     "Evolution state must live in a named volume",
+  );
+  // Evolution's startup script exits for any other provider.
+  assert.match(
+    compose,
+    /DATABASE_PROVIDER:\s*(?:postgresql|mysql)\s*$/m,
+    "Evolution supports only PostgreSQL or MySQL",
+  );
+  assert.match(
+    compose,
+    /DATABASE_CONNECTION_URI:\s*\$\{EVOLUTION_DATABASE_URL:\?/,
+    "Evolution needs a database of its own, not the application's",
   );
 });
 

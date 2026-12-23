@@ -1,3 +1,4 @@
+import { FREE_PLAN_ID, TRIAL_PLAN_ID } from "../lib/plan-catalog.ts";
 import { recoverExtractionQuotaPause } from "../lib/whatsapp-extraction-quota-recovery.ts";
 import { getWhatsAppLinkReviewSummary } from "../lib/whatsapp-link-review-queries.ts";
 import { aiUsageBreakdown, entitlementsForRow, visionDailyBudget } from "../lib/entitlements.ts";
@@ -179,8 +180,7 @@ router.get("/overview", async (_req, res) => {
 
   const [
     workspaceTotals,
-    plans,
-    statuses,
+    distribution,
     usage,
     whatsappConnections,
     metaConnections,
@@ -207,22 +207,26 @@ router.get("/overview", async (_req, res) => {
           .from(workspaces),
       () =>
         db
-          .select({ planId: workspaceSubscriptions.planId, total: count() })
-          .from(workspaceSubscriptions)
-          .groupBy(workspaceSubscriptions.planId),
-      () =>
-        db
-          .select({ status: workspaceSubscriptions.status, total: count() })
-          .from(workspaceSubscriptions)
-          .groupBy(workspaceSubscriptions.status),
+          .select({
+            planId: workspaceSubscriptions.planId,
+            status: sql<string>`case
+              when ${workspaceSubscriptions.status} = 'trialing' and
+                (${workspaceSubscriptions.trialEndsAt} is null or ${workspaceSubscriptions.trialEndsAt} <= ${now}) then 'trial_expired'
+              when ${workspaceSubscriptions.status} = 'active' and ${workspaceSubscriptions.currentPeriodEnd} <= ${now} then 'expired'
+              else coalesce(${workspaceSubscriptions.status}, 'missing') end`,
+            total: count(),
+          })
+          .from(workspaces)
+          .leftJoin(workspaceSubscriptions, eq(workspaces.id, workspaceSubscriptions.workspaceId))
+          .groupBy(workspaceSubscriptions.planId, sql`2`),
       () =>
         db
           .select({
-            aiGenerations: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.aiGenerations}), 0)::int`,
-            postsCreated: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.postsCreated}), 0)::int`,
+            aiGenerations: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.aiGenerations}), 0)`,
+            postsCreated: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.postsCreated}), 0)`,
           })
           .from(workspaceSubscriptionUsage)
-          .innerJoin(
+          .leftJoin(
             workspaceSubscriptions,
             eq(
               workspaceSubscriptionUsage.workspaceId,
@@ -235,9 +239,8 @@ router.get("/overview", async (_req, res) => {
           .where(sql`${workspaceSubscriptionUsage.periodKey} = (
         case
           when ${workspaceSubscriptions.status} = 'active'
-            and (${workspaceSubscriptions.currentPeriodEnd} is null or ${workspaceSubscriptions.currentPeriodEnd} > ${now})
+            and ${workspaceSubscriptions.currentPeriodEnd} > ${now}
             and ${workspaceSubscriptions.currentPeriodStart} is not null
-            and ${workspaceSubscriptions.currentPeriodEnd} is not null
           then 'billing:' || to_char(${workspaceSubscriptions.currentPeriodStart} at time zone 'UTC', 'YYYY-MM-DD')
           else ${periodKey}
         end
@@ -352,20 +355,25 @@ router.get("/overview", async (_req, res) => {
     OVERVIEW_QUERY_CONCURRENCY,
   );
 
+  // Show the plan providing limits now, not an expired paid plan still on file.
+  const plans = new Map<string, number>();
+  const statuses = new Map<string, number>();
+  for (const row of distribution) {
+    const planId = row.status === "trialing" ? TRIAL_PLAN_ID
+      : row.status === "active" && row.planId ? row.planId : FREE_PLAN_ID;
+    const total = intValue(row.total);
+    plans.set(planId, (plans.get(planId) ?? 0) + total);
+    statuses.set(row.status, (statuses.get(row.status) ?? 0) + total);
+  }
+
   res.json({
     generatedAt: now.toISOString(),
     period: periodKey,
     workspaces: {
       total: intValue(workspaceTotals[0]?.total),
       last30Days: intValue(workspaceTotals[0]?.last30),
-      byPlan: plans.map((plan) => ({
-        planId: plan.planId,
-        total: intValue(plan.total),
-      })),
-      byStatus: statuses.map((status) => ({
-        status: status.status,
-        total: intValue(status.total),
-      })),
+      byPlan: Array.from(plans, ([planId, total]) => ({ planId, total })),
+      byStatus: Array.from(statuses, ([status, total]) => ({ status, total })),
     },
     usage: {
       aiGenerations: intValue(usage[0]?.aiGenerations),
@@ -837,6 +845,14 @@ router.get("/workers", async (_req, res) => {
   });
 });
 
+function effectiveSubscription(row: Parameters<typeof entitlementsForRow>[0] | undefined, now: Date) {
+  if (!row) return { planId: FREE_PLAN_ID, status: "missing" };
+  const { plan, source } = entitlementsForRow(row, now);
+  const status = source === "free" && row.status === "trialing" ? "trial_expired"
+    : source === "free" && row.status === "active" ? "expired" : row.status;
+  return { planId: plan.id, status };
+}
+
 router.get("/workspaces", async (req, res) => {
   const limit = clampOwnerLimit(req.query["limit"]);
   const search =
@@ -935,6 +951,7 @@ router.get("/workspaces", async (req, res) => {
     hasMore,
     items: page.map((row) => {
       const subscription = subscriptionByWorkspace.get(row.id);
+      const effective = effectiveSubscription(subscription, now);
       const expectedPeriodKey = periodKeyByWorkspace.get(row.id);
       const usageRow = usage.find(
         (entry) =>
@@ -947,8 +964,8 @@ router.get("/workspaces", async (req, res) => {
         id: row.id,
         name: row.name,
         createdAt: row.createdAt,
-        planId: subscription?.planId ?? null,
-        subscriptionStatus: subscription?.status ?? null,
+        planId: effective.planId,
+        subscriptionStatus: effective.status,
         trialEndsAt: subscription?.trialEndsAt ?? null,
         members: intValue(
           members.find((entry) => entry.workspaceId === row.id)?.total,
@@ -1239,6 +1256,7 @@ router.get("/workspaces/:id", async (req, res) => {
     workspace,
     grouping,
     subscription: subscription[0] ?? null,
+    effectiveSubscription: effectiveSubscription(subscription[0], now),
     usage: {
       period: periodKey,
       aiBreakdown: subscription[0]

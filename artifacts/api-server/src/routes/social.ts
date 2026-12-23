@@ -1,5 +1,5 @@
 import { allocateChannel } from "../lib/channel-allocation.ts";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 
 import {
   db,
@@ -10,6 +10,12 @@ import {
   menaWhatsAppGroups,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
+  menaInboundWebhookEvents,
+  menaWhatsAppLinkCandidates,
+  menaWhatsAppMessageMedia,
+  menaWhatsAppMessages,
+  productExtractionSuggestions,
+  whatsappProductExtractionJobs,
   workspaceMembers,
 } from "@workspace/db";
 import { Router, type IRouter, type RequestHandler } from "express";
@@ -38,6 +44,13 @@ import { sweepOrphanWhatsAppInstances } from "../lib/whatsapp-orphan-instance-sw
 import {
   whatsappInstanceNameForPhone,
 } from "../lib/whatsapp-instance";
+import { mayReactivateWhatsAppConnection } from "../lib/whatsapp-connection-reactivation.ts";
+import { stampSupersededWhatsAppConnectionUnlinks } from "../lib/whatsapp-connection-unlinked.ts";
+import {
+  computeWhatsAppSilenceReauth,
+  DEFAULT_SELF_HEAL_SILENCE_MS,
+  WHATSAPP_WEBHOOK_PROCESSED_EVENT,
+} from "../lib/whatsapp-webhook-self-heal-policy.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 
 import { connectedWhatsAppForWorkspace } from "./whatsapp-groups";
@@ -55,6 +68,7 @@ import {
   decideWhatsAppPhoneOwnership,
   isActiveWhatsAppConnectionStatus,
   normalizeWhatsAppPhoneDigits,
+  whatsappPhoneLockKey,
 } from "../lib/whatsapp-phone-ownership.ts";
 import { logger } from "../lib/logger.ts";
 import { saveWhatsAppGroupSelections } from "../lib/whatsapp-group-selection-save.ts";
@@ -79,30 +93,75 @@ const requireWorkspaceOwner: RequestHandler = (req, res, next) => {
 };
 
 /**
- * Reads every active connection row that holds one normalized phone number.
+ * Reads every connection row that holds one normalized phone number.
  * The expression matches the generated `phone_digits` column introduced later,
  * so this works before and after that migration without a second code path.
+ *
+ * Active rows own the number. So does an unmarked `disconnected` row whose
+ * session is in fact alive: the provider only reported a brief `close`, and
+ * ignoring it would let another account take over or delete a live session.
  */
-async function findWhatsAppPhoneOwners(digits: string) {
-  return db
+async function findWhatsAppPhoneOwners(digits: string, workspaceId: string) {
+  const rows = await db
     .select({
       workspaceId: menaWhatsAppConnections.workspaceId,
       status: menaWhatsAppConnections.status,
       instanceName: menaWhatsAppConnections.instanceName,
+      unlinkedAt: menaWhatsAppConnections.unlinkedAt,
     })
     .from(menaWhatsAppConnections)
     .where(
-      and(
-        sql`regexp_replace(regexp_replace(translate(coalesce(${menaWhatsAppConnections.phoneNumber}, ''), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789'), '[^0-9]', '', 'g'), '^00(?=[1-9])', '', 'g') = ${digits}`,
-        inArray(menaWhatsAppConnections.status, [
-          ...ACTIVE_WHATSAPP_CONNECTION_STATUSES,
-        ]),
-      ),
+      sql`regexp_replace(regexp_replace(translate(coalesce(${menaWhatsAppConnections.phoneNumber}, ''), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789'), '[^0-9]', '', 'g'), '^00(?=[1-9])', '', 'g') = ${digits}`,
     );
+  const owners: Array<{
+    workspaceId: string;
+    status: string;
+    instanceName: string;
+  }> = [];
+  for (const row of rows) {
+    if (isActiveWhatsAppConnectionStatus(row.status)) {
+      owners.push(row);
+    } else if (
+      row.workspaceId !== workspaceId &&
+      row.status === "disconnected" &&
+      !row.unlinkedAt
+    ) {
+      const state = await evolutionConnectionState(row.instanceName).catch(
+        () => null,
+      );
+      if (state === "open") owners.push({ ...row, status: "connected" });
+      if (state === "connecting") owners.push({ ...row, status: "connecting" });
+    }
+  }
+  return owners;
 }
 
-function whatsappPhoneLockKey(digits: string): string {
-  return `menaflow:whatsapp-phone:${digits}`;
+/**
+ * True when the provider confirms no phone ever completed pairing on this
+ * instance. Entering a number proves nothing, so such an attempt must not keep
+ * the number's real owner out. Any doubt answers false and keeps the refusal.
+ */
+async function whatsappPairingNeverCompleted(
+  instanceName: string,
+): Promise<boolean> {
+  let payload: unknown;
+  try {
+    payload = await evolutionRequest(
+      `instance/fetchInstances?instanceName=${encodeURIComponent(instanceName)}`,
+    );
+  } catch (err) {
+    return err instanceof EvolutionApiError && err.statusCode === 404;
+  }
+  if (!Array.isArray(payload)) return false;
+  const instance = payload
+    .map(asRecord)
+    .find((item) => item?.name === instanceName);
+  return (
+    Boolean(instance) &&
+    instance?.connectionStatus !== "open" &&
+    // Evolution fills this in when a phone links and keeps it across drops.
+    instance?.ownerJid === null
+  );
 }
 
 /** One session-owned client: advisory locks must be taken and freed on it. */
@@ -242,6 +301,78 @@ async function cleanupLegacyWhatsAppInstanceIfUnused(input: {
   }
 }
 
+type WhatsAppConnectionRow = typeof menaWhatsAppConnections.$inferSelect;
+
+async function readWhatsAppConnection(workspaceId: string) {
+  const [connection] = await db
+    .select()
+    .from(menaWhatsAppConnections)
+    .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
+    .limit(1);
+  return connection;
+}
+
+/**
+ * Disconnecting switches group syncing off, so an explicit link after one
+ * switches it back on: otherwise the number reads as linked while new group
+ * messages are dropped. Automatic replies stay off until the merchant enables
+ * them, because they write to customers. In an upsert these columns are the
+ * values from before it.
+ */
+const autoSyncAfterRelink = sql`CASE
+  WHEN ${menaWhatsAppConnections.status} = 'disconnected'
+    AND ${menaWhatsAppConnections.unlinkedAt} IS NOT NULL THEN true
+  ELSE ${menaWhatsAppConnections.autoSyncEnabled} END`;
+
+/**
+ * Writes a status the provider reported, only onto the row it was read for: a
+ * disconnect or re-pair that landed in between wins over this older reading.
+ */
+async function saveWhatsAppProviderStatus(
+  connection: WhatsAppConnectionRow,
+  status: "connected" | "connecting" | "disconnected",
+): Promise<void> {
+  if (connection.status === status) return;
+  await db
+    .update(menaWhatsAppConnections)
+    .set(
+      status === "connected"
+        ? { status, connectedAt: new Date(), unlinkedAt: null }
+        : { status },
+    )
+    .where(
+      and(
+        eq(menaWhatsAppConnections.workspaceId, connection.workspaceId),
+        eq(menaWhatsAppConnections.instanceName, connection.instanceName),
+        eq(menaWhatsAppConnections.status, connection.status),
+      ),
+    );
+}
+
+/**
+ * Brings an inactive row back to life after a brief provider `close`. Runs
+ * under the phone lock because another account may be linking this number.
+ */
+async function reactivateWhatsAppConnection(
+  stale: WhatsAppConnectionRow,
+  status: "connected" | "connecting",
+): Promise<boolean> {
+  const run = async () => {
+    const connection = await readWhatsAppConnection(stale.workspaceId);
+    if (
+      !connection ||
+      connection.instanceName !== stale.instanceName ||
+      !(await mayReactivateWhatsAppConnection(connection))
+    )
+      return false;
+    await saveWhatsAppProviderStatus(connection, status);
+    return true;
+  };
+  return stale.phoneDigits
+    ? withWhatsAppPhoneLock(stale.phoneDigits, run)
+    : run();
+}
+
 export { extractRemoteJidFromEnvelope, filterHistoryRecordsForGroup };
 
 router.get("/social/connections", requireWorkspace, async (req, res) => {
@@ -279,11 +410,7 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
     return metaAuthorizationStatus({ ...connection, tokenInvalid }, platform);
   };
 
-  const [waConnection] = await db
-    .select()
-    .from(menaWhatsAppConnections)
-    .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
-    .limit(1);
+  const waConnection = await readWhatsAppConnection(workspaceId);
 
   let whatsappState:
     | "connected"
@@ -293,7 +420,14 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
     | "missing"
     | "unavailable"
     | null = null;
-  if (waConnection) {
+  if (
+    waConnection?.unlinkedAt &&
+    !isActiveWhatsAppConnectionStatus(waConnection.status)
+  ) {
+    // Unlinked on purpose. The provider is not asked: whatever session exists
+    // under this phone-derived name now belongs to someone else.
+    whatsappState = "disconnected";
+  } else if (waConnection) {
     try {
       const providerState = await evolutionConnectionState(
         waConnection.instanceName,
@@ -318,27 +452,71 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
           waConnection.status === "failed" ? "failed" : "unavailable";
       }
     }
-    if (whatsappState === "connected" && waConnection.status !== "connected") {
-      await db
-        .update(menaWhatsAppConnections)
-        .set({ status: "connected", connectedAt: new Date() })
-        .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
-    } else if (
-      whatsappState === "connecting" &&
-      waConnection.status !== "connecting"
-    ) {
-      await db
-        .update(menaWhatsAppConnections)
-        .set({ status: "connecting" })
-        .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
-    } else if (
-      whatsappState === "disconnected" &&
-      waConnection.status !== "disconnected"
-    ) {
-      await db
-        .update(menaWhatsAppConnections)
-        .set({ status: "disconnected" })
-        .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+    if (whatsappState === "connected" || whatsappState === "connecting") {
+      if (isActiveWhatsAppConnectionStatus(waConnection.status)) {
+        await saveWhatsAppProviderStatus(waConnection, whatsappState);
+      } else if (
+        !(await reactivateWhatsAppConnection(waConnection, whatsappState))
+      ) {
+        whatsappState = "disconnected";
+      }
+    } else if (whatsappState === "disconnected") {
+      await saveWhatsAppProviderStatus(waConnection, "disconnected");
+    }
+  }
+
+  // Silence verdict for the card: still labelled connected, but no accepted
+  // inbound event beyond the worker's silence threshold. Computed read-side
+  // from the same evidence the self-heal worker repairs on; a failed read
+  // degrades to "not measured" rather than claiming a reauth.
+  // The stamp now lives on the connection row itself (main's lifecycle
+  // rewrite); a set value means the merchant unlinked and has not relinked.
+  const waUnlinkedAt = waConnection?.unlinkedAt ?? null;
+  let waNeedsReauth = false;
+  let waSilentSince: Date | null = null;
+  const waEffectivelyConnected =
+    waConnection?.status === "connected" || whatsappState === "connected";
+  if (waConnection && waEffectivelyConnected && !waUnlinkedAt) {
+    try {
+      const [lastProcessed] = await db
+        .select({
+          lastAt: sql<Date | null>`max(${menaInboundWebhookEvents.createdAt})`,
+        })
+        .from(menaInboundWebhookEvents)
+        .where(
+          and(
+            eq(menaInboundWebhookEvents.platform, "whatsapp"),
+            eq(
+              menaInboundWebhookEvents.event,
+              WHATSAPP_WEBHOOK_PROCESSED_EVENT,
+            ),
+            eq(menaInboundWebhookEvents.instanceName, waConnection.instanceName),
+          ),
+        );
+      const envThreshold = Number(process.env.WHATSAPP_SELF_HEAL_SILENCE_MS);
+      const verdict = computeWhatsAppSilenceReauth({
+        nowMs: Date.now(),
+        lastProcessedAtMs: lastProcessed?.lastAt
+          ? new Date(lastProcessed.lastAt).getTime()
+          : null,
+        // The reconcile above may have just re-stamped connected_at in the
+        // DB while this object still holds the old value; mirror it.
+        connectedAtMs:
+          whatsappState === "connected" &&
+          waConnection.status !== "connected"
+            ? Date.now()
+            : waConnection.connectedAt.getTime(),
+        rowConnected: true,
+        unlinked: false,
+        silenceThresholdMs:
+          Number.isFinite(envThreshold) && envThreshold > 0
+            ? envThreshold
+            : DEFAULT_SELF_HEAL_SILENCE_MS,
+      });
+      waNeedsReauth = verdict.needsReauth;
+      waSilentSince = verdict.silentSince;
+    } catch {
+      // Unmeasured: keep the previous display rather than alarm on a bad read.
     }
   }
 
@@ -369,10 +547,168 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
           connectionState: whatsappState ?? "unavailable",
           instanceName: waConnection.instanceName,
           phoneNumber: waConnection.phoneNumber || undefined,
+          unlinkedAt:
+            whatsappState === "connected"
+              ? null
+              : (waConnection.unlinkedAt?.toISOString() ?? null),
+          needsReauth: waNeedsReauth,
+          silentSince: waSilentSince?.toISOString() ?? null,
         }
       : null,
   });
 });
+
+/**
+ * Pipeline funnel counts (strict plan Phase 4): where did everything the
+ * merchant's groups produced actually land — messages in, media stored,
+ * links awaiting review, product suggestions awaiting review, drafts
+ * created. Read-only aggregates over the workspace's own rows; rendered as
+ * the stage strip on the sources screen so a stalled stage is visible at a
+ * glance instead of discoverable only by opening each tool.
+ *
+ * Scope: `messagesReceived` counts only messages from SELECTED groups
+ * (including sub-groups whose parent is selected — the same rule the live
+ * ingestion gate applies), matching the synced-groups total instead of
+ * counting dormant traffic stored before selection existed.
+ */
+router.get(
+  "/social/whatsapp/pipeline-summary",
+  requireWorkspace,
+  async (req, res) => {
+    const workspaceId = requestWorkspaceId(req);
+    const countWhere = async (
+      build: () => Promise<Array<{ value: number | string }>>,
+    ) => {
+      const [row] = await build();
+      return Number(row?.value ?? 0);
+    };
+    const selectedSelectionRows = await db
+      .select({ groupId: menaWhatsAppGroupSelections.groupId })
+      .from(menaWhatsAppGroupSelections)
+      .where(
+        and(
+          eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
+          eq(menaWhatsAppGroupSelections.selected, true),
+        ),
+      );
+    const scopedGroupIds = new Set(
+      selectedSelectionRows
+        .map((row) => row.groupId)
+        .filter((groupId): groupId is string => Boolean(groupId)),
+    );
+    if (scopedGroupIds.size > 0) {
+      const childGroupRows = await db
+        .select({ id: menaWhatsAppGroups.id })
+        .from(menaWhatsAppGroups)
+        .where(
+          and(
+            eq(menaWhatsAppGroups.workspaceId, workspaceId),
+            inArray(menaWhatsAppGroups.parentGroupId, [...scopedGroupIds]),
+          ),
+        );
+      for (const row of childGroupRows) scopedGroupIds.add(row.id);
+    }
+    const [messagesReceived, mediaStored, mediaFailed, pendingLinks, suggestionsReview, draftsCreated, jobsOpen] =
+      await Promise.all([
+        scopedGroupIds.size === 0
+          ? Promise.resolve(0)
+          : countWhere(async () =>
+              db
+                .select({ value: sql<number>`cast(count(*) as int)` })
+                .from(menaWhatsAppMessages)
+                .where(
+                  and(
+                    eq(menaWhatsAppMessages.workspaceId, workspaceId),
+                    inArray(menaWhatsAppMessages.groupId, [...scopedGroupIds]),
+                  ),
+                ),
+            ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppMessageMedia)
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppMessageMedia)
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(menaWhatsAppLinkCandidates)
+            .where(
+              and(
+                eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
+                eq(menaWhatsAppLinkCandidates.status, "pending"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(productExtractionSuggestions)
+            .where(
+              and(
+                eq(productExtractionSuggestions.workspaceId, workspaceId),
+                inArray(productExtractionSuggestions.status, [
+                  "review",
+                  "possible_duplicate",
+                ]),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(productExtractionSuggestions)
+            .where(
+              and(
+                eq(productExtractionSuggestions.workspaceId, workspaceId),
+                eq(productExtractionSuggestions.status, "draft_created"),
+              ),
+            ),
+        ),
+        countWhere(async () =>
+          db
+            .select({ value: sql<number>`cast(count(*) as int)` })
+            .from(whatsappProductExtractionJobs)
+            .where(
+              and(
+                eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+                inArray(whatsappProductExtractionJobs.status, [
+                  "pending",
+                  "processing",
+                  "waiting_media",
+                  "waiting_association",
+                ]),
+              ),
+            ),
+        ),
+      ]);
+    res.json({
+      messagesReceived,
+      mediaStored,
+      mediaFailed,
+      pendingLinks,
+      suggestionsAwaitingReview: suggestionsReview,
+      draftsCreated,
+      extractionJobsOpen: jobsOpen,
+    });
+  },
+);
 
 router.post(
   "/social/whatsapp/connect",
@@ -425,19 +761,27 @@ router.post(
       .limit(1);
     const existingConnection = existingRows[0];
 
+    // Every decision below may delete or join a session, so none of them may
+    // rest on a reading cached before the phone finished linking.
+    clearConnectionStateCache();
+
     // -----------------------------------------------------------------------
     // Shared-instance resolution: find every active connection for this phone
     // across ALL workspaces.  If another workspace already holds the number,
     // we reuse its Evolution instance (one linked device in WhatsApp) instead
     // of creating a conflicting second session.
     // -----------------------------------------------------------------------
-    const phoneOwners = await findWhatsAppPhoneOwners(phoneDigits);
+    const phoneOwners = await findWhatsAppPhoneOwners(
+      phoneDigits,
+      workspaceId,
+    );
     const ownership = decideWhatsAppPhoneOwnership({
       digits: phoneDigits,
       currentWorkspaceId: workspaceId,
       rows: phoneOwners,
     });
 
+    let abandonedPairingWorkspaceIds: string[] = [];
     if (ownership.status === "shared_elsewhere") {
       const otherActiveWorkspaceIds = phoneOwners
         .filter(
@@ -466,7 +810,16 @@ router.post(
           callerOwnedMemberships.map((row) => row.workspaceId),
         ),
       });
-      if (!allowedToShare) {
+      const unprovenPairing =
+        !allowedToShare &&
+        phoneOwners.every(
+          (row) =>
+            row.workspaceId === workspaceId || row.status === "connecting",
+        ) &&
+        (await whatsappPairingNeverCompleted(ownership.instanceName));
+      if (unprovenPairing) {
+        abandonedPairingWorkspaceIds = otherActiveWorkspaceIds;
+      } else if (!allowedToShare) {
         res.status(409).json({
           error:
             "رقم الواتساب هذا مرتبط بالفعل بمساحة عمل أخرى. استخدم حساب المالك نفسه لمشاركة الاتصال، أو افصله من المساحة الأخرى أولاً.",
@@ -489,7 +842,9 @@ router.post(
     // create a second, conflicting Evolution session on the same phone.  The
     // phone-derived name is the single source of truth.
     const sharedInstanceName =
-      ownership.status === "shared_elsewhere" && ownership.instanceName.trim()
+      ownership.status === "shared_elsewhere" &&
+      abandonedPairingWorkspaceIds.length === 0 &&
+      ownership.instanceName.trim()
         ? ownership.instanceName.trim()
         : null;
     const instanceName =
@@ -536,36 +891,57 @@ router.post(
     // Check the Evolution state of the resolved instance.
     let evolutionState: string | null = null;
     let existingInstanceMissing = false;
-    if (sharedInstanceName || existingConnection) {
-      try {
+    const continuesPairing =
+      !sharedInstanceName &&
+      abandonedPairingWorkspaceIds.length === 0 &&
+      existingConnection?.status === "connecting" &&
+      existingConnection.instanceName === instanceName;
+    try {
+      evolutionState = await evolutionConnectionState(instanceName);
+      if (evolutionState === "close" && continuesPairing) {
+        // A phone that just linked restarts its session and reads `close` for
+        // a moment. Look again before treating it as dead and deleting it.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 2_000);
+        });
+        clearConnectionStateCache();
         evolutionState = await evolutionConnectionState(instanceName);
-      } catch (err) {
-        if (err instanceof EvolutionApiError && err.statusCode === 404) {
-          existingInstanceMissing = true;
-        } else {
-          // Evolution returned an error other than 404 while probing the
-          // instance state — e.g. 500 from a corrupted Baileys session, or
-          // 502 when the Evolution service is briefly unreachable.  Do NOT
-          // abort pairing: treat the state as unknown and fall through to
-          // the resilient cleanup + recreate path, which will try to delete
-          // the stale instance and create a fresh one.
-          logger.warn(
-            {
-              workspaceId,
-              instanceName,
-              statusCode:
-                err instanceof EvolutionApiError ? err.statusCode : undefined,
-              error: err instanceof Error ? err.message : "UNKNOWN",
-            },
-            "Evolution connection-state probe failed; proceeding to recreate instance",
-          );
-        }
+      }
+    } catch (err) {
+      if (err instanceof EvolutionApiError && err.statusCode === 404) {
+        existingInstanceMissing = true;
+      } else {
+        // Evolution returned an error other than 404 while probing the
+        // instance state — e.g. 500 from a corrupted Baileys session, or
+        // 502 when the Evolution service is briefly unreachable.  Do NOT
+        // abort pairing: treat the state as unknown and fall through to
+        // the resilient cleanup + recreate path, which will try to delete
+        // the stale instance and create a fresh one.
+        logger.warn(
+          {
+            workspaceId,
+            instanceName,
+            statusCode:
+              err instanceof EvolutionApiError ? err.statusCode : undefined,
+            error: err instanceof Error ? err.message : "UNKNOWN",
+          },
+          "Evolution connection-state probe failed; proceeding to recreate instance",
+        );
       }
     }
 
-    // Fast path: the instance is already open (another workspace paired it).
-    // This workspace joins instantly — no pairing code, no Evolution mutation.
-    if (evolutionState === "open") {
+    // Fast path: the instance is already open and this workspace has a proven
+    // claim to it — its own pairing, or an authorized share. It joins instantly
+    // with no pairing code. An open instance nobody can account for is not
+    // proof of anything, so that case pairs from scratch below.
+    const ownsOpenInstance =
+      Boolean(sharedInstanceName) ||
+      (abandonedPairingWorkspaceIds.length === 0 &&
+        existingConnection?.instanceName === instanceName &&
+        (isActiveWhatsAppConnectionStatus(existingConnection.status) ||
+          (existingConnection.status === "disconnected" &&
+            !existingConnection.unlinkedAt)));
+    if (evolutionState === "open" && ownsOpenInstance) {
       if (existingConnection && existingConnection.status === "connected") {
         if (
           existingConnection.phoneNumber?.replace(/\D/g, "") ===
@@ -584,6 +960,8 @@ router.post(
         });
         return;
       }
+      // Before saving, so a failure is never reported over a saved link.
+      await configureWhatsAppWebhook(instanceName);
       const allocation = await allocateChannel(workspaceId, { kind: "whatsapp" }, async (tx) => {
         await tx
           .insert(menaWhatsAppConnections)
@@ -602,6 +980,8 @@ router.post(
               phoneNumber,
               status: "connected",
               connectedAt: new Date(),
+              unlinkedAt: null,
+              autoSyncEnabled: autoSyncAfterRelink,
             },
           });
       });
@@ -611,9 +991,11 @@ router.post(
         res.status(denial.status).json(denial.body);
         return;
       }
+      await stampSupersededWhatsAppConnectionUnlinks({
+        phoneDigits,
+        exceptWorkspaceId: workspaceId,
+      });
       await notifyQuotaApproaching(workspaceId, "channels");
-      // Ensure the webhook is configured (idempotent).
-      await configureWhatsAppWebhook(instanceName);
       if (!sharedInstanceName) {
         await cleanupLegacyWhatsAppInstanceIfUnused({
           workspaceId,
@@ -631,19 +1013,20 @@ router.post(
     }
 
     // Decide whether we need to (re)create the Evolution instance.
-    // When sharing another workspace's instance we never delete or create —
-    // it already exists by definition.
+    // When sharing another workspace's instance we never delete it, and create
+    // it only when the provider says it is gone (that workspace's row is stale).
     const samePhone =
       existingConnection?.phoneNumber?.replace(/\D/g, "") ===
       phoneNumber.replace(/\D/g, "");
-    const recreateInstance =
-      !sharedInstanceName &&
-      (!existingConnection ||
+    const recreateInstance = sharedInstanceName
+      ? existingInstanceMissing
+      : !existingConnection ||
         existingInstanceMissing ||
         refreshCode ||
         !samePhone ||
+        abandonedPairingWorkspaceIds.length > 0 ||
         existingConnection.status !== "connecting" ||
-        evolutionState !== "connecting");
+        evolutionState !== "connecting";
 
     const allocation = await allocateChannel(workspaceId, { kind: "whatsapp" }, async (tx) => {
       await tx
@@ -662,8 +1045,24 @@ router.post(
           instanceName,
           phoneNumber,
           status: "connecting",
+          unlinkedAt: null,
+          autoSyncEnabled: autoSyncAfterRelink,
         },
       });
+      if (abandonedPairingWorkspaceIds.length > 0) {
+        await tx
+          .update(menaWhatsAppConnections)
+          .set({ status: "failed", unlinkedAt: new Date() })
+          .where(
+            and(
+              inArray(
+                menaWhatsAppConnections.workspaceId,
+                abandonedPairingWorkspaceIds,
+              ),
+              ne(menaWhatsAppConnections.status, "connected"),
+            ),
+          );
+      }
     });
     if (!allocation.allowed) {
       // Recheck through the ordinary path to enqueue the limit notification.
@@ -674,12 +1073,16 @@ router.post(
     }
     pairingInstanceName = instanceName;
     pairingAttemptPersisted = true;
+    await stampSupersededWhatsAppConnectionUnlinks({
+      phoneDigits,
+      exceptWorkspaceId: workspaceId,
+    });
     await notifyQuotaApproaching(workspaceId, "channels");
 
     if (recreateInstance) {
-      // Only delete when this workspace owned the previous instance.  If the
-      // instance is shared, another workspace is still using it.
-      if (existingConnection && !existingInstanceMissing && !sharedInstanceName) {
+      // Clear whatever holds this name first, including a leftover no row
+      // claims.  If the instance is shared, another workspace is still using it.
+      if (!existingInstanceMissing && !sharedInstanceName) {
         // Best-effort delete: Evolution's DELETE /instance/delete internally
         // calls logout() first, which throws "Connection Closed" when the
         // socket is stalled but the in-memory state reads open/connecting.
@@ -705,31 +1108,44 @@ router.post(
           }
         }
       }
-      // Create the instance.  If a stale one lingers in Evolution's memory
-      // under the same name, this may return a 409/400 — treat that as
-      // success (the instance exists and can be connected).
-      try {
-        await evolutionRequest("instance/create", {
-          method: "POST",
-          body: JSON.stringify({
-            instanceName,
-            number: evolutionPhoneNumber,
-            integration: "WHATSAPP-BAILEYS",
-            qrcode: true,
-            syncFullHistory: true,
-          }),
-        });
-      } catch (err) {
-        if (err instanceof EvolutionApiError && (err.statusCode === 409 || err.statusCode === 400)) {
-          // Instance already exists under this name — proceed to connect.
+      // Create the instance.  Evolution answers a delete before it finishes
+      // removing the record, and refuses the name with 403 until it has, so
+      // wait that out.  If the name stays taken the instance really exists and
+      // can be connected.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await evolutionRequest("instance/create", {
+            method: "POST",
+            body: JSON.stringify({
+              instanceName,
+              number: evolutionPhoneNumber,
+              integration: "WHATSAPP-BAILEYS",
+              qrcode: true,
+              syncFullHistory: true,
+            }),
+          });
+          break;
+        } catch (err) {
+          if (
+            !(err instanceof EvolutionApiError) ||
+            ![400, 403, 409].includes(err.statusCode)
+          ) {
+            throw err;
+          }
+          if (err.statusCode === 403 && attempt < 3) {
+            await new Promise((resolve) => {
+              setTimeout(resolve, 1_000);
+            });
+            continue;
+          }
           logger.info(
             { workspaceId, instanceName, statusCode: err.statusCode },
             "Evolution instance already exists; reusing for pairing",
           );
-        } else {
-          throw err;
+          break;
         }
       }
+      clearConnectionStateCache();
     } else if (evolutionState !== "connecting" && !sharedInstanceName) {
       throw new EvolutionApiError(409, "WHATSAPP_INSTANCE_NOT_READY");
     }
@@ -936,32 +1352,51 @@ router.get(
       return;
     }
 
-    let connection: typeof menaWhatsAppConnections.$inferSelect | undefined;
+    let connection: WhatsAppConnectionRow | undefined;
     try {
-      [connection] = await db
-        .select()
-        .from(menaWhatsAppConnections)
-        .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
-        .limit(1);
+      connection = await readWhatsAppConnection(workspaceId);
       if (!connection || connection.instanceName !== instanceName) {
         res.status(404).json({ error: "جلسة ربط واتساب غير موجودة." });
         return;
       }
 
-      const activeConnection = connection;
-      const phoneDigits = normalizeWhatsAppPhoneDigits(
-        activeConnection.phoneNumber,
-      );
+      // The usual poll while the merchant is still typing the code changes no
+      // ownership, so it takes no lock: each lock holds a pooled database
+      // connection, and enough waiting polls would starve the whole server.
+      if (isActiveWhatsAppConnectionStatus(connection.status)) {
+        const state = mapEvolutionConnectionState(
+          await evolutionConnectionState(instanceName),
+        );
+        if (state !== "connected") {
+          if (state === "connecting" || state === "disconnected") {
+            await saveWhatsAppProviderStatus(connection, state);
+          }
+          res.json({ state });
+          return;
+        }
+      }
+
+      const phoneDigits = normalizeWhatsAppPhoneDigits(connection.phoneNumber);
       const verifyAndAdvance = async () => {
+        // Re-read inside the phone lock: a disconnect, a re-pair, or another
+        // account linking this number may have finished while we waited.
+        connection = await readWhatsAppConnection(workspaceId);
+        if (!connection || connection.instanceName !== instanceName) {
+          res.status(404).json({ error: "جلسة ربط واتساب غير موجودة." });
+          return;
+        }
+        if (!(await mayReactivateWhatsAppConnection(connection))) {
+          res.json({
+            state: connection.status === "failed" ? "failed" : "disconnected",
+          });
+          return;
+        }
         const providerState = await evolutionConnectionState(instanceName);
         const state = mapEvolutionConnectionState(
           providerState,
-          activeConnection.status === "failed",
+          connection.status === "failed",
         );
         if (state === "connected") {
-          // Shared-instance model: the Evolution instance being open means
-          // WhatsApp paired successfully.  Multiple workspaces may share this
-          // instance, so there is no ownership conflict to check here.
           try {
             await configureWhatsAppWebhook(instanceName);
           } catch (err) {
@@ -972,42 +1407,23 @@ router.get(
             );
             return;
           }
-          await db
-            .update(menaWhatsAppConnections)
-            .set({ status: "connected", connectedAt: new Date() })
-            .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
+          await saveWhatsAppProviderStatus(connection, "connected");
+          if (phoneDigits) {
+            await stampSupersededWhatsAppConnectionUnlinks({
+              phoneDigits,
+              exceptWorkspaceId: workspaceId,
+            });
+          }
           res.json({ state: "connected" });
           return;
         }
 
         if (state === "disconnected") {
-          if (activeConnection.status !== "disconnected") {
-            await db
-              .update(menaWhatsAppConnections)
-              .set({ status: "disconnected" })
-              .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
-          }
-          res.json({ state: "disconnected" });
-          return;
+          await saveWhatsAppProviderStatus(connection, "disconnected");
+        } else if (state === "connecting" && connection.status === "connected") {
+          await saveWhatsAppProviderStatus(connection, "connecting");
         }
-
-        if (state === "unavailable") {
-          res.json({ state: "unavailable" });
-          return;
-        }
-
-        if (state === "failed") {
-          res.json({ state: "failed" });
-          return;
-        }
-
-        if (activeConnection.status === "connected") {
-          await db
-            .update(menaWhatsAppConnections)
-            .set({ status: "connecting" })
-            .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
-        }
-        res.json({ state: "connecting" });
+        res.json({ state });
       };
 
       if (!phoneDigits) {
@@ -1276,6 +1692,18 @@ router.delete(
           res.json({ disconnected: false, evolutionInstanceDeleted: false });
           return;
         }
+        if (
+          connection.unlinkedAt &&
+          !isActiveWhatsAppConnectionStatus(connection.status)
+        ) {
+          // Already unlinked: an instance under this name is no longer ours.
+          res.json({
+            disconnected: true,
+            alreadyDisconnected: true,
+            evolutionInstanceDeleted: false,
+          });
+          return;
+        }
 
         // Shared-instance model: before deleting the Evolution instance, check
         // whether any *other* workspace still holds an active claim on it.  If so,
@@ -1303,16 +1731,14 @@ router.delete(
               connection.instanceName,
             );
           } catch (error) {
-            if (
-              !(error instanceof EvolutionApiError && error.statusCode === 404)
-            ) {
-              throw error;
-            }
+            // Unknown state: the merchant asked to stop, so stop. A session
+            // that did link is removed with the instance below or later.
+            if (!(error instanceof EvolutionApiError)) throw error;
           }
           if (providerState === "open") {
             await db
               .update(menaWhatsAppConnections)
-              .set({ status: "connected" })
+              .set({ status: "connected", unlinkedAt: null })
               .where(
                 and(
                   eq(menaWhatsAppConnections.workspaceId, workspaceId),
@@ -1327,21 +1753,33 @@ router.delete(
           }
         }
 
+        // The merchant's decision does not wait for the provider: this workspace
+        // stops using the number now, and `finishPendingWhatsAppUnlinks` removes
+        // a session the provider could not delete.
         let evolutionInstanceDeleted = false;
+        let providerUnlinkPending = false;
         if (!instanceSharedWithOthers) {
           // This is the last active workspace on the instance — safe to delete it
           // from Evolution, which unlinks the WhatsApp session.
-          evolutionInstanceDeleted = true;
           try {
             await evolutionRequest(
               `instance/delete/${encodeURIComponent(connection.instanceName)}`,
               { method: "DELETE" },
             );
+            evolutionInstanceDeleted = true;
           } catch (err) {
-            if (err instanceof EvolutionApiError && err.statusCode === 404) {
-              evolutionInstanceDeleted = false;
-            } else {
-              throw err;
+            if (!(err instanceof EvolutionApiError)) throw err;
+            if (err.statusCode !== 404) {
+              providerUnlinkPending = true;
+              logger.warn(
+                {
+                  workspaceId,
+                  instanceName: connection.instanceName,
+                  statusCode: err.statusCode,
+                  code: err.message,
+                },
+                "Evolution did not delete the WhatsApp instance; unlinking locally",
+              );
             }
           }
         }
@@ -1350,7 +1788,7 @@ router.delete(
         if (cancelPairing) {
           const [cancelled] = await db
             .update(menaWhatsAppConnections)
-            .set({ status: "failed" })
+            .set({ status: "failed", unlinkedAt: new Date() })
             .where(
               and(
                 eq(menaWhatsAppConnections.workspaceId, workspaceId),
@@ -1368,7 +1806,11 @@ router.delete(
             });
             return;
           }
-          res.json({ disconnected: true, evolutionInstanceDeleted });
+          res.json({
+            disconnected: true,
+            evolutionInstanceDeleted,
+            providerUnlinkPending,
+          });
           return;
         }
 
@@ -1376,6 +1818,9 @@ router.delete(
           .update(menaWhatsAppConnections)
           .set({
             status: "disconnected",
+            // Written with the status: this mark is what stops a later read
+            // from reviving the row while the number is linked elsewhere.
+            unlinkedAt: new Date(),
             autoSyncEnabled: false,
             autoReplyEnabled: false,
           })
@@ -1409,6 +1854,7 @@ router.delete(
         res.json({
           disconnected: true,
           evolutionInstanceDeleted,
+          providerUnlinkPending,
         });
       },
     );

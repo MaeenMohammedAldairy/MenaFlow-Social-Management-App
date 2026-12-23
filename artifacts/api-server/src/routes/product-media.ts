@@ -9,6 +9,7 @@ import { logger } from "../lib/logger";
 import { metaString } from "../lib/meta-inbox-utils";
 
 import {
+  signedMediaCacheMaxAgeSeconds,
   signedProductMediaUrl,
   verifySignedMediaRequest,
 } from "../lib/public-media-url";
@@ -96,7 +97,14 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
           ([, value]) => value.extension === parsed.extension,
         )?.[0] ?? "application/octet-stream");
 
-  if (process.env.SUPABASE_URL || process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  const objectStorageConfigured = Boolean(
+    process.env.SUPABASE_URL ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      (process.env.R2_ACCESS_KEY_ID?.trim() &&
+        process.env.R2_SECRET_ACCESS_KEY?.trim() &&
+        (process.env.R2_ACCOUNT_ID?.trim() || process.env.R2_ENDPOINT?.trim())),
+  );
+  if (objectStorageConfigured) {
     try {
       if (variant === "instagram-jpeg") {
         const cachedPath = instagramJpegObjectPath(storagePath);
@@ -139,8 +147,17 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
         res.send(jpeg);
         return;
       }
-      const signedUrl = await createSignedMediaUrl(storagePath);
-      res.setHeader("Cache-Control", "private, max-age=300");
+      // Thumbnails get a day-long signed URL and a matching cache window:
+      // clients re-requesting the same preview every few minutes was a
+      // steady egress leak against the storage org quota.
+      const signedUrl = await createSignedMediaUrl(
+        storagePath,
+        variant === "thumbnail" ? 86_400 : 3600,
+      );
+      res.setHeader(
+        "Cache-Control",
+        `private, max-age=${signedMediaCacheMaxAgeSeconds(variant)}`,
+      );
       res.setHeader("Location", signedUrl);
       res.status(302).end();
       return;
@@ -216,7 +233,10 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
     const fileStat = await stat(resolvedPath);
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Length", String(fileStat.size));
-    res.setHeader("Cache-Control", "private, max-age=300");
+    res.setHeader(
+      "Cache-Control",
+      `private, max-age=${signedMediaCacheMaxAgeSeconds(variant)}`,
+    );
     await pipeline(createReadStream(resolvedPath), res);
   } catch (error) {
     if (

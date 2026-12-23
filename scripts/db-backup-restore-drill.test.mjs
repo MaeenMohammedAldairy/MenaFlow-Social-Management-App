@@ -63,6 +63,7 @@ function normalizeTarget(raw) {
     return {
       host: url.hostname || "localhost",
       port: Number(url.port || 5432),
+      password: decodeURIComponent(url.password) || undefined,
       user: decodeURIComponent(url.username || "postgres") || "postgres",
     };
   }
@@ -98,6 +99,7 @@ async function connect(target, database) {
     host: target.host,
     port: target.port,
     user: target.user,
+    password: target.password,
     database,
   });
   await client.connect();
@@ -138,6 +140,11 @@ function runScript(args, env) {
 }
 
 test("backup → verify → restore round trip preserves schema and content", async (t) => {
+  function skipOrFail(reason) {
+    if (process.env.MENAFLOW_REQUIRE_BACKUP_DRILL === "true")
+      assert.fail(reason);
+    t.skip(reason);
+  }
   const pgDump = resolveTool("PG_DUMP");
   const pgRestore = resolveTool("PG_RESTORE");
   const psql = resolveTool("PSQL");
@@ -147,7 +154,7 @@ test("backup → verify → restore round trip preserves schema and content", as
     !psql && "psql",
   ].filter(Boolean);
   if (missing.length > 0) {
-    t.skip(
+    skipOrFail(
       `PostgreSQL client tools missing: ${missing.join(", ")} (set PG_DUMP/PG_RESTORE/PSQL)`,
     );
     return;
@@ -157,11 +164,11 @@ test("backup → verify → restore round trip preserves schema and content", as
   try {
     target = normalizeTarget(resolvePgTestTarget());
   } catch (error) {
-    t.skip(`no PostgreSQL test target: ${error.message}`);
+    skipOrFail(`no PostgreSQL test target: ${error.message}`);
     return;
   }
   if (!target) {
-    t.skip(
+    skipOrFail(
       "no PostgreSQL test target (set MENAFLOW_TEST_DATABASE_URL or MENAFLOW_TEST_PG_SOCKET)",
     );
     return;
@@ -172,6 +179,7 @@ test("backup → verify → restore round trip preserves schema and content", as
   const targetDb = `menaflow_drill_dst_${suffix}`;
   const backupDir = mkdtempSync(path.join(tmpdir(), "menaflow-backup-drill-"));
   const toolEnv = {
+    ...(target.password ? { PGPASSWORD: target.password } : {}),
     PG_DUMP: pgDump,
     PG_RESTORE: pgRestore,
     PSQL: psql,
@@ -186,10 +194,10 @@ test("backup → verify → restore round trip preserves schema and content", as
   try {
     admin = await connect(target, "postgres");
   } catch (error) {
-    t.skip(
+    rmSync(backupDir, { recursive: true, force: true });
+    skipOrFail(
       `cannot reach PostgreSQL at ${target.host}:${target.port}: ${error.message}`,
     );
-    rmSync(backupDir, { recursive: true, force: true });
     return;
   }
 

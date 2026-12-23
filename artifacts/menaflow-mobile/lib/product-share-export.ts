@@ -27,6 +27,9 @@ export type ExportableOrder = {
   customerPhone: string | null;
   status: string;
   deliveryStatus?: string;
+  deliveryFee?: string;
+  collectionStatus?: string;
+  collectedAmount?: string;
   total: string;
   currency: string;
   createdAt: string;
@@ -47,6 +50,12 @@ const ORDER_STATUS_LABELS: Record<string, string> = {
   cancelled: "ملغى",
 };
 
+const COLLECTION_STATUS_LABELS: Record<string, string> = {
+  not_collected: "غير محصّل",
+  collected: "تم التحصيل",
+  remitted: "تم التوريد",
+};
+
 const DELIVERY_STATUS_LABELS: Record<string, string> = {
   pending: "قيد الانتظار",
   ready: "جاهز للشحن",
@@ -64,7 +73,7 @@ const DELIVERY_STATUS_LABELS: Record<string, string> = {
 export function escapeCsvCell(raw: string | number | null | undefined): string {
   if (raw === null || raw === undefined) return "";
   let value = String(raw).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  if (/^[=+\-@\t]/.test(value)) {
+  if (/^(?:[\t\n]|\s*[=+\-@])/.test(value)) {
     value = `'${value}`;
   }
   if (/[",\n]/.test(value)) {
@@ -116,25 +125,68 @@ export function buildOrdersCsv(orders: ExportableOrder[]): string {
     "الهاتف",
     "الحالة",
     "حالة التوصيل",
-    "الإجمالي",
+    "إجمالي المنتجات",
     "العملة",
     "التاريخ",
+    "رسوم التوصيل",
+    "حالة التحصيل",
+    "المبلغ المحصّل",
   ];
-  const rows = orders.map((order) =>
-    [
-      order.orderNumber,
-      order.customerName,
-      order.customerPhone ?? "",
-      ORDER_STATUS_LABELS[order.status] ?? order.status,
-      order.deliveryStatus
-        ? (DELIVERY_STATUS_LABELS[order.deliveryStatus] ?? order.deliveryStatus)
-        : "",
-      order.total,
-      order.currency,
-      order.createdAt,
-    ]
-      .map(escapeCsvCell)
-      .join(","),
-  );
-  return `\uFEFF${[headers.map(escapeCsvCell).join(","), ...rows].join("\n")}`;
+  return `\uFEFF${[headers.map(escapeCsvCell).join(","), ...orders.map(orderCsvRow)].join("\n")}`;
+}
+
+function orderCsvRow(order: ExportableOrder) {
+  return [
+    order.orderNumber,
+    order.customerName,
+    order.customerPhone ?? "",
+    ORDER_STATUS_LABELS[order.status] ?? order.status,
+    order.deliveryStatus
+      ? (DELIVERY_STATUS_LABELS[order.deliveryStatus] ?? order.deliveryStatus)
+      : "",
+    order.total,
+    order.currency,
+    order.createdAt,
+    order.deliveryFee,
+    order.collectionStatus
+      ? (COLLECTION_STATUS_LABELS[order.collectionStatus] ??
+        order.collectionStatus)
+      : "",
+    order.collectedAmount,
+  ]
+    .map(escapeCsvCell)
+    .join(",");
+}
+
+// Retain CSV lines, not every page's order items and event histories.
+export async function collectOrdersCsv(
+  load: (cursor?: string) => Promise<{
+    orders: (ExportableOrder & { id: string })[];
+    nextCursor: string | null;
+  }>,
+  signal: AbortSignal,
+  progress: (count: number) => void,
+) {
+  const lines = [buildOrdersCsv([])];
+  const seen = new Set<string>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  while (!signal.aborted) {
+    const page = await load(cursor);
+    if (signal.aborted) break;
+    for (const order of page.orders) {
+      if (seen.has(order.id)) continue;
+      if (seen.size >= 5000) throw new Error("ORDER_EXPORT_LIMIT");
+      seen.add(order.id);
+      lines.push(orderCsvRow(order));
+    }
+    progress(seen.size);
+    if (!page.nextCursor) return { csv: lines.join("\n"), count: seen.size };
+    if (cursors.has(page.nextCursor) || !page.orders.length)
+      throw new Error("ORDER_EXPORT_CURSOR");
+    if (cursors.size >= 199) throw new Error("ORDER_EXPORT_LIMIT");
+    cursor = page.nextCursor;
+    cursors.add(cursor);
+  }
+  return null;
 }

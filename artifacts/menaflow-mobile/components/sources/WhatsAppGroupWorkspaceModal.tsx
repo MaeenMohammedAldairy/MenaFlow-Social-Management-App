@@ -67,6 +67,8 @@ import {
   undirectedMessagePairKey,
   LINK_REVIEW_UNDO_WINDOW_MS,
   describeLinkSuccess,
+  bundleOverrideCodeFromError,
+  bundleOverrideErrorMessageAr,
   type LinkAutomationMode,
 } from "@/lib/whatsapp-link-review-copy";
 import {
@@ -327,6 +329,8 @@ export function WhatsAppGroupWorkspaceModal({
   const [bundleMemberPendingKey, setBundleMemberPendingKey] = useState<
     string | null
   >(null);
+  // Last save refusal's sentence, shown inside the bundle editor.
+  const [bundleMemberError, setBundleMemberError] = useState<string | null>(null);
   const [localNotice, setLocalNotice] =
     useState<GroupMessagesInlineNotice | null>(null);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
@@ -878,6 +882,7 @@ export function WhatsAppGroupWorkspaceModal({
       if (bundleMemberPendingKey || !messageIds.length) return false;
       const key = `${bundleId}:${messageIds[0]}`;
       setBundleMemberPendingKey(key);
+      setBundleMemberError(null);
       try {
         await updateWhatsAppBundleMembers(bundleId, {
           ...(choice?.moveToBundleId ? {moveToBundleId:choice.moveToBundleId} : {}),
@@ -918,12 +923,14 @@ export function WhatsAppGroupWorkspaceModal({
         return true;
       } catch (err) {
         haptic("warning");
-        // Detach errors stay in the editor, where the selection can be retried.
+        // Name the exact refusal rule via the server's stable code; unknown
+        // codes fall back to the server's message, then generic copy.
+        const message =
+          bundleOverrideErrorMessageAr(bundleOverrideCodeFromError(err)) ??
+          formatUserErrorMessage(err, included ? "تعذرت إعادة تضمين الرسالة." : "تعذّر حفظ تغيير الحزمة.");
+        setBundleMemberError(message);
         if (included) {
-          showToast(
-            "error",
-            formatUserErrorMessage(err, "تعذرت إعادة تضمين الرسالة."),
-          );
+          showToast("error", message);
         }
         return false;
       } finally {
@@ -3442,6 +3449,7 @@ export function WhatsAppGroupWorkspaceModal({
                   <WhatsAppBundleEditor
                     key={editId}
                     group={editing}
+                    saveErrorMessage={bundleMemberError}
                     onOpenMedia={openMultiLightbox}
                     busy={Boolean(bundleMemberPendingKey)}
                     onCancel={() => setTools(null)}

@@ -64,6 +64,28 @@ test("confidence drops when several prices or a country-derived currency conflic
   assert.ok(conflicted < base);
 });
 
+test("overall confidence renormalizes over present fields: missing availability does not cap a fully evidenced card", () => {
+  const { availability: _omitted, ...withoutAvailability } = data;
+  const score = computeExtractionConfidence({
+    data: withoutAvailability,
+    evidence,
+    senderRole: "merchant",
+  });
+  // Every present field is evidenced, so the normalized base is 1.0 (+0.05
+  // merchant bonus, clamped). The old absolute sum stopped at 0.85 here.
+  assert.ok(score >= 0.95, `expected >=0.95, got ${score}`);
+});
+
+test("overall confidence stays low when nothing is present, penalties included", () => {
+  const score = computeExtractionConfidence({
+    data: {},
+    evidence: {},
+    senderRole: "unknown",
+    vision: true,
+  });
+  assert.ok(score <= 0.05, `expected <=0.05, got ${score}`);
+});
+
 test("sender role comes from fromMe or a known merchant sender", () => {
   assert.equal(classifySenderRole({ fromMe: true }), "merchant");
   assert.equal(

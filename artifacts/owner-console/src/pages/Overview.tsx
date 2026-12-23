@@ -44,7 +44,7 @@ export function Overview({ token }: { token: string }) {
         <Stat
           label="توليدات الذكاء الاصطناعي (الفترة)"
           value={formatNumber(data.usage.aiGenerations)}
-          hint={`الفترة ${data.period}`}
+          hint="مجموع فترات الاستخدام الحالية لكل مساحة"
         />
         <Stat
           label="الردود الآلية المتعثرة (24 ساعة)"
@@ -61,7 +61,7 @@ export function Overview({ token }: { token: string }) {
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card title="توزيع الخطط" hint="من جدول الاشتراكات">
+        <Card title="توزيع الخطط" hint="حسب حدود الاستخدام السارية، بما فيها التجارب">
           <BarList
             items={data.workspaces.byPlan.map((row) => ({
               label: formatPlan(row.planId),

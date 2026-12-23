@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildOrdersCsv,
+  collectOrdersCsv,
   buildProductsCsv,
   escapeCsvCell,
   formatProductShareText,
@@ -77,5 +78,106 @@ test("builds UTF-8 BOM CSV for products and orders", () => {
   assert.match(
     ordersCsv,
     /MF-20261201-ABC,أحمد,'\+967777123456,مؤكد,في الطريق,15000\.00,YER/,
+  );
+});
+
+test("order export keeps merchandise, delivery and actual collections separate per currency", () => {
+  const order = {
+    orderNumber: "1",
+    customerName: "أحمد",
+    customerPhone: null,
+    status: "completed",
+    deliveryStatus: "delivered",
+    total: "100.50",
+    currency: "SAR",
+    createdAt: "2026-12-01",
+    deliveryFee: "5.00",
+    collectionStatus: "remitted",
+    collectedAmount: "105.50",
+  };
+  const [header, paid, returned] = buildOrdersCsv([
+    order,
+    {
+      ...order,
+      orderNumber: "2",
+      currency: "YER",
+      status: "cancelled",
+      deliveryStatus: "returned",
+      collectionStatus: "not_collected",
+      collectedAmount: "0.00",
+    },
+  ]).split("\n");
+  assert.match(header, /رسوم التوصيل,حالة التحصيل,المبلغ المحصّل$/);
+  assert.match(paid, /100\.50,SAR,2026-12-01,5\.00,تم التوريد,105\.50$/);
+  assert.match(
+    returned,
+    /ملغى,مرتجع,100\.50,YER,2026-12-01,5\.00,غير محصّل,0\.00$/,
+  );
+  assert.equal(escapeCsvCell("  =1+2"), "'  =1+2");
+  assert.equal(escapeCsvCell("\r=1+2"), `"'\n=1+2"`);
+});
+
+const exportRow = (id) => ({
+  id,
+  orderNumber: id,
+  customerName: "سارة",
+  customerPhone: null,
+  status: "draft",
+  total: "10",
+  currency: "SAR",
+  createdAt: "2026-12-01",
+});
+
+test("order export follows cursors and emits one header and one row per ID", async () => {
+  const progress = [];
+  const result = await collectOrdersCsv(
+    async (cursor) => {
+      if (!cursor) return { orders: [exportRow("a")], nextCursor: "next" };
+      assert.equal(cursor, "next");
+      return { orders: [exportRow("a"), exportRow("b")], nextCursor: null };
+    },
+    new AbortController().signal,
+    (n) => progress.push(n),
+  );
+  assert.deepEqual(progress, [1, 2]);
+  assert.deepEqual(result, {
+    count: 2,
+    csv: buildOrdersCsv([exportRow("a"), exportRow("b")]),
+  });
+});
+
+test("cancellation during a page discards results before progress or delivery", async () => {
+  const controller = new AbortController();
+  const result = await collectOrdersCsv(
+    async () => {
+      controller.abort();
+      return { orders: [exportRow("a")], nextCursor: "next" };
+    },
+    controller.signal,
+    () => assert.fail("late progress"),
+  );
+  assert.equal(result, null);
+});
+
+test("a broken cursor, page failure or oversized export never returns a partial file", async () => {
+  const run = (load) =>
+    collectOrdersCsv(load, new AbortController().signal, () => {});
+  await assert.rejects(
+    run(async () => ({ orders: [exportRow("a")], nextCursor: "repeat" })),
+    /ORDER_EXPORT_CURSOR/,
+  );
+  await assert.rejects(
+    run(async (cursor) => {
+      if (cursor) throw new Error("offline");
+      return { orders: [exportRow("a")], nextCursor: "next" };
+    }),
+    /offline/,
+  );
+  await assert.rejects(
+    run(async () => ({
+      orders: Array.from({ length: 5001 }, (_, i) => exportRow(String(i))),
+      nextCursor: null,
+    })),
+    /ORDER_EXPORT_LIMIT/,
   );
 });

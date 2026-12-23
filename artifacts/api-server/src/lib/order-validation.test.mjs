@@ -211,3 +211,35 @@ test("parseDeliveryUpdate normalizes Arabic-Indic digits and thousands separator
   );
   assert.equal(parseDeliveryUpdate({ deliveryFee: "١٢٫٣٤٥" }), null);
 });
+
+test("collection and delivery reject malformed grouping rather than multiplying the amount", () => {
+  for (const amount of ["1234,567", "١٢٣٤٬٥٦٧", "12,34,567", "1.2,345"]) {
+    assert.equal(parseDeliveryUpdate({ collectedAmount: amount }), null);
+    assert.equal(parseDeliveryUpdate({ deliveryFee: amount }), null);
+  }
+  assert.deepEqual(parseDeliveryUpdate({ collectedAmount: "١٬٢٣٤٬٥٦٧٫٨٠" }), {
+    collectedAmount: "1234567.80",
+  });
+});
+
+test("price preconditions must contain both a valid amount and a currency", () => {
+  const parse = (expectedPrice) =>
+    parseCreateOrderInput({
+      clientRequestId: "123e4567-e89b-12d3-a456-426614174000",
+      customerName: "سارة",
+      items: [{ productId: "product-1", quantity: 2, expectedPrice }],
+    });
+  const quote = { amount: "100.00", currency: "SAR" };
+  assert.deepEqual(parse(quote).items[0].expectedPrice, quote);
+  for (const invalid of [
+    null,
+    {},
+    { amount: "100" },
+    { currency: "SAR" },
+    { ...quote, amount: "-1" },
+    { ...quote, amount: "1.234" },
+    { ...quote, currency: "" },
+  ]) {
+    assert.equal(parse(invalid), null);
+  }
+});

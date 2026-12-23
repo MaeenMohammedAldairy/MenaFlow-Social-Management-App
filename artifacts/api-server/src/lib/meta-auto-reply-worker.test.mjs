@@ -81,16 +81,19 @@ async function loadMetaWorker({
           events.markedJobs.push(values);
         }
         return {
-          where: () => ({
-            returning: async () => {
-              if (!claimedOnce && values.status === "processing") {
-                claimedOnce = true;
-                return [jobRow];
-              }
-              return [{ id: jobRow.id }];
-            },
-            then: (resolve) => resolve(undefined),
-          }),
+          where: (condition) => {
+            events.updates.at(-1).condition = condition;
+            return {
+              returning: async () => {
+                if (!claimedOnce && values.status === "processing") {
+                  claimedOnce = true;
+                  return [jobRow];
+                }
+                return [{ id: jobRow.id }];
+              },
+              then: (resolve) => resolve(undefined),
+            };
+          },
         };
       },
     }),
@@ -155,7 +158,7 @@ async function loadMetaWorker({
     "auto-reply-failure": `export const planAutoReplyFailure = (_e, attempts, max) => ({ kind: attempts >= max ? "fail" : "retry", status: "failed", errorCode: "REPLY_ERROR", nextRunAt: new Date() });`,
     "meta-order-messages": `export const formatMetaOrderDraftReply = () => "draft";`,
     "meta-order-intake": `export const processMetaOrderIntake = async () => ({ matched: false });`,
-    "public-media-url": `export const signedWhatsAppMediaUrl = () => "https://media.example/1.jpg"; export const signedProductMediaUrl = () => "https://media.example/p.jpg";`,
+    "public-media-url": `export const signedWhatsAppMediaUrl = () => "https://media.example/1.jpg"; export const signedProductMediaUrl = () => "https://media.example/p.jpg"; export const signedMediaCacheMaxAgeSeconds=(variant)=>variant==="thumbnail"?21600:300;`,
     "product-utils.ts": `export const workspaceMediaKey = () => "wskey";`,
     "meta-inbox-graph": `
       const __mw = globalThis.__metaWorkerTest;
@@ -298,8 +301,8 @@ test("meta-auto-reply-worker skips stale 24h windows, preserves unknown send sta
     ),
   );
 
-  // 3. Happy path completes reply and marks job "sent"
-  const ok = await loadMetaWorker({
+  // A generation failure before reservation must not unlock a manual reply.
+  const valid = {
     item: {
       id: "inbox-ok",
       workspaceId: "ws-1",
@@ -315,10 +318,42 @@ test("meta-auto-reply-worker skips stale 24h windows, preserves unknown send sta
     },
     connection: baseConnection,
     settings: baseSettings,
+  };
+  const failed = await loadMetaWorker({
+    ...valid,
+    generateReply: async () => {
+      throw new Error("generation failed");
+    },
+    sendReply: async () => assert.fail("unexpected send"),
+  });
+  await failed.mod.processMetaAutoReplyQueue(1);
+  assert.deepEqual(failed.events.released, []);
+  const retry = failed.events.updates.findLast(
+    (entry) => entry.values.status === "queued",
+  );
+  assert.deepEqual(retry.condition, [
+    ["menaMetaAutoReplyJobs.id", "job-1"],
+    ["menaMetaAutoReplyJobs.workspaceId", "ws-1"],
+    ["menaMetaAutoReplyJobs.attempts", 1],
+    ["menaMetaAutoReplyJobs.status", "processing"],
+  ]);
+
+  const ok = await loadMetaWorker({
+    ...valid,
     generateReply: async () => "أهلاً بك!",
     sendReply: async () => ({ message_id: "mid.123" }),
   });
   await ok.mod.processMetaAutoReplyQueue(1);
   assert.equal(ok.events.completed.length, 1);
+  assert.deepEqual(
+    ok.events.updates.findLast((entry) => entry.values.status === "sent")
+      .condition,
+    [
+      ["menaMetaAutoReplyJobs.id", "job-1"],
+      ["menaMetaAutoReplyJobs.workspaceId", "ws-1"],
+      ["menaMetaAutoReplyJobs.attempts", 1],
+      ["menaMetaAutoReplyJobs.status", "sending"],
+    ],
+  );
   assert.ok(ok.events.markedJobs.some((j) => j.status === "sent"));
 });

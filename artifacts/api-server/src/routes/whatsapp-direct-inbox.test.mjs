@@ -40,6 +40,7 @@ async function withDirectInboxRoute(run) {
     updateResults: [],
     sendCalls: [],
     sendOutcome: { ok: true, providerMessageId: "wamid-1" },
+    ownsSession: true,
   };
   const dir = await mkdtemp(path.join(here, ".direct-route-test-"));
   const outfile = path.join(dir, "route.mjs");
@@ -136,6 +137,7 @@ async function withDirectInboxRoute(run) {
       }
       export const signedWhatsAppMediaUrl = (mediaId, _allowLocal, variant) =>
         "https://media.test/" + mediaId + "/" + variant;
+      export const signedMediaCacheMaxAgeSeconds = (variant) => variant === "thumbnail" ? 21600 : 300;
     `,
     "../lib/whatsapp-direct-media.ts": `
       export const serializeWhatsAppDirectAttachment = (media, sign) => ({
@@ -149,6 +151,9 @@ async function withDirectInboxRoute(run) {
         original: sign("original"),
         thumbnail: sign("thumbnail"),
       });
+    `,
+    "../lib/whatsapp-connection-reactivation.ts": `
+      export const mayReactivateWhatsAppConnection = async () => globalThis.__directTest.ownsSession;
     `,
     "../lib/whatsapp-auto-reply": `
       const x = globalThis.__directTest;
@@ -359,6 +364,20 @@ test("a reply needs an existing inbound conversation", async () => {
     });
     assert.equal(res.status, 404);
     assert.match((await res.json()).error, /محادثة واردة/);
+  });
+});
+
+test("a reply is refused when the number's session is no longer this workspace's", async () => {
+  await withDirectInboxRoute(async (base) => {
+    globalThis.__directTest.rows = [inboundRow()];
+    globalThis.__directTest.ownsSession = false;
+    const refused = await post(base, "/direct-messages/reply", {
+      remoteJid: JID,
+      text: "رد",
+      clientRequestId: "abcdefghijklmnop1234",
+    });
+    assert.equal(refused.status, 409);
+    assert.deepEqual(globalThis.__directTest.sendCalls, []);
   });
 });
 

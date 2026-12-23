@@ -68,6 +68,12 @@ export type StoredVisionMediaRow = {
   storagePath: string;
   thumbnailPath?: string | null;
   mediaIndex: number;
+  /**
+   * Content fingerprint of the stored object, when the download pipeline
+   * has computed it. Used to never pay to send the same photo twice in one
+   * analysis (strict plan Phase 3). Absent on legacy rows.
+   */
+  sha256?: string | null;
 };
 
 /**
@@ -84,10 +90,15 @@ export function visionProductExtractionEnabled(
 /** Storage locator for a row, or null when the object cannot be read back. */
 export function visionMediaStorageLocator(
   row: StoredVisionMediaRow,
-): { provider: "supabase" | "local"; locator: string } | null {
-  if (row.storageProvider === "supabase") {
+): { provider: "supabase" | "r2" | "local"; locator: string } | null {
+  if (row.storageProvider === "supabase" || row.storageProvider === "r2") {
     const key = row.storageKey?.trim();
-    return key ? { provider: "supabase", locator: key } : null;
+    return key
+      ? {
+          provider: row.storageProvider === "r2" ? "r2" : "supabase",
+          locator: key,
+        }
+      : null;
   }
   if (row.storageProvider === "local") {
     const localPath = row.storagePath?.trim();
@@ -101,11 +112,14 @@ export function visionMediaStorageLocator(
 /** Storage locator for a stored thumbnail object, or null when unavailable. */
 export function visionThumbnailStorageLocator(
   row: StoredVisionMediaRow,
-): { provider: "supabase" | "local"; locator: string } | null {
+): { provider: "supabase" | "r2" | "local"; locator: string } | null {
   const thumbnailPath = row.thumbnailPath?.trim() ?? "";
   if (!thumbnailPath) return null;
-  if (row.storageProvider === "supabase") {
-    return { provider: "supabase", locator: thumbnailPath };
+  if (row.storageProvider === "supabase" || row.storageProvider === "r2") {
+    return {
+      provider: row.storageProvider === "r2" ? "r2" : "supabase",
+      locator: thumbnailPath,
+    };
   }
   if (row.storageProvider === "local" && path.isAbsolute(thumbnailPath)) {
     return { provider: "local", locator: thumbnailPath };
@@ -163,7 +177,7 @@ export function selectVisionMediaEntries(
 export function selectVisionMedia(
   rows: readonly StoredVisionMediaRow[],
 ): StoredVisionMediaRow[] {
-  return rows
+  const sorted = rows
     .filter((row) => row.downloadStatus === "stored")
     .filter((row) => row.mediaType === "image")
     .filter((row) => visionMediaStorageLocator(row) !== null)
@@ -172,9 +186,86 @@ export function selectVisionMedia(
         row.sizeBytes === null ||
         (row.sizeBytes > 0 && row.sizeBytes <= MAX_VISION_SOURCE_BYTES),
     )
-    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id))
+    .sort((a, b) => a.mediaIndex - b.mediaIndex || a.id.localeCompare(b.id));
+  // Never pay twice for the same photo in one analysis: a re-posted album
+  // (or one album listing the same image twice) would otherwise send
+  // byte-identical images under different source labels. Rows without a
+  // fingerprint cannot be proven identical, so they are always kept.
+  const seenSha256 = new Set<string>();
+  return sorted
+    .filter((row) => {
+      const sha = row.sha256?.trim().toLowerCase();
+      if (!sha) return true;
+      if (seenSha256.has(sha)) return false;
+      seenSha256.add(sha);
+      return true;
+    })
     .slice(0, MAX_VISION_IMAGES);
 }
+
+/**
+ * The coarse subsystem behind one failed vision read, safe to store on a job
+ * record. Raw transport errors carry status codes, socket text and driver
+ * phrasing nobody should have to parse at 3 a.m.; what operations need is
+ * which layer failed — configuration, the storage gateway, the network to
+ * it, or preparing the bytes once they arrived.
+ */
+export function visionReadFailureKind(
+  reason: string | null | undefined,
+): string {
+  const text = (reason ?? "").trim();
+  if (
+    text.includes("SUPABASE_STORAGE_CONFIGURATION") ||
+    text.includes("R2_STORAGE_CONFIGURATION")
+  )
+    return "CONFIGURATION";
+  const http = /(?:SUPABASE|R2)_STORAGE_READ_HTTP_(\d{3})/.exec(text);
+  if (http) return `READ_HTTP_${http[1]}`;
+  if (text === "PRODUCT_VISION_MEDIA_UNAVAILABLE") return "UNAVAILABLE";
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|aborted/i.test(text)) {
+    return "NETWORK";
+  }
+  if (
+    text.startsWith("AI_IMAGE_") ||
+    text === "MEDIA_OBJECT_TOO_LARGE" ||
+    /sharp|unsupported image|input file/i.test(text)
+  ) {
+    return "PREPARE";
+  }
+  return "UNKNOWN";
+}
+
+export type VisionReadFailure = {
+  kind: string;
+  /** The first failure's own message, bounded — evidence, not a log line. */
+  reason: string;
+};
+
+/**
+ * Stored photos existed, were selected, and *every* read failed.
+ *
+ * That state must never be filed as «nothing readable»: the photos are in
+ * storage and the failure is ours (storage gateway, network, preparation),
+ * so the job retries instead of completing silently — a photo-only group
+ * used to end as NEEDS_TEXT with no suggestion and no trace that its photos
+ * were ever seen. Partial failure (some images read) is not this: the
+ * suggestion already reports the unread count.
+ */
+export function totalVisionReadFailure(input: {
+  stored: number;
+  used: number;
+  readFailures: number;
+  firstReadFailureReason?: string | null;
+}): VisionReadFailure | null {
+  if (input.stored <= 0 || input.used > 0 || input.readFailures <= 0) {
+    return null;
+  }
+  const reason = (input.firstReadFailureReason ?? "").slice(0, 160);
+  return { kind: visionReadFailureKind(reason), reason };
+}
+
+/** The extraction event recorded when stored photos could not be read at all. */
+export const VISION_READ_FAILED_EVENT = "EXTRACTION_VISION_READ_FAILED";
 
 /**
  * Reads one selected object. `readStoredObject` is injected by the caller
@@ -184,7 +275,7 @@ export function selectVisionMedia(
 export async function readStoredVisionMedia(
   row: StoredVisionMediaRow,
   readStoredObject: (locator: {
-    provider: "supabase" | "local";
+    provider: "supabase" | "r2" | "local";
     locator: string;
   }) => Promise<Buffer>,
 ): Promise<Buffer> {
@@ -193,20 +284,37 @@ export async function readStoredVisionMedia(
   return readStoredObject(locator);
 }
 
-/** Reads the object backing one selected image or video-thumbnail entry. */
-export async function readStoredVisionMediaEntry(
+// Limit original buffers across albums, not just within each album. Acquire
+// before storage I/O and hand the slot directly to the oldest waiter.
+let availablePreparations = 4;
+const waitingPreparations: Array<() => void> = [];
+
+export async function prepareStoredVisionEntry(
   entry: SelectedVisionMediaEntry,
   readStoredObject: (locator: {
-    provider: "supabase" | "local";
+    provider: "supabase" | "r2" | "local";
     locator: string;
   }) => Promise<Buffer>,
-): Promise<Buffer> {
+): Promise<AiImage> {
   const locator =
     entry.kind === "video_thumbnail"
       ? visionThumbnailStorageLocator(entry.row)
       : visionMediaStorageLocator(entry.row);
   if (!locator) throw new Error("PRODUCT_VISION_MEDIA_UNAVAILABLE");
-  return readStoredObject(locator);
+  if (availablePreparations > 0) availablePreparations--;
+  else await new Promise<void>((resolve) => { waitingPreparations.push(resolve); });
+  try {
+    const buffer = await readStoredObject(locator);
+    if (buffer.length > MAX_VISION_SOURCE_BYTES) throw new Error("AI_IMAGE_TOO_LARGE");
+    return await prepareVisionImage(
+      buffer,
+      entry.kind === "video_thumbnail" ? "image/webp" : entry.row.mimeType,
+    );
+  } finally {
+    const next = waitingPreparations.shift();
+    if (next) next();
+    else availablePreparations++;
+  }
 }
 
 /**

@@ -518,6 +518,22 @@ export function WhatsAppMessageGroupCard({
     formatArabicRelativeTime(group.messageTimestamp) ??
     formatArabicDateTime(group.messageTimestamp) ??
     "";
+  // Re-post badge (strict plan Phase 4): one card stands for every
+  // occurrence of this content; the label says how often it was posted and
+  // when last. Source-message-groups folds the duplicates in.
+  const lastRepostTimestamp = group.occurrences
+    .map((occurrence) => occurrence.messageTimestamp)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+  const lastRepostLabel = lastRepostTimestamp
+    ? (formatArabicRelativeTime(lastRepostTimestamp) ??
+      formatArabicDateTime(lastRepostTimestamp))
+    : null;
+  const occurrenceLabel =
+    group.occurrenceCount > 1
+      ? `${group.occurrenceCount === 2 ? "نُشر هذا العرض مرتين" : `نُشر هذا العرض ${formatArabicNumber(group.occurrenceCount)} مرات`}${lastRepostLabel ? ` · آخر نشر ${lastRepostLabel}` : ""}`
+      : null;
   const senderBadgeLabel =
     group.senderRole === "merchant"
       ? "من رقمي"
@@ -893,6 +909,11 @@ export function WhatsAppMessageGroupCard({
       {skippedVideos ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>مزامنة الفيديو معطّلة في إعدادات الاتصال.</Text> : null}
       {unsupportedMediaLabel ? <Text style={[styles.savedAssociationPreview,{color:colors.mutedForeground}]}>{unsupportedMediaLabel}</Text> : null}
       {correction ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>تعديل سعر محتمل · راجع المنتج السابق قبل إنشاء منتج جديد.</Text> : null}
+      {occurrenceLabel ? (
+        <Text style={[styles.savedAssociationPreview, { color: colors.mutedForeground }]}>
+          {occurrenceLabel}
+        </Text>
+      ) : null}
       {/* Layer 2: Adaptive Visual Media Grid (Photos + Videos) */}
 
       {visualMedia.length === 1 ? (
@@ -2190,6 +2211,7 @@ function useBundleMembers(group: DisplayedWhatsAppMessageGroup) {
 export function WhatsAppBundleEditor({
   group,
   destinations,
+  saveErrorMessage,
   onOpenMedia,
   onSave,
   busy,
@@ -2197,6 +2219,8 @@ export function WhatsAppBundleEditor({
 }: {
   group: DisplayedWhatsAppMessageGroup;
   onOpenMedia: NonNullable<Props["onOpenMedia"]>;
+  /** The last save refusal's sentence from the server, shown in the footer. */
+  saveErrorMessage?: string | null;
   destinations: { id: string; label: string }[];
   onSave: (
     ids: string[],
@@ -2235,9 +2259,26 @@ export function WhatsAppBundleEditor({
     (sum, m) => sum + m.files.length,
     0,
   );
+  // The server refuses to move a message that carries text or a caption —
+  // the whole save fails, not just that message. Catch it here, before the
+  // round trip, and say so in the footer instead of letting the merchant
+  // learn it from a generic failure after pressing save.
+  const textCarryingIds = useMemo(
+    () =>
+      new Set(
+        group.messages
+          .filter((m) => m.textBody?.trim() || m.caption?.trim())
+          .map((m) => m.id),
+      ),
+    [group.messages],
+  );
+  const moveBlockedByText =
+    Boolean(target) &&
+    detachedMembers.some((m) => textCarryingIds.has(m.messageId));
 
   const disabled =
     busy ||
+    moveBlockedByText ||
     (!detachedCount && !selected) ||
     Boolean(target && !destinations.some((d) => d.id === target));
   const label = selected?.returnTo
@@ -2393,7 +2434,7 @@ export function WhatsAppBundleEditor({
                   {message?.movedFromBundleId
                     ? "منقولة"
                     : detach
-                      ? target
+                      ? target && !messageText
                         ? "ستنقل"
                         : "ستُفصل"
                       : "تحديد"}
@@ -2528,18 +2569,26 @@ export function WhatsAppBundleEditor({
           accessibilityLiveRegion="polite"
           style={[
             styles.hintText,
-            { color: failed ? colors.destructive : colors.foreground },
+            {
+              color:
+                failed || moveBlockedByText
+                  ? colors.destructive
+                  : colors.foreground,
+            },
           ]}
         >
-          {failed
-            ? "تعذّر الحفظ. تحقّق من المورّد ومن بقاء رسالتين في الحزمة عند النقل."
-            : selected
-              ? label
-              : target
-                ? `سيُنقل ${detachedCount} من المرفقات`
-                : detachedCount
-                  ? `سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات${excluded.length >= 50 ? " (الحد الأقصى)" : ""}`
-                  : "لم تُحدّد تغييرات"}
+          {moveBlockedByText
+            ? "الرسائل النصية أو المعلّقة لا تُنقل. أزل تحديدها أو اختر «فصل فقط»."
+            : failed
+              ? (saveErrorMessage ??
+                "تعذّر الحفظ. تحقّق من المورّد ومن بقاء رسالتين في الحزمة عند النقل.")
+              : selected
+                ? label
+                : target
+                  ? `سيُنقل ${detachedCount} من المرفقات`
+                  : detachedCount
+                    ? `سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات${excluded.length >= 50 ? " (الحد الأقصى)" : ""}`
+                    : "لم تُحدّد تغييرات"}
         </Text>
         <View style={styles.editorActions}>
           <Pressable

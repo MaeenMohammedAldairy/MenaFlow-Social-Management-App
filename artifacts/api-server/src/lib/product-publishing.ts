@@ -283,7 +283,7 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
       [job.channel],
       async (channel, result) => {
         latestResults = { ...latestResults, [channel]: result };
-        await db
+        const [saved] = await db
           .update(posts)
           .set({ publishResults: latestResults, updatedAt: new Date() })
           .where(
@@ -292,7 +292,10 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
               eq(posts.workspaceId, job.workspaceId),
               publicationJobFence(job),
             ),
-          );
+          )
+          .returning({ id: posts.id });
+        // The engine awaits this marker before sending anything to Meta.
+        if (!saved) throw new Error("PRODUCT_PUBLICATION_CLAIM_LOST");
       },
       job.workspaceId,
       false,
@@ -645,37 +648,37 @@ export async function processProductPublicationQueue(): Promise<number> {
       await runPublicationHousekeeping(nowMs);
     }
 
-    const jobs = await db.transaction(async (transaction) => {
-      const queued = await transaction
-        .select()
-        .from(productPublicationJobs)
-        .where(
-          and(
-            eq(productPublicationJobs.status, "queued"),
-            lte(productPublicationJobs.nextRunAt, new Date()),
-          ),
-        )
-        .orderBy(asc(productPublicationJobs.createdAt))
-        .limit(2)
-        .for("update", { skipLocked: true });
-      if (queued.length === 0) return [];
-      return transaction
-        .update(productPublicationJobs)
-        .set({
-          status: "processing",
-          attempts: sql`${productPublicationJobs.attempts} + 1`,
-          startedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(
-          inArray(
-            productPublicationJobs.id,
-            queued.map((job) => job.id),
-          ),
-        )
-        .returning();
-    });
-    for (const job of jobs) {
+    // Claim just before execution: a slow first publish must not consume
+    // the next job's recovery window or strand it if this process exits.
+    let processed = 0;
+    while (processed < 2) {
+      const [job] = await db.transaction(async (transaction) => {
+        const [queued] = await transaction
+          .select({ id: productPublicationJobs.id })
+          .from(productPublicationJobs)
+          .where(
+            and(
+              eq(productPublicationJobs.status, "queued"),
+              lte(productPublicationJobs.nextRunAt, new Date(nowMs)),
+            ),
+          )
+          .orderBy(asc(productPublicationJobs.createdAt), asc(productPublicationJobs.id))
+          .limit(1)
+          .for("update", { skipLocked: true });
+        if (!queued) return [];
+        return transaction
+          .update(productPublicationJobs)
+          .set({
+            status: "processing",
+            attempts: sql`${productPublicationJobs.attempts} + 1`,
+            startedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(productPublicationJobs.id, queued.id))
+          .returning();
+      });
+      if (!job) break;
+      processed++;
       try {
         await processPublicationJob(job);
       } catch (error) {
@@ -725,7 +728,7 @@ export async function processProductPublicationQueue(): Promise<number> {
         );
       }
     }
-    return jobs.length;
+    return processed;
   } finally {
     publicationQueueRunning = false;
   }

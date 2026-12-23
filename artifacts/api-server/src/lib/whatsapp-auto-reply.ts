@@ -1,6 +1,5 @@
 import { evolutionRequest } from "./whatsapp-evolution.ts";
 import {
-  callMeteredAiProvider,
   textAiProviderOptions,
 } from "./metered-ai-provider.ts";
 import {
@@ -10,9 +9,9 @@ import {
 import {
   extractTrustedInstructionNumbers,
   safeUngroundedAutoReplyText,
-  verifyAutoReplyFacts,
 } from "./auto-reply-verification.ts";
 import {
+  checkedAutoReply,
   autoReplySelfCorrectionEnabled,
   buildAutoReplyCorrectionPrompt,
   type AutoReplyCorrectionCaller,
@@ -148,15 +147,6 @@ export async function generateWhatsAppAutoReplyDecision(
     maxTokens: 1024,
     timeoutMs: 20_000,
   };
-  const result = options?.aiProvider
-    ? await options.aiProvider(replyOptions)
-    : await callMeteredAiProvider(workspaceId, replyOptions, undefined, { purpose: "auto_reply" });
-  // Incomplete-response guard (finish_reason handled inside callAiProvider for OpenAI;
-  // for Gemini MAX_TOKENS is already thrown — no extra check needed here).
-  const reply = finalizeWhatsAppAutoReplyText(result.content);
-  if (!reply) {
-    throw new Error("WHATSAPP_AUTO_REPLY_INVALID_RESPONSE");
-  }
   const factCheckInput = {
     matchingProduct,
     catalogSummary: catalogProducts,
@@ -166,7 +156,11 @@ export async function generateWhatsAppAutoReplyDecision(
       settings.instructions,
     ),
   };
-  const verification = verifyAutoReplyFacts({ reply, ...factCheckInput });
+  const { text: reply, verification } = await checkedAutoReply(
+    workspaceId, replyOptions, options?.aiProvider, factCheckInput,
+    finalizeWhatsAppAutoReplyText,
+  );
+  if (!reply) throw new Error("WHATSAPP_AUTO_REPLY_INVALID_RESPONSE");
   if (verification.ok) {
     return { text: reply, decision: "grounded" };
   }
@@ -194,10 +188,14 @@ export async function generateWhatsAppAutoReplyDecision(
   let corrected: string | null = null;
   try {
     if (correctionOptions) {
-      const correction = options?.correctionProvider
-        ? await options.correctionProvider(correctionOptions)
-        : await callMeteredAiProvider(workspaceId, correctionOptions, undefined, { purpose: "auto_reply" });
-      corrected = finalizeWhatsAppAutoReplyText(correction.content);
+      const candidate = await checkedAutoReply(
+        workspaceId, correctionOptions, options?.correctionProvider, factCheckInput,
+        finalizeWhatsAppAutoReplyText,
+      );
+      corrected = candidate.text;
+      if (corrected && candidate.verification.ok) {
+        return { text: corrected, decision: "corrected", code: verification.code };
+      }
     }
   } catch (error) {
     logger.warn(
@@ -208,9 +206,6 @@ export async function generateWhatsAppAutoReplyDecision(
       },
       "WhatsApp automatic reply self-correction pass failed",
     );
-  }
-  if (corrected && verifyAutoReplyFacts({ reply: corrected, ...factCheckInput }).ok) {
-    return { text: corrected, decision: "corrected", code: verification.code };
   }
   logger.warn(
     { workspaceId, code: verification.code },

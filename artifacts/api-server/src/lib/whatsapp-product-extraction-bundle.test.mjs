@@ -307,13 +307,25 @@ mock.module("./whatsapp-media-reset.ts", {
 });
 mock.module("./product-vision-extraction.ts", {
   namedExports: {
-    visionProductExtractionEnabled: () => false,
+    visionProductExtractionEnabled: () => {
+      globalThis.__onVisionCheck?.();
+      return false;
+    },
     extractProductCandidatesFromImages: async () => null,
     prepareVisionImage: async () => null,
     readStoredVisionMedia: async () => null,
-    readStoredVisionMediaEntry: async () => null,
+    MAX_VISION_SOURCE_BYTES: 12 * 1024 * 1024,
+    prepareStoredVisionEntry: async () => null,
     selectVisionMedia: () => [],
     selectVisionMediaEntries: () => [],
+    VISION_READ_FAILED_EVENT: "EXTRACTION_VISION_READ_FAILED",
+    totalVisionReadFailure: (input) =>
+      input.stored > 0 && input.used === 0 && input.readFailures > 0
+        ? {
+            kind: "UNKNOWN",
+            reason: String(input.firstReadFailureReason ?? "").slice(0, 160),
+          }
+        : null,
   },
 });
 mock.module("./logger.ts", {
@@ -2716,3 +2728,83 @@ test("not_required media never stalls waiting_media and skipped album video coun
   assert.notEqual(job().status, "waiting_media");
   assert.equal(suggestions()[0].extractedData.album_completion, "unknown");
 });
+
+test("album media wait backs off from 1m to 2m to 5m as the wait ages", async () => {
+  const { resolveProductMediaWaitIntervalMs } =
+    await import("./whatsapp-product-extraction.ts");
+  const minute = 60_000;
+  assert.equal(resolveProductMediaWaitIntervalMs(0), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(minute), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(2 * minute - 1), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(2 * minute), 2 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(5 * minute), 2 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(6 * minute), 5 * minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(60 * minute), 5 * minute);
+  // A job whose clock read wrong still gets the queue-pace interval, never a
+  // negative or infinite wait.
+  assert.equal(resolveProductMediaWaitIntervalMs(-1), minute);
+  assert.equal(resolveProductMediaWaitIntervalMs(Number.NaN), minute);
+});
+
+test("a new generation during media preparation stops the obsolete paid call", async () => {
+  seed();
+  Object.assign(job(), {
+    status: "processing",
+    stage: "received",
+    claimToken: "old",
+    requestGeneration: 1,
+  });
+  let calls = 0;
+  globalThis.__onAlbumExtraction = () => {
+    calls++;
+  };
+  globalThis.__onVisionCheck = () => {
+    if (job().stage === "extraction") job().requestGeneration = 2;
+  };
+  try {
+    await processProductExtractionJob({ ...job() });
+    assert.equal(job().requestGeneration, 2);
+    assert.equal(calls, 0);
+    assert.equal(job().status, "pending");
+    assert.equal(suggestions().length, 0);
+  } finally {
+    delete globalThis.__onVisionCheck;
+    delete globalThis.__onAlbumExtraction;
+  }
+});
+
+for (const code of ["40001", "40P01", "23505", "ECONNRESET"]) {
+  test(`persistence after extraction: ${code} only retries confirmed transaction conflicts`, async (t) => {
+    seed();
+    let calls = 0;
+    const original = db.execute;
+    const conflict = Object.assign(new Error("database failure"), { code });
+    const failure =
+      code === "40P01"
+        ? new Error("Failed query:", { cause: conflict })
+        : conflict;
+    let attempts = 0;
+    globalThis.__onAlbumExtraction = () => {
+      calls++;
+      db.execute = async () => {
+        if (++attempts === 1) throw failure;
+      };
+    };
+    t.after(() => {
+      delete globalThis.__onAlbumExtraction;
+      db.execute = original;
+    });
+    if (code === "40001" || code === "40P01") {
+      await processProductExtractionJob(job());
+      assert.equal(attempts, 2);
+      assert.equal(suggestions().length, 1);
+    } else {
+      await assert.rejects(
+        processProductExtractionJob(job()),
+        (error) => error === failure,
+      );
+      assert.equal(attempts, 1);
+    }
+    assert.equal(calls, 1);
+  });
+}

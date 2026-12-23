@@ -90,3 +90,26 @@ test("resolveApiErrorNoticeOnSuccess clears transient server notices when subseq
   assert.equal(resolveApiErrorNoticeOnSuccess(forbidden), forbidden);
   assert.equal(resolveApiErrorNoticeOnSuccess(null), null);
 });
+
+test("timeouts allow a read retry but warn against blindly repeating a write", () => {
+  const timeout = Object.assign(new Error("Request timed out"), {
+    name: "TimeoutError",
+  });
+  const retry = async () => {};
+  const read = buildApiErrorNotice(timeout, { retry });
+  assert.equal(read.retry, retry);
+  assert.match(apiErrorNoticeMessage(read), /تحميل البيانات/);
+  const write = buildApiErrorNotice(timeout);
+  assert.equal(write.retry, undefined);
+  assert.match(apiErrorNoticeMessage(write), /قبل تكرارها/);
+  assert.equal(
+    buildApiErrorNotice(timeout, { suppressServerError: true }),
+    null,
+  );
+  assert.equal(
+    buildApiErrorNotice(
+      Object.assign(new Error("cancelled"), { name: "AbortError" }),
+    ),
+    null,
+  );
+});

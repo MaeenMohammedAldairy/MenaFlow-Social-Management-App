@@ -35,7 +35,8 @@ function product(overrides = {}) {
 }
 
 const db = installFakeDb({ products: [], menaInventoryMovements: [] });
-const { applyOrderInventoryChanges } = await import("./order-inventory.ts");
+const { applyOrderInventoryChanges, lockOrderProducts } =
+  await import("./order-inventory.ts");
 
 function reset(rows) {
   db.state.tables.products = rows;
@@ -271,4 +272,26 @@ test("the ledger keeps one row per product even when several changes share a typ
   assert.equal(bRow.type, "shipment");
   assert.equal(bRow.stockDelta, -2);
   assert.equal(bRow.reservedDelta, -1);
+});
+
+test("inventory lookup skips detached items and excludes unrelated products and workspaces", async () => {
+  reset([
+    product(),
+    product({ id: "outside", workspaceId: "other" }),
+    product({ id: "unrelated" }),
+  ]);
+  assert.equal(
+    (await lockOrderProducts(db, WORKSPACE, [{ productId: null }])).size,
+    0,
+  );
+  assert.equal(db.state.log.length, 0);
+  const locked = await lockOrderProducts(
+    db,
+    WORKSPACE,
+    ["product-1", "outside", "product-1", null].map((productId) => ({
+      productId,
+    })),
+  );
+  assert.deepEqual([...locked.keys()], ["product-1"]);
+  assert.equal(locked.get("product-1").stockReserved, 2);
 });

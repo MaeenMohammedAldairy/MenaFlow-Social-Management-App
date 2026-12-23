@@ -1,0 +1,1 @@
+ALTER TABLE "mena_whatsapp_messages" ADD COLUMN "provider_edited_at" timestamp with time zone;

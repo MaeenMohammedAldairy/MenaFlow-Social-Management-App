@@ -266,9 +266,18 @@ mock.module("./product-vision-extraction.ts", {
     visionProductExtractionEnabled: () => false,
     prepareVisionImage: async () => null,
     readStoredVisionMedia: async () => null,
-    readStoredVisionMediaEntry: async () => null,
+    MAX_VISION_SOURCE_BYTES: 12 * 1024 * 1024,
+    prepareStoredVisionEntry: async () => null,
     selectVisionMedia: () => [],
     selectVisionMediaEntries: () => [],
+    VISION_READ_FAILED_EVENT: "EXTRACTION_VISION_READ_FAILED",
+    totalVisionReadFailure: (input) =>
+      input.stored > 0 && input.used === 0 && input.readFailures > 0
+        ? {
+            kind: "UNKNOWN",
+            reason: String(input.firstReadFailureReason ?? "").slice(0, 160),
+          }
+        : null,
   },
 });
 mock.module("./whatsapp-media-reset.ts", {
@@ -278,6 +287,8 @@ const publicMediaExports = {
   PublicMediaUrlError: class extends Error {},
   signedWhatsAppMediaUrl: (id) => `https://media.example.test/whatsapp/${id}`,
   signedProductMediaUrl: (id) => `https://media.example.test/product/${id}`,
+  signedMediaCacheMaxAgeSeconds: (variant) =>
+    variant === "thumbnail" ? 21600 : 300,
   verifySignedMediaRequest: () => true,
   metaTokenEncryptionKey: () => "test-key",
   resolvePublicMediaBaseUrl: () => "https://media.example.test",

@@ -506,3 +506,49 @@ test("nothing due means no engine call and no announcement", async () => {
     unsubscribe();
   }
 });
+
+test("later due posts stay scheduled until the worker can send them", async () => {
+  seed(
+    scheduledPost({ id: "first", scheduledAt: minutes(-3) }),
+    scheduledPost({ id: "second", scheduledAt: minutes(-2) }),
+  );
+  const snapshots = [];
+  plan = async (input) => {
+    snapshots.push([input.post.id, row("first").status, row("second").status]);
+    return publishEverything(input);
+  };
+  assert.deepEqual(await processScheduledPostsQueue(), { processed: 2 });
+  assert.deepEqual(snapshots, [
+    ["first", "publishing", "scheduled"],
+    ["second", "published", "publishing"],
+  ]);
+});
+
+test("a failed second claim announces completed work and leaves the next post scheduled", async () => {
+  seed(
+    scheduledPost({ id: "first", scheduledAt: minutes(-3) }),
+    scheduledPost({ id: "second", scheduledAt: minutes(-2) }),
+  );
+  const original = db.transaction;
+  let claims = 0;
+  let notices = 0;
+  const unsubscribe = subscribeToPostChanges("workspace-1", () => notices++);
+  db.transaction = async (operation) => {
+    if (++claims === 2) throw new Error("claim interrupted");
+    return original(operation);
+  };
+  try {
+    await assert.rejects(processScheduledPostsQueue(), /claim interrupted/);
+    assert.equal(notices, 1);
+    assert.equal(row("first").status, "published");
+    assert.equal(row("second").status, "scheduled");
+  } finally {
+    db.transaction = original;
+    unsubscribe();
+  }
+  assert.deepEqual(await processScheduledPostsQueue(), { processed: 1 });
+  assert.deepEqual(
+    engineCalls.map(({ post }) => post.id),
+    ["first", "second"],
+  );
+});

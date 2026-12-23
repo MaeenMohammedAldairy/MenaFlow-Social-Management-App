@@ -36,6 +36,7 @@ import {
   listProductChangeProposals,
   listProductChanges,
   proposeProductUpdate as generatedProposeProductUpdate,
+  mergeProductExtraction as generatedMergeProductExtraction,
   publishCatalogProducts as generatedPublishCatalogProducts,
   reprocessProductExtraction as generatedReprocessProductExtraction,
   restoreProductExtractionSuggestion,
@@ -44,6 +45,7 @@ import {
   setProductPostText as generatedSetProductPostText,
   setSupplierPreferredPriceLabel as generatedSetSupplierPreferredPriceLabel,
   updateCatalogProduct as generatedUpdateCatalogProduct,
+  updateWhatsAppBundleMembers as generatedUpdateWhatsAppBundleMembers,
   uploadProductMedia as generatedUploadProductMedia,
   verifyCatalogProduct as generatedVerifyCatalogProduct,
   type CatalogProduct as GeneratedCatalogProduct,
@@ -57,6 +59,7 @@ import {
   type ProductChangeProposal,
   type SocialAccountStatus,
   type SocialConnectionsResponse,
+  type WhatsAppBundleMembersResult,
   type ProductChangeRecord,
   type ProductExtractionListResponse,
   type ProductExtractionMetrics,
@@ -77,6 +80,7 @@ import {
   type ProductPublicationRetryResponse,
   type ProductPublicationSnapshot,
   type ProductUpdateProposalResponse,
+  type ProductExtractionMergeResponse,
   type ScannedPostExtraction,
   type ScannedPostExtractionInput,
 } from "@workspace/api-client-react";
@@ -165,6 +169,10 @@ export type ProductInput = Omit<
   // the stored cost alone. Re-typed below for the same reason as the stock
   // fields, whose defaults a product save must not reset either.
   | "costPrice"
+  | "priceNorth"
+  | "currencyNorth"
+  | "priceSouth"
+  | "currencySouth"
   | "category"
   | "supplierId"
   // Server-resolved supplier provenance is read-only on the wire: a product
@@ -188,6 +196,11 @@ export type ProductInput = Omit<
   | "lowStockThreshold"
 > & {
   costPrice?: string | null;
+  priceNorth?: string | null;
+  currencyNorth?: string | null;
+  priceSouth?: string | null;
+  currencySouth?: string | null;
+
   category?: string | null;
   supplierId?: string | null;
   inventoryTracked?: boolean;
@@ -345,6 +358,7 @@ export const emptyProductExtractionSuggestionCounts: ProductExtractionSuggestion
     notProduct: 0,
     pendingReview: 0,
     pendingProductReview: 0,
+    pendingProductReviewMissingPrice: 0,
     draftCreated: 0,
     possibleDuplicate: 0,
     updateProposed: 0,
@@ -474,11 +488,38 @@ export async function reprocessProductExtraction(
   return generatedReprocessProductExtraction(suggestionId);
 }
 
+/**
+ * Detach photos from an accepted bundle through the bundle-member overrides
+ * the sources workspace already uses. The server re-extracts both halves, so
+ * the review card only owes the merchant the selection.
+ */
+export async function splitWhatsAppBundleMembers(
+  bundleId: string,
+  detachedMessageIds: readonly string[],
+): Promise<WhatsAppBundleMembersResult> {
+  return generatedUpdateWhatsAppBundleMembers(bundleId, {
+    updates: detachedMessageIds.map((messageId) => ({
+      messageId,
+      included: false,
+    })),
+  });
+}
+
 export async function proposeProductUpdate(
   suggestionId: string,
   productId?: string,
 ): Promise<ProductUpdateProposalResponse> {
   return generatedProposeProductUpdate(
+    suggestionId,
+    productId ? { productId } : {},
+  );
+}
+
+export async function mergeProductExtraction(
+  suggestionId: string,
+  productId?: string,
+): Promise<ProductExtractionMergeResponse> {
+  return generatedMergeProductExtraction(
     suggestionId,
     productId ? { productId } : {},
   );

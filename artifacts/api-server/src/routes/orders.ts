@@ -10,7 +10,6 @@ import {
   menaOrderItems,
   menaOrders,
   menaWhatsAppConnections,
-  products,
   type MenaOrder,
   type MenaOrderEvent,
   type MenaOrderItem,
@@ -31,6 +30,7 @@ import {
 } from "../lib/order-validation";
 import {
   applyOrderInventoryChanges,
+  lockOrderProducts,
   type OrderInventoryChange,
 } from "../lib/order-inventory";
 import {
@@ -323,38 +323,45 @@ router.post("/social/orders", requireWorkspace, async (req, res) => {
   const created = await createWorkspaceOrder(input, ownerId, workspaceId);
 
   if ("error" in created) {
-    const responseByError: Record<CreateOrderError, readonly [number, string]> = {
-      PRODUCT_NOT_FOUND: [
-        404,
-        "لم يتم العثور على أحد المنتجات في مساحة العمل.",
-      ],
-      PRODUCT_UNAVAILABLE: [409, "لا يمكن إضافة منتج غير مفعّل إلى الطلب."],
-      PRODUCT_NOT_ORDERABLE: [
-        409,
-        "أحد المنتجات غير متاح للبيع أو لا يملك سعرًا معتمدًا.",
-      ],
-      INSUFFICIENT_STOCK: [
-        409,
-        "الكمية المطلوبة تتجاوز المخزون المتاح لأحد المنتجات.",
-      ],
-      INVALID_PRODUCT_PRICE: [
-        409,
-        "تحقق من سعر المنتج وعملته قبل إنشاء الطلب.",
-      ],
-      ORDER_TOTAL_TOO_LARGE: [400, "إجمالي الطلب يتجاوز الحد المسموح."],
-      SOURCE_NOT_FOUND: [404, "تعذر العثور على المحادثة ضمن مساحة العمل."],
-    } as const;
+    const responseByError: Record<CreateOrderError, readonly [number, string]> =
+      {
+        PRODUCT_NOT_FOUND: [
+          404,
+          "لم يتم العثور على أحد المنتجات في مساحة العمل.",
+        ],
+        PRODUCT_UNAVAILABLE: [409, "لا يمكن إضافة منتج غير مفعّل إلى الطلب."],
+        PRODUCT_NOT_ORDERABLE: [
+          409,
+          "أحد المنتجات غير متاح للبيع أو لا يملك سعرًا معتمدًا.",
+        ],
+        INSUFFICIENT_STOCK: [
+          409,
+          "الكمية المطلوبة تتجاوز المخزون المتاح لأحد المنتجات.",
+        ],
+        PRODUCT_PRICE_CHANGED: [
+          409,
+          "تغيّر سعر منتج أو عملته. راجع التغييرات ثم احفظ الطلب مجددًا.",
+        ],
+        INVALID_PRODUCT_PRICE: [
+          409,
+          "تحقق من سعر المنتج وعملته قبل إنشاء الطلب.",
+        ],
+        ORDER_TOTAL_TOO_LARGE: [400, "إجمالي الطلب يتجاوز الحد المسموح."],
+        SOURCE_NOT_FOUND: [404, "تعذر العثور على المحادثة ضمن مساحة العمل."],
+      } as const;
     const response = created.error ? responseByError[created.error] : undefined;
     if (!response) throw new Error("ORDER_CREATION_FAILED");
     const [statusCode, error] = response;
     res.status(statusCode).json({ error });
     return;
   }
-  // PostHog funnel event (opt-in, fire-and-forget, counts only — no PII).
-  void capturePostHogEvent(MenaFlowEvent.ORDER_CREATED, ownerId, {
-    workspace_id: workspaceId,
-    item_count: created.items.length,
-  });
+  // A retry after a lost response returns the order, not a second sale.
+  if (created.isNew) {
+    void capturePostHogEvent(MenaFlowEvent.ORDER_CREATED, ownerId, {
+      workspace_id: workspaceId,
+      item_count: created.items.length,
+    });
+  }
   res.status(201).json({
     order: orderResponse(created.order, created.items, created.events),
   });
@@ -414,28 +421,10 @@ router.patch(
           ),
         )
         .orderBy(menaOrderItems.productId);
-      const productIds = [
-        ...new Set(
-          items
-            .map((item) => item.productId)
-            .filter((id): id is string => id !== null),
-        ),
-      ];
-      const lockedProducts = productIds.length
-        ? await transaction
-            .select()
-            .from(products)
-            .where(
-              and(
-                eq(products.workspaceId, workspaceId),
-                inArray(products.id, productIds),
-              ),
-            )
-            .orderBy(products.id)
-            .for("update")
-        : [];
-      const productById = new Map(
-        lockedProducts.map((product) => [product.id, product]),
+      const productById = await lockOrderProducts(
+        transaction,
+        workspaceId,
+        items,
       );
       const inventoryChanges: OrderInventoryChange[] = [];
       if (status === "confirmed") {
@@ -485,8 +474,7 @@ router.patch(
             });
           } else if (
             current.inventoryReserved &&
-            (current.status === "confirmed" ||
-              current.status === "preparing")
+            (current.status === "confirmed" || current.status === "preparing")
           ) {
             if (product.stockReserved < item.quantity) {
               return { error: "INVENTORY_RESERVATION_MISSING" as const };
@@ -603,7 +591,8 @@ router.patch(
       }
       if (
         status === "cancelled" &&
-        (current.metaConfirmationStatus === "queued" || current.metaConfirmationStatus === "processing")
+        (current.metaConfirmationStatus === "queued" ||
+          current.metaConfirmationStatus === "processing")
       ) {
         confirmationUpdate = {
           ...confirmationUpdate,
@@ -818,8 +807,7 @@ router.patch(
       }
       const collectionStatus =
         input.collectionStatus ?? current.collectionStatus;
-      const collectedAmount =
-        input.collectedAmount ?? current.collectedAmount;
+      const collectedAmount = input.collectedAmount ?? current.collectedAmount;
       if (
         collectionStatus === "remitted" &&
         current.collectionStatus === "not_collected"
@@ -832,10 +820,7 @@ router.patch(
       ) {
         return { error: "COLLECTION_AMOUNT_REQUIRED" as const };
       }
-      if (
-        collectionStatus === "not_collected" &&
-        Number(collectedAmount) > 0
-      ) {
+      if (collectionStatus === "not_collected" && Number(collectedAmount) > 0) {
         return { error: "UNEXPECTED_COLLECTION_AMOUNT" as const };
       }
       const [priorReturn] = await transaction
@@ -870,28 +855,10 @@ router.patch(
             ),
           )
           .orderBy(menaOrderItems.productId);
-        const productIds = [
-          ...new Set(
-            items
-              .map((item) => item.productId)
-              .filter((id): id is string => id !== null),
-          ),
-        ];
-        const lockedProducts = productIds.length
-          ? await transaction
-              .select()
-              .from(products)
-              .where(
-                and(
-                  eq(products.workspaceId, workspaceId),
-                  inArray(products.id, productIds),
-                ),
-              )
-              .orderBy(products.id)
-              .for("update")
-          : [];
-        const productById = new Map(
-          lockedProducts.map((product) => [product.id, product]),
+        const productById = await lockOrderProducts(
+          transaction,
+          workspaceId,
+          items,
         );
         const inventoryChanges: OrderInventoryChange[] = [];
         for (const item of items) {
@@ -932,7 +899,8 @@ router.patch(
             inventoryChanges.push({
               productId: product.id,
               stockDelta: plan.movement === "shipment" ? -item.quantity : 0,
-              reservedDelta: plan.movement === "reservation" ? item.quantity : 0,
+              reservedDelta:
+                plan.movement === "reservation" ? item.quantity : 0,
               type: plan.movement,
             });
           }
@@ -1054,10 +1022,7 @@ router.patch(
           409,
           "لا يمكن نقل الشحنة إلى الحالة المطلوبة.",
         ],
-        ORDER_NOT_DELIVERABLE: [
-          409,
-          "أكد الطلب قبل تسجيل بيانات التوصيل.",
-        ],
+        ORDER_NOT_DELIVERABLE: [409, "أكد الطلب قبل تسجيل بيانات التوصيل."],
         ORDER_NOT_SHIPPED: [
           409,
           "حدّث حالة الطلب إلى تم الشحن قبل تسجيل التسليم.",
@@ -1086,10 +1051,7 @@ router.patch(
           409,
           "رصيد الحجز لا يطابق كمية الطلب؛ راجع المخزون.",
         ],
-        INSUFFICIENT_STOCK: [
-          409,
-          "المخزون المتاح لا يكفي لإعادة شحن المرتجع.",
-        ],
+        INSUFFICIENT_STOCK: [409, "المخزون المتاح لا يكفي لإعادة شحن المرتجع."],
       } as const;
       const [statusCode, error] = errors[result.error];
       res.status(statusCode).json({ error });

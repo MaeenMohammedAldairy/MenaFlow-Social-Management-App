@@ -5,9 +5,11 @@
  * exposed to the merchant's app over HTTPS without making the bucket public.
  *
  * Two halves. The base URL is resolved from configuration (`MENA_PUBLIC_MEDIA_BASE_URL`,
- * then the app domain, with a development-only loopback exception) and every
- * caller that builds a URL has to agree on it or images render on one screen
- * and not the next. The URL is then signed: an HMAC over the media id, the
+ * then the app domain, then — as a last resort — the request's own public
+ * HTTPS origin, so one missing variable cannot silently blank every image;
+ * loopback origins stay a development-only exception) and every caller that
+ * builds a URL has to agree on it or images render on one screen and not the
+ * next. The URL is then signed: an HMAC over the media id, the
  * expiry and the variant, verified by the two public-media routes before any
  * byte is read.
  *
@@ -57,6 +59,37 @@ function resolveLoopbackRequestOrigin(requestOrigin?: string): string | null {
   }
 }
 
+/**
+ * Last-resort base: the public HTTPS origin a request arrived on. The HMAC
+ * signature — not the host — is the access gate, so minting a URL on the
+ * request's own origin cannot widen access; it only keeps media display
+ * working when `MENA_PUBLIC_MEDIA_BASE_URL` was never configured, which
+ * would otherwise null out every signed URL. Plain-HTTP public origins and
+ * credentialed origins are never accepted here, and loopback previews stay
+ * on the development-only `resolveLoopbackRequestOrigin` path above.
+ */
+function resolvePublicRequestOrigin(requestOrigin?: string): string | null {
+  if (!requestOrigin) return null;
+  try {
+    const url = new URL(requestOrigin);
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      url.protocol !== "https:" ||
+      !hostname ||
+      url.username ||
+      url.password ||
+      hostname === "localhost" ||
+      hostname === "::1" ||
+      /^127(?:\.\d{1,3}){3}$/.test(hostname)
+    ) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 export function resolvePublicMediaBaseUrl(input: {
   configuredBase?: string;
   expoPublicDomain?: string;
@@ -73,7 +106,10 @@ export function resolvePublicMediaBaseUrl(input: {
     const expoPublicDomain = allowDeploymentFallbacks
       ? input.expoPublicDomain?.trim()
       : undefined;
-    if (!expoPublicDomain) return null;
+    if (!expoPublicDomain) {
+      // Nothing configured: fall back to the request's own public origin.
+      return resolvePublicRequestOrigin(input.requestOrigin);
+    }
     try {
       const normalized = /^[a-z][a-z\d+.-]*:\/\//i.test(expoPublicDomain)
         ? expoPublicDomain
@@ -113,6 +149,26 @@ export function resolvePublicMediaBaseUrl(input: {
 
 const SIGNED_MEDIA_URL_TTL_SECONDS = 3600;
 const SIGNED_MEDIA_URL_BUCKET_SECONDS = 1800;
+/**
+ * Thumbnails live a day, quantized into 6-hour buckets. The signed URL is
+ * part of the client's cache key, so the hourly rotation of the original
+ * variant forced every device to re-download the same previews from storage
+ * (egress) many times a day. A thumbnail is a low-resolution derivative of
+ * an already-authorized media row; a day of bearer validity buys a ~12x
+ * longer stable URL, which is what makes the on-device disk cache and the
+ * route Cache-Control below actually hit. Originals keep the short TTL.
+ */
+const THUMBNAIL_SIGNED_MEDIA_URL_TTL_SECONDS = 86_400;
+const THUMBNAIL_SIGNED_MEDIA_URL_BUCKET_SECONDS = 21_600;
+
+/** HTTP cache lifetime the media routes may promise for a signed variant. */
+export function signedMediaCacheMaxAgeSeconds(
+  variant: SignedMediaVariant,
+): number {
+  return variant === "thumbnail"
+    ? THUMBNAIL_SIGNED_MEDIA_URL_BUCKET_SECONDS
+    : 300;
+}
 
 export type SignedMediaScope = "whatsapp" | "product";
 export type SignedMediaVariant = "original" | "thumbnail" | "instagram-jpeg";
@@ -135,7 +191,11 @@ function buildSignedMediaUrl(input: {
   const publicBase = resolvePublicMediaBaseUrl({
     configuredBase: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
     allowDeploymentFallbacks: development,
-    ...(development && input.allowLocalHttp && input.requestOrigin
+    // Offer the request origin in every environment: loopback previews use
+    // it in development, and a public HTTPS origin is the last-resort base
+    // when nothing is configured. Development callers that forbid local
+    // URLs (allowLocalHttp=false) keep the previous behavior.
+    ...(input.requestOrigin && (input.allowLocalHttp || !development)
       ? { requestOrigin: input.requestOrigin }
       : {}),
     ...(development
@@ -149,14 +209,20 @@ function buildSignedMediaUrl(input: {
       ? `${/^https?:\/\//i.test(localBase) ? "" : "http://"}${localBase}`
       : "");
   if (!base) throw new PublicMediaUrlError("PUBLIC_MEDIA_BASE_URL_REQUIRED");
-  // Quantize expiry into 30-minute buckets so repeated refetches emit identical
-  // signed URLs for disk and HTTP caches while guaranteeing a 60–90 minute TTL.
+  // Quantize expiry into buckets so repeated refetches emit identical signed
+  // URLs for disk and HTTP caches: 30-minute buckets (60–90 minute TTL) for
+  // originals, 6-hour buckets (24–30 hour TTL) for thumbnails.
+  const ttlSeconds =
+    input.variant === "thumbnail"
+      ? THUMBNAIL_SIGNED_MEDIA_URL_TTL_SECONDS
+      : SIGNED_MEDIA_URL_TTL_SECONDS;
+  const bucketSeconds =
+    input.variant === "thumbnail"
+      ? THUMBNAIL_SIGNED_MEDIA_URL_BUCKET_SECONDS
+      : SIGNED_MEDIA_URL_BUCKET_SECONDS;
   const nowSeconds = Math.floor(Date.now() / 1000);
   const expires =
-    Math.ceil(
-      (nowSeconds + SIGNED_MEDIA_URL_TTL_SECONDS) /
-        SIGNED_MEDIA_URL_BUCKET_SECONDS,
-    ) * SIGNED_MEDIA_URL_BUCKET_SECONDS;
+    Math.ceil((nowSeconds + ttlSeconds) / bucketSeconds) * bucketSeconds;
   const signingKey = deriveSignedMediaKey(metaTokenEncryptionKey(), input.scope);
   const signature = createHmac("sha256", signingKey)
     .update(`${input.scope}:${input.mediaId}:${expires}:${input.variant}`)

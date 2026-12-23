@@ -75,21 +75,30 @@ jobs:
         env:
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
         run: node scripts/verify-migrations.mjs
+      - name: Match backup and restore clients to PostgreSQL 16
+        run: |
+          # Reuse the service image rather than the runner's changing apt repos.
+          tools="$RUNNER_TEMP/pg16"
+          mkdir -p "$tools"
+          cat > "$tools/client" <<'EOF'
+          #!/bin/bash
+          set -eu
+          mounts=()
+          if [[ ${MENA_BACKUP_DIR:-} == /tmp/menaflow-backup-drill-* ]]; then
+            mounts=(-v "$MENA_BACKUP_DIR:$MENA_BACKUP_DIR")
+          fi
+          exec docker run --rm --network host --user "$(id -u):$(id -g)" -e PGPASSWORD \
+            "${mounts[@]}" --entrypoint "$(basename "$0")" postgres:16-alpine "$@"
+          EOF
+          chmod +x "$tools/client"
+          for tool in psql pg_dump pg_restore; do ln -s client "$tools/$tool"; done
+          "$tools/pg_dump" --version
+          "$tools/pg_restore" --version
+          echo "$tools" >> "$GITHUB_PATH"
       - name: Run tests (PostgreSQL integration required)
         env:
-          NODE_ENV: test
-          MENAFLOW_REQUIRE_PG: "true"
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
-          MENAFLOW_TEST_FILES_LOG: /tmp/menaflow-test-files.log
-        run: |
-          : > "$MENAFLOW_TEST_FILES_LOG"
-          if ! pnpm exec node --experimental-strip-types --experimental-test-module-mocks --test --test-reporter=./scripts/pg-tap-reporter.mjs > /tmp/menaflow-tests.tap; then
-            grep -B 2 -A 25 '^not ok ' /tmp/menaflow-tests.tap || true
-            tail -n 15 /tmp/menaflow-tests.tap
-            exit 1
-          fi
-          tail -n 15 /tmp/menaflow-tests.tap
-          node scripts/verify-pg-tap.mjs /tmp/menaflow-tests.tap
+        run: pnpm run test:ci
       # A failed run's console log is not always retrievable from the API, and a
       # truncated one is enough to lose the failing test's name. Keep the whole
       # TAP stream (and the executed-files log the verifier reads) as artifacts
@@ -100,8 +109,8 @@ jobs:
         with:
           name: menaflow-tap
           path: |
-            /tmp/menaflow-tests.tap
-            /tmp/menaflow-test-files.log
+            /tmp/menaflow-tests-*/results.tap
+            /tmp/menaflow-tests-*/files.log
           if-no-files-found: ignore
       - run: pnpm run typecheck
       - name: Build the API bundle

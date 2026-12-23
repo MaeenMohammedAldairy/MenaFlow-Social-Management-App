@@ -58,7 +58,9 @@ test("WhatsApp is described only by functional state, never internal mechanism",
     ["unavailable", "جارٍ الإصلاح", "نعمل على إصلاح اتصال واتساب تلقائيًا."],
     ["failed", "جارٍ الإصلاح", "نعمل على إصلاح اتصال واتساب تلقائيًا."],
     ["missing", "جارٍ الإصلاح", "نعمل على إصلاح اتصال واتساب تلقائيًا."],
-    ["disconnected", "جارٍ الإصلاح", "نعمل على إصلاح اتصال واتساب تلقائيًا."],
+    // Deliberately unlinked stays "غير مربوط" — no repair can happen without
+    // the merchant re-linking. (Phase 1, 2026-12-21.)
+    ["disconnected", "غير مربوط", null],
   ];
   for (const [connectionState, status, detail] of cases) {
     const connections = {
@@ -85,6 +87,8 @@ test("WhatsApp is described only by functional state, never internal mechanism",
       "Webhook",
       "ويب هوك",
     ]) {
+      // A null detail (e.g. deliberately unlinked) has no copy to police.
+      if (detail === null) continue;
       assert.equal(
         detail.includes(term),
         false,
@@ -100,6 +104,20 @@ test("WhatsApp is described only by functional state, never internal mechanism",
     ),
     "واتساب يعمل بشكل طبيعي",
   );
+  // Silence verdict: provider still says connected, but nothing has been
+  // processed for hours and the automatic repair could not revive it.
+  const silent = {
+    whatsapp: {
+      connectionState: "connected",
+      accountName: "+966561234567",
+      needsReauth: true,
+      silentSince: "2026-12-22T16:16:00.000Z",
+    },
+  };
+  assert.equal(isSourceConnected(silent, "whatsapp"), false);
+  assert.equal(sourceStatus(silent, "whatsapp", LOADED), "يحتاج إعادة ربط");
+  assert.match(sourceDetail(silent, "whatsapp", LOADED), /أعد ربط واتساب/);
+  assert.equal(attentionSourceCount(silent), 1);
   assert.equal(
     sourceDetail(
       {

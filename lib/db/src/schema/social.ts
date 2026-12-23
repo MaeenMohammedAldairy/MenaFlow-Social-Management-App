@@ -129,6 +129,13 @@ export const menaWhatsAppConnections = pgTable(
     connectedAt: timestamp("connected_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // When this connection was last deliberately unlinked; distinguishes an
+    // intentional disconnect from a broken one (migration
+    // 20261222014000, applied live as 20261222193624). Declared here now
+    // that the column exists; reads still go through
+    // lib/whatsapp-connection-unlinked.ts, which probes information_schema
+    // and no-ops against older databases without it.
+    unlinkedAt: timestamp("unlinked_at", { withTimezone: true }),
   },
   (table) => [
     uniqueIndex("mena_whatsapp_connections_owner_workspace_key").on(
@@ -574,9 +581,11 @@ export const menaWhatsAppGroupSelections = pgTable(
     groupId: text("group_id"),
     groupName: text("group_name").notNull(),
     selected: boolean("selected").notNull().default(true),
-    productAutoExtract: boolean("product_auto_extract")
-      .notNull()
-      .default(false),
+    // Default ON (strict plan Phase 5, owner decision 2026-12-21): a group
+    // the merchant selected for product work gets automatic extraction
+    // unless he explicitly turns it off. Existing rows keep their stored
+    // choice; the migration only changes the default for new rows.
+    productAutoExtract: boolean("product_auto_extract").notNull().default(true),
     /**
      * Per-group linking automation:
      * `auto` (default, current behaviour): auto-link unambiguous + suggest rest;
@@ -731,6 +740,7 @@ export const menaWhatsAppMessages = pgTable(
     messageStatus: text("message_status").notNull().default("received"),
     source: text("source").notNull().default("import"),
     messageTimestamp: timestamp("message_timestamp", { withTimezone: true }),
+    providerEditedAt: timestamp("provider_edited_at", { withTimezone: true }),
     replyToRemoteId: text("reply_to_remote_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

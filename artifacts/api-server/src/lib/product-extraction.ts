@@ -46,6 +46,7 @@ import {
 } from "./product-facts.ts";
 import {
   deriveAvailabilityFromText,
+  deriveCategoryFromText,
   rescueVariantPairing,
   supportedAvailability,
   supportedVariantQuote,
@@ -78,6 +79,12 @@ export type ExtractedProductData = {
   availability: "in_stock" | "out_of_stock" | "preorder" | null;
   /** Literal category phrase quoted from the source, never an invented taxonomy. */
   category?: string | null;
+  /**
+   * Where `category` came from: the merchant's own literal phrase, or the
+   * deterministic keyword derivation that fills the gap when the ad stated
+   * none. Derived values are suggestions the merchant can correct.
+   */
+  categorySource?: "literal" | "derived_rules" | null;
   /** Why the source message was sent: offer, inquiry, complaint, chat, or unknown. */
   intent?: ProductExtractionIntent;
   /**
@@ -1146,6 +1153,24 @@ export function normalizeProductExtractionResponse(
       evidence.description ??
       deriveDescriptionFromText(writtenText) ??
       null;
+    // Category tier 1 (literal): only a phrase the merchant actually wrote.
+    // Tier 2 (derived): when the ad stated none — the overwhelmingly common
+    // case live (181 of 186 recent products) — a deterministic keyword rule
+    // over the product's own words suggests one, marked as derived so the
+    // reviewer reads it as a proposal, never as catalog truth.
+    const literalCategory = (() => {
+      const category = extractedString(rawData.category, 120);
+      return category && groundingContains(sourceText, category)
+        ? category
+        : null;
+    })();
+    const derivedCategory = literalCategory
+      ? null
+      : deriveCategoryFromText({
+          name,
+          aliases,
+          text: description ?? sourceText,
+        });
     const extractedData: ExtractedProductData = {
       name,
       sku: evidence.sku ? extractedString(rawData.sku, 100) : null,
@@ -1167,15 +1192,17 @@ export function normalizeProductExtractionResponse(
         : evidence.availability
           ? null
           : deriveAvailabilityFromText(writtenText),
-      // Category is a literal source phrase only. A model-supplied taxonomy
-      // word that never appears in the message or its photo transcript is
-      // dropped to null instead of becoming catalog truth.
-      category: (() => {
-        const category = extractedString(rawData.category, 120);
-        return category && groundingContains(sourceText, category)
-          ? category
-          : null;
-      })(),
+      // Category: the merchant's literal phrase when stated; otherwise the
+      // deterministic derivation over the product's own words. A
+      // model-supplied taxonomy word that never appears in the message or
+      // its photo transcript is still dropped — derivation is rules over
+      // the merchant's words, not the model's invention.
+      category: literalCategory ?? derivedCategory,
+      categorySource: literalCategory
+        ? "literal"
+        : derivedCategory
+          ? "derived_rules"
+          : null,
       intent:
         normalizeExtractionIntent(rawData.intent) ??
         deriveExtractionIntent({
@@ -1226,6 +1253,14 @@ export function normalizeProductExtractionResponse(
         ? { originalDescription: evidence.description }
         : {}),
     };
+    if (data.categorySource === "derived_rules") {
+      confidence.category = 0.5;
+    } else if (
+      data.categorySource === "literal" &&
+      confidence.category === undefined
+    ) {
+      confidence.category = 0.9;
+    }
     const sourceTextsById = new Map(
       sourceMessageIds.map((id) => [id, sourceById.get(id)?.text ?? ""]),
     );
@@ -1713,7 +1748,7 @@ export async function extractWhatsAppProductCandidates(
     "اكتب category عبارة تصنيف قصيرة حرفية ظهرت في نص المصدر أو النص المقروء من الصور كما هي (بحد أقصى 120 حرفًا)، مثل «زيوت طبيعية» إن وردت حرفيًا؛ لا تخترع تصنيفًا من عندك، واتركها null إذا لم تُذكر عبارة تصنيف صريحة. اكتب intent واحدة من offer أو inquiry أو complaint أو chat أو unknown وفق قصد الرسالة: عرض منتج offer، سؤال عن السعر أو التوفر inquiry، شكوى complaint، محادثة عامة chat، وغير ذلك unknown.",
     "اكتب currency برمز ISO-4217 مكوّن من 3 أحرف لاتينية كبيرة فقط (مثل YER أو SAR أو USD أو AED) عندما يصرّح المصدر بالعملة أو جنسيتها، وضع النص الحرفي للعملة في evidence.currency (مثل «ريال يمني» أو «ريال سعودي» أو «ريال»). إذا وردت كلمة «ريال» وحدها دون جنسية فاترك currency null وضع «ريال» في evidence.currency ليحسمها النظام حسب دولة المتجر.",
     "اربط كل رقم بوحدته المصرح بها فقط؛ لا تخلط سعة الملليلتر مع الواط ولا تستنتج وزنًا أو ضمانًا من رقم بلا وحدة واضحة.",
-    "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «65000 الف» = 65000 (لا تضاعف رقماً مكتوباً أصلاً بالآلاف)، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
+    "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «9.5 ألف» = 9500، «65000 الف» = 65000، «9500 الف» = 9500، «28500 الف» = 28500 (لا تضاعف رقماً مكتوباً أصلاً بالآلاف كاملاً ولو لم يكن من مضاعفات الألف)، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
     "إذا احتوى المصدر على أكثر من سعر (مثل سعر صنعاء/الشمال وسعر عدن/الجنوب أو جملة ومفرق)، لا تختر واحداً بشكل عشوائي ولا تجمعها: اذكر السعر الأساسي الأقرب لاسم المنتج وضع الاقتباس الحرفي له، وسيحفظ النظام بقية الأسعار كخيارات قابلة للاختيار للمراجعة.",
     "أخرج features وspecifications وaccessories قوائم منفصلة وشاملة لكل ما ذكره التاجر في الرسالة: features كل ميزة أو فائدة أو استخدام مذكور (مثل «12 رأس تدليك»، «ضد الماء»، «مريح للعين»، «ممتاز للصداع»)، specifications الأرقام بوحداتها (الوزن، الطاقة، الضمان، المقاس)، accessories ما يأتي معه (شاحن، حوامل، قطع غيار، كيس جل). كل عنصر {value,evidence} حيث value لفظ المصدر كما كتبها وevidence اقتباس حرفي يسنده؛ اترك القائمة فارغة إن لم يصرح المصدر بشيء، ولا تنقل معلومة من معرفتك بالمنتج.",
     "اجعل name اسم عرض مختصرًا للمنتج تتكون كل كلماته من كلمات العنوان الحرفي في المصدر: احذف كلمات زائدة أو أعد ترتيبها، ولا تضف كلمة غير موجودة في العنوان. ضع في evidence.name العنوان الحرفي الكامل كما كتبه التاجر. اجعل sku قيمة حرفية موجودة في المصدر.",

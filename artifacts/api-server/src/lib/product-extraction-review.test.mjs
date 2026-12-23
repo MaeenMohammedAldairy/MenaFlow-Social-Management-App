@@ -115,6 +115,7 @@ const kitchen = {
   extractedData: {
     name: "مجموعة أدوات مطبخ من 12 قطعة",
     description: "أدوات مطبخ لسنوات طويلة.",
+    category: "أدوات مطبخ",
     price: "3500",
     currency: null,
     availability: null,
@@ -132,6 +133,7 @@ const wardrobe = {
   extractedData: {
     name: "دواليب تخزين ملابس الاطفال",
     description: "الدولاب طربال قوي قابل للفك والتركيب.",
+    category: "أثاث",
     price: null,
     currency: "YER",
     availability: "in_stock",
@@ -154,6 +156,7 @@ const ready = {
   extractedData: {
     name: "خلاط",
     description: "سرعتان.",
+    category: "أجهزة مطبخ",
     price: "250",
     currency: "SAR",
     availability: "in_stock",
@@ -340,4 +343,19 @@ test("availability evidence rejects negation and mixed or unknown statements", a
     false,
   );
   assert.equal(supportedAvailability("in_stock", "السعر 125 ريال"), false);
+});
+
+test("review reasons: a missing category is advisory, never blocking", () => {
+  // Owner decision (strict plan Phase 1/3): a draft can be classified later
+  // in the editor, so the reason informs without gating the one-tap save.
+  const withoutCategory = {
+    ...ready,
+    extractedData: { ...ready.extractedData, category: null },
+  };
+  const reasons = productReviewReasons(withoutCategory);
+  assert.deepEqual(
+    reasons.map((item) => [item.code, item.field, item.blocking]),
+    [["missing_category", "category", false]],
+  );
+  assert.equal(canQuickApproveProductSuggestion(withoutCategory), true);
 });

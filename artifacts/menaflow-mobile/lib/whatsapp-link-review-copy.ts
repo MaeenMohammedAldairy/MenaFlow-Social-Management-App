@@ -10,7 +10,17 @@ export function reviewTier(item: {confidence?: number | null; evidence?: Record<
   return (item.confidence ?? 0) >= 0.75 ? "strong" : "review";
 }
 
-/** Group direct siblings only: transitive suggestions are not confirmed products. */
+/**
+ * Group direct siblings only: transitive suggestions are not confirmed products.
+ *
+ * Unified decision card (strict plan Phase 4): conflict-tier items for the
+ * SAME source now share the card too. Previously a contested source (the
+ * shorts text vs the carpet photos case) rendered as separate single cards,
+ * possibly on different pages, and the merchant had to remember the pairing
+ * across screens. One card presents every candidate as a row; the card
+ * defaults conflict rows to excluded when the group is contested, so the
+ * merchant picks exactly one. History (non-pending) stays single-row.
+ */
 export function groupProductReviews<T extends {
   groupId: string;
   sourceMessage: { id: string };
@@ -18,8 +28,7 @@ export function groupProductReviews<T extends {
 }>(items: readonly T[], pending: boolean): T[][] {
   const groups = new Map<string, T[]>();
   items.forEach((item, index) => {
-    const conflict = reviewTier(item) === "conflict";
-    const key = pending && !conflict
+    const key = pending
       ? JSON.stringify([item.groupId, item.sourceMessage.id])
       : `single:${index}`;
     const siblings = groups.get(key) ?? [];
@@ -318,6 +327,60 @@ export function formatGapAr(gapMs: unknown): string | null {
   if (seconds < 60) return `بفارق ${formatArabicNumber(seconds)} ث ${direction}`;
   const minutes = Math.round((seconds / 60) * 10) / 10;
   return `بفارق ${formatArabicNumber(minutes)} د ${direction}`;
+}
+
+/**
+ * Arabic sentence for one bundle-member save refusal, keyed by the server's
+ * stable `code` (see `WhatsAppBundleOverrideError`). Each sentence names the
+ * fix, not just the failure — the merchant who hit «لا يمكن نقل رسالة تحمل
+ * تعليقًا» knows to detach instead of move. Unknown codes return null so the
+ * caller can fall back to the server's own message.
+ */
+export function bundleOverrideErrorMessageAr(code: unknown): string | null {
+  switch (code) {
+    case "BUNDLE_NOT_FOUND":
+      return "لم يُعثر على حزمة الرسائل.";
+    case "MESSAGE_NOT_IN_BUNDLE":
+      return "إحدى الصور لا تنتمي إلى هذه الحزمة.";
+    case "BUNDLE_TOO_LARGE":
+      return "تتجاوز الحزمة الحد الأقصى للرسائل.";
+    case "INVALID_CHOICE":
+      return "تغيّرت الحزمة منذ فتحتها. حدّث الرسائل ثم أعد المحاولة.";
+    case "MOVE_TARGET_NOT_FOUND":
+      return "لم تُعثر على الحزمة المصدر أو الوجهة. حدّث الرسائل ثم أعد المحاولة.";
+    case "MOVE_SENDER_MISMATCH":
+      return "النقل متاح فقط بين رسائل من المرسل نفسه.";
+    case "MOVE_BLOCKED_BY_REJECTION":
+      return "رفضتَ سابقًا ربط هذه الرسائل بالحزمة الوجهة، فلا يمكن نقلها إليها.";
+    case "MOVE_WITH_TEXT_NOT_ALLOWED":
+      return "لا يمكن نقل رسالة تحمل نصًّا. افصلها بدلًا من نقلها.";
+    case "MOVE_WITH_CAPTION_NOT_ALLOWED":
+      return "لا يمكن نقل رسالة تحمل تعليقًا على الصورة. افصلها بدلًا من نقلها.";
+    case "MOVE_MEDIA_NOT_STORED":
+      return "يمكن نقل الصور المخزّنة فقط. هذه الرسالة لا تحمل صورة مخزّنة صالحة للنقل.";
+    case "BUNDLE_TOO_SMALL_TO_REMOVE":
+      return "النقل سيترك الحزمة الأصلية بأقل من رسالتين. افصل الرسائل بدلًا من نقلها.";
+    case "PRIMARY_AD_REQUIRES_TEXT":
+      return "الإعلان الأساسي يجب أن يكون رسالة نصية أو رسالة معلّقة.";
+    case "COVER_MEDIA_INVALID":
+      return "صورة الغلاف المختارة ليست صورة مخزّنة في هذه الرسالة.";
+    case "MULTIPLE_PRIMARY_ADS":
+      return "يمكن تعيين إعلان أساسي واحد فقط في الحزمة.";
+    case "MULTIPLE_COVERS":
+      return "يمكن تعيين صورة غلاف واحدة فقط في الحزمة.";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Reads the server refusal `code` off an ApiError-shaped failure
+ * (`error.data.code`), or null when the failure carries none. Duck-typed so
+ * this pure-copy module stays free of the API client import.
+ */
+export function bundleOverrideCodeFromError(error: unknown): string | null {
+  const code = (error as { data?: { code?: unknown } } | null)?.data?.code;
+  return typeof code === "string" ? code : null;
 }
 
 export function savedLinkWarning(reason?: string): string {

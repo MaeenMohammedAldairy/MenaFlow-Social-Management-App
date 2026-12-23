@@ -219,6 +219,30 @@ export function mediaDownloadRetryAt(
   return new Date(now.getTime() + mediaDownloadRetryDelayMs(attempt, random));
 }
 
+/**
+ * Storage org-quota refusal on upload (HTTP 402). The bytes were downloaded
+ * from the provider fine; only the store was refused, and it stays refused
+ * until the billing cycle resets. Parking the row for hours with the attempt
+ * refunded keeps the media pending across the restriction instead of
+ * failing it terminally — a terminal failure here discards bytes WhatsApp
+ * may not serve again later.
+ */
+export const MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS = 6 * 60 * 60_000;
+
+export function isStorageQuotaUploadError(
+  errorCode: string | null | undefined,
+): boolean {
+  const code = errorCode?.trim();
+  return (
+    code === "SUPABASE_STORAGE_UPLOAD_HTTP_402" ||
+    code === "R2_STORAGE_UPLOAD_HTTP_402"
+  );
+}
+
+export function mediaStorageQuotaRetryAt(now: Date = new Date()): Date {
+  return new Date(now.getTime() + MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS);
+}
+
 export type WhatsAppMediaUrgencyRow = {
   id: string;
   messageTimestamp?: Date | string | null;

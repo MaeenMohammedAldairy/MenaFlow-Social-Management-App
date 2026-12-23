@@ -29,6 +29,16 @@ export type SourceConnectionState = {
   connectionState?: string | null;
   accountName?: string | null;
   phoneNumber?: string | null;
+  /** WhatsApp: when the connection was last deliberately unlinked. */
+  unlinkedAt?: string | null;
+  /**
+   * WhatsApp: the row reports connected but no inbound event has been
+   * processed beyond the server's silence threshold — the session needs a
+   * fresh pairing, and the card must say so instead of «متصل».
+   */
+  needsReauth?: boolean | null;
+  /** WhatsApp: last processed inbound event while `needsReauth` holds. */
+  silentSince?: string | null;
 };
 
 export type SourceConnections = {
@@ -73,7 +83,10 @@ export function isSourceConnected(
     return connections?.[key]?.authorizationStatus === "ready";
   }
   if (key === "whatsapp") {
-    return connections?.whatsapp?.connectionState === "connected";
+    const connection = connections?.whatsapp;
+    return (
+      connection?.connectionState === "connected" && !connection.needsReauth
+    );
   }
   return false;
 }
@@ -131,8 +144,18 @@ export function sourceStatus(
     if (!connection) return "غير مربوط";
     if (isSourceConnected(connections, "whatsapp")) return "متصل";
     if (connection.connectionState === "connecting") return "جارٍ التحقق…";
-    // Every saved-but-not-working state is repaired in the background. The
-    // merchant only needs to know that the system is on it.
+    // Silent beyond the server threshold: the provider still says connected,
+    // but no message has been processed for hours and the automatic repair
+    // could not revive the session — only a fresh pairing can.
+    if (connection.needsReauth) return "يحتاج إعادة ربط";
+    // A disconnected connection stays disconnected until the merchant
+    // re-links it: no background repair can re-pair a phone that was
+    // deliberately unlinked (stamped server-side as `unlinkedAt`, absent on
+    // legacy rows — the label is the same either way). Promising "جارٍ
+    // الإصلاح" there was the misleading claim this branch fixes; the repair
+    // promise now covers only the transient provider faults (failed /
+    // missing / unavailable) that the background self-heal actually works on.
+    if (connection.connectionState === "disconnected") return "غير مربوط";
     return "جارٍ الإصلاح";
   }
   return "غير مربوط";
@@ -173,6 +196,9 @@ export function sourceDetail(
   if (key === "whatsapp") {
     const connection = connections?.whatsapp;
     if (!connection) return null;
+    if (connection.needsReauth) {
+      return "الاتصال لا يستقبل رسائل جديدة. أعد ربط واتساب لاستئناف الاستقبال.";
+    }
     if (isSourceConnected(connections, "whatsapp")) {
       const identity =
         connection.phoneNumber?.trim() || connection.accountName?.trim() || "";
@@ -184,6 +210,12 @@ export function sourceDetail(
     }
     if (connection.connectionState === "connecting") {
       return "يتم التحقق من الاتصال تلقائيًا.";
+    }
+    if (connection.connectionState === "disconnected") {
+      // Unlinked on purpose (or provider-confirmed close): say nothing on
+      // the detail line rather than promising an automatic repair that
+      // cannot happen without the merchant re-linking the phone.
+      return null;
     }
     return WHATSAPP_REPAIRING_MESSAGE;
   }

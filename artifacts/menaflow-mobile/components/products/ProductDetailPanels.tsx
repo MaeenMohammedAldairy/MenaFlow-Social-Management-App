@@ -646,6 +646,26 @@ export function ProductFactsPanel({
             onPress={() => onEditField("costPrice")}
           />
         ) : null}
+        {product.priceNorth ? (
+          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+            سعر الشمال:{" "}
+            <Text style={{ color: colors.foreground }}>
+              {"\u2068"}
+              {`${product.priceNorth} ${product.currencyNorth ?? ""}`.trim()}
+              {"\u2069"}
+            </Text>
+          </Text>
+        ) : null}
+        {product.priceSouth ? (
+          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+            سعر الجنوب:{" "}
+            <Text style={{ color: colors.foreground }}>
+              {"\u2068"}
+              {`${product.priceSouth} ${product.currencySouth ?? ""}`.trim()}
+              {"\u2069"}
+            </Text>
+          </Text>
+        ) : null}
         {product.description.trim() ? (
           <Text style={[styles.body, { color: colors.foreground }]}>
             {product.description.trim()}
@@ -759,6 +779,94 @@ export function ProductFactsPanel({
           }
         />
       </Anchor>
+
+      {/* Native regional prices (strict plan Phase 5): الشمال والجنوب أسعار
+          أصيلة للمنتج، كلٌّ بعملته، ولا تحل محل سعر البيع الرئيسي. */}
+      <View style={styles.moneyRow}>
+        <View style={styles.moneyPrice}>
+          <Anchor field="priceNorth" anchors={anchors}>
+            <Field
+              label="سعر الشمال (اختياري)"
+              value={draft.priceNorth ?? ""}
+              onChangeText={(value) =>
+                onUpdate({ priceNorth: normalizeMoneyDraftInput(value) })
+              }
+              onBlur={() => {
+                if (!draft.priceNorth?.trim()) onUpdate({ priceNorth: null });
+              }}
+              keyboardType="decimal-pad"
+              writingDirection="ltr"
+              maxLength={16}
+              disabled={busy}
+              placeholder="12500"
+              inputRef={anchors.input("priceNorth")}
+              error={fieldError("priceNorth")}
+            />
+          </Anchor>
+        </View>
+        <View style={styles.moneyCurrency}>
+          <Anchor field="currencyNorth" anchors={anchors}>
+            <DropdownField
+              label="عملة الشمال"
+              options={currencyOptions}
+              value={draft.currencyNorth ?? ""}
+              onSelect={(currency) =>
+                onUpdate({ currencyNorth: currency || null })
+              }
+              disabled={busy}
+              error={fieldError("currencyNorth")}
+              hint={
+                draft.priceNorth?.trim() && !draft.currencyNorth
+                  ? "مطلوبة عند إدخال سعر الشمال"
+                  : undefined
+              }
+            />
+          </Anchor>
+        </View>
+      </View>
+
+      <View style={styles.moneyRow}>
+        <View style={styles.moneyPrice}>
+          <Anchor field="priceSouth" anchors={anchors}>
+            <Field
+              label="سعر الجنوب (اختياري)"
+              value={draft.priceSouth ?? ""}
+              onChangeText={(value) =>
+                onUpdate({ priceSouth: normalizeMoneyDraftInput(value) })
+              }
+              onBlur={() => {
+                if (!draft.priceSouth?.trim()) onUpdate({ priceSouth: null });
+              }}
+              keyboardType="decimal-pad"
+              writingDirection="ltr"
+              maxLength={16}
+              disabled={busy}
+              placeholder="60"
+              inputRef={anchors.input("priceSouth")}
+              error={fieldError("priceSouth")}
+            />
+          </Anchor>
+        </View>
+        <View style={styles.moneyCurrency}>
+          <Anchor field="currencySouth" anchors={anchors}>
+            <DropdownField
+              label="عملة الجنوب"
+              options={currencyOptions}
+              value={draft.currencySouth ?? ""}
+              onSelect={(currency) =>
+                onUpdate({ currencySouth: currency || null })
+              }
+              disabled={busy}
+              error={fieldError("currencySouth")}
+              hint={
+                draft.priceSouth?.trim() && !draft.currencySouth
+                  ? "مطلوبة عند إدخال سعر الجنوب"
+                  : undefined
+              }
+            />
+          </Anchor>
+        </View>
+      </View>
 
       <View
         style={[

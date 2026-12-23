@@ -139,6 +139,12 @@ function isExpiredMediaItem(item: WhatsAppMessageMedia, message: WhatsAppMessage
 
 export type DisplayedWhatsAppMessageGroup = {
   key: string;
+  /** Server content identity shared by this card's messages, when unambiguous. */
+  contentKey: string | null;
+  /** How many times this content was posted (1 = posted once). */
+  occurrenceCount: number;
+  /** Later re-posts folded into this card, for the expanded list. */
+  occurrences: Array<{ key: string; messageTimestamp: string | null }>;
   messages: WhatsAppMessage[];
   media: Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>;
   associationSuggestions: DisplayedWhatsAppAssociationSuggestion[];
@@ -446,7 +452,73 @@ export function groupWhatsAppMessages(
     grouped.set(key, group);
   }
 
-  return [...grouped.values()].map((group): DisplayedWhatsAppMessageGroup => {
+  // Content-occurrence display grouping (strict plan Phase 4): re-posted
+  // offers — groups whose messages carry the same server contentKey set —
+  // render as ONE card anchored on the earliest occurrence. The anchor
+  // keeps its own messages and media; later occurrences contribute only
+  // their timestamps to the expanded "posted N times" list. (The server
+  // already suppresses their competing suggestions — Phase 2 — so nothing
+  // actionable is hidden.) Equality of the whole key set is required: an
+  // album re-posted with one photo changed is different content and stays
+  // its own card.
+  const rawGroups = [...grouped.values()].map((group) => {
+    const keys = new Set(
+      group.messages
+        .map((message) => message.contentKey)
+        .filter((value): value is string => Boolean(value)),
+    );
+    const earliest = [...group.messages].sort(compareWhatsAppMessages)[0];
+    return {
+      group,
+      keySet: [...keys].sort().join("\u0000"),
+      contentKey: keys.size === 1 ? [...keys][0] : null,
+      earliestTime: earliest
+        ? messageTimestampValue(earliest)
+        : Number.POSITIVE_INFINITY,
+      earliestTimestamp:
+        earliest?.messageTimestamp ?? earliest?.createdAt ?? null,
+    };
+  });
+  const byKeySet = new Map<string, typeof rawGroups>();
+  for (const item of rawGroups) {
+    if (!item.keySet) continue;
+    const list = byKeySet.get(item.keySet) ?? [];
+    list.push(item);
+    byKeySet.set(item.keySet, list);
+  }
+  const mergedAwayGroupKeys = new Set<string>();
+  const occurrenceMetaByGroupKey = new Map<
+    string,
+    {
+      occurrenceCount: number;
+      occurrences: Array<{ key: string; messageTimestamp: string | null }>;
+      contentKey: string | null;
+    }
+  >();
+  for (const list of byKeySet.values()) {
+    if (list.length < 2) continue;
+    const sorted = [...list].sort(
+      (a, b) =>
+        a.earliestTime - b.earliestTime ||
+        a.group.key.localeCompare(b.group.key),
+    );
+    const [anchor, ...extras] = sorted;
+    for (const extra of extras) mergedAwayGroupKeys.add(extra.group.key);
+    occurrenceMetaByGroupKey.set(anchor.group.key, {
+      occurrenceCount: sorted.length,
+      occurrences: extras.map((extra) => ({
+        key: extra.group.key,
+        messageTimestamp: extra.earliestTimestamp,
+      })),
+      contentKey: anchor.contentKey,
+    });
+  }
+
+  return rawGroups
+    .filter((item) => !mergedAwayGroupKeys.has(item.group.key))
+    .map((item): DisplayedWhatsAppMessageGroup => {
+    const group = item.group;
+    const occurrenceMeta = occurrenceMetaByGroupKey.get(group.key);
     const chronologicalMessages = [...group.messages].sort(compareWhatsAppMessages);
     group.media = sortWhatsAppMediaEntries(group.media);
     group.media = [...new Map(
@@ -580,6 +652,9 @@ export function groupWhatsAppMessages(
 
     return {
       ...group,
+      contentKey: occurrenceMeta?.contentKey ?? item.contentKey,
+      occurrenceCount: occurrenceMeta?.occurrenceCount ?? 1,
+      occurrences: occurrenceMeta?.occurrences ?? [],
       associationSuggestions: displayedSuggestions,
       acceptedContentAssociations: [...acceptedContentAssociations.values()],
       mediaGroupId:

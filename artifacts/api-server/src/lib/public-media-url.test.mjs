@@ -80,6 +80,93 @@ test("does not use app-domain fallbacks when production disallows them", () => {
   );
 });
 
+test("falls back to a public HTTPS request origin only when nothing is configured", () => {
+  assert.equal(
+    resolvePublicMediaBaseUrl({ requestOrigin: "https://api.example.com" }),
+    "https://api.example.com",
+  );
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      requestOrigin: "https://api.example.com",
+      allowDeploymentFallbacks: false,
+    }),
+    "https://api.example.com",
+  );
+  // Plain-HTTP and credentialed public origins are never accepted.
+  assert.equal(
+    resolvePublicMediaBaseUrl({ requestOrigin: "http://api.example.com" }),
+    null,
+  );
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      requestOrigin: "https://user:pass@api.example.com",
+    }),
+    null,
+  );
+  // A configured base still wins over the request origin.
+  assert.equal(
+    resolvePublicMediaBaseUrl({
+      configuredBase: "https://media.example.com",
+      requestOrigin: "https://api.example.com",
+    }),
+    "https://media.example.com",
+  );
+});
+
+test("signed URL minting falls back to the request origin in production when no base is configured", () => {
+  const original = {
+    key: process.env.ENCRYPTION_KEY,
+    base: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
+    nodeEnv: process.env.NODE_ENV,
+  };
+  try {
+    process.env.ENCRYPTION_KEY = "signed-media-url-test-key";
+    delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    delete process.env.NODE_ENV;
+
+    const url = new URL(
+      signedWhatsAppMediaUrl(
+        "media-fallback",
+        false,
+        "original",
+        "https://api.example.com",
+      ),
+    );
+    assert.equal(url.host, "api.example.com");
+    assert.equal(
+      verifySignedMediaRequest(
+        "media-fallback",
+        url.searchParams.get("expires"),
+        url.searchParams.get("signature"),
+      ),
+      true,
+    );
+    // A plain-HTTP public request origin cannot mint URLs in production.
+    assert.throws(
+      () =>
+        signedWhatsAppMediaUrl(
+          "media-fallback",
+          false,
+          "original",
+          "http://api.example.com",
+        ),
+      (error) =>
+        error instanceof PublicMediaUrlError &&
+        error.reason === "PUBLIC_MEDIA_BASE_URL_REQUIRED",
+    );
+  } finally {
+    if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = original.key;
+    if (original.base === undefined) {
+      delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    } else {
+      process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
+    }
+    if (original.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = original.nodeEnv;
+  }
+});
+
 test("rejects malformed configured public media origins", () => {
   assert.throws(
     () => resolvePublicMediaBaseUrl({ configuredBase: "not a valid origin" }),
@@ -259,7 +346,7 @@ test("signed media verification accepts signatures from ENCRYPTION_KEY_PREVIOUS 
   }
 });
 
-test("signed media URLs stay identical inside a 30-minute bucket and keep at least a 60-minute TTL", () => {
+test("signed media URLs stay identical inside their bucket: originals 30m/60m TTL, thumbnails 6h/24h TTL", () => {
   const original = {
     key: process.env.ENCRYPTION_KEY,
     base: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
@@ -272,22 +359,43 @@ test("signed media URLs stay identical inside a 30-minute bucket and keep at lea
     delete process.env.NODE_ENV;
 
     const baseSec = 1_800_000_000;
+    // Originals keep the short policy: 30-minute buckets, 60–90 minute TTL.
+    Date.now = () => (baseSec + 10) * 1000;
+    const originalFirst = signedWhatsAppMediaUrl(
+      "media-cache",
+      false,
+      "original",
+    );
+    const originalExpires = Number(
+      new URL(originalFirst).searchParams.get("expires"),
+    );
+    assert.ok(originalExpires - (baseSec + 10) >= 3600);
+    assert.ok(originalExpires - (baseSec + 10) <= 5400);
+    Date.now = () => (baseSec + 1810) * 1000;
+    assert.notEqual(
+      signedWhatsAppMediaUrl("media-cache", false, "original"),
+      originalFirst,
+    );
+
+    // Thumbnails live a day in 6-hour buckets so client disk caches keep
+    // hitting the same URL instead of re-downloading previews hourly.
     Date.now = () => (baseSec + 10) * 1000;
     const first = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
     const firstExpires = Number(new URL(first).searchParams.get("expires"));
-    assert.ok(firstExpires - (baseSec + 10) >= 3600);
-    assert.ok(firstExpires - (baseSec + 10) <= 5400);
+    assert.ok(firstExpires - (baseSec + 10) >= 86_400);
+    assert.ok(firstExpires - (baseSec + 10) <= 86_400 + 21_600);
 
     Date.now = () => (baseSec + 1700) * 1000;
     const second = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
     assert.equal(second, first);
 
-    Date.now = () => (baseSec + 1810) * 1000;
+    // baseSec sits 7200s into its 6h bucket, so the next bucket starts at +14400.
+    Date.now = () => (baseSec + 14_410) * 1000;
     const third = signedWhatsAppMediaUrl("media-cache", false, "thumbnail");
     assert.notEqual(third, first);
     assert.equal(
       Number(new URL(third).searchParams.get("expires")),
-      firstExpires + 1800,
+      firstExpires + 21_600,
     );
   } finally {
     Date.now = original.now;

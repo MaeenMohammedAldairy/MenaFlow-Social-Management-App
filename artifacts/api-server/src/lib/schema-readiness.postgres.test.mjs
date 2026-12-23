@@ -204,6 +204,17 @@ test(
         // Connection lifecycle CHECK on mena_whatsapp_connections.status
         // (applied live as 20261222012901 after review).
         "20261222013000_whatsapp_connection_status_check.sql",
+        // Records when a connection was deliberately unlinked
+        // (applied live as 20261222193624). Sentinel: unlinked_at.
+        "20261222014000_whatsapp_connection_unlinked_at.sql",
+        // Automatic extraction default ON for newly selected groups
+        // (applied live as 20261222193629). Default-only change; the
+        // product_auto_extract column itself predates the cutoff.
+        "20261222015000_group_auto_extract_default_on.sql",
+        // Native north/south regional prices on products
+        // (applied live as 20261222193644). Sentinels: price_north et al.
+        "20261222016000_product_regional_prices.sql",
+        "20261223000000_whatsapp_provider_edited_at.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -240,6 +251,7 @@ test(
     // --- Phase 1: database behind the latest migrations ---
     const missingBefore = await findMissingSchemaRequirements();
     for (const expected of [
+      "mena_whatsapp_messages.provider_edited_at",
       "mena_product_extraction_suggestions.dismissed_from_status",
       "mena_whatsapp_webhook_inbox.dead_lettered_at",
       "mena_whatsapp_group_selections.link_automation",

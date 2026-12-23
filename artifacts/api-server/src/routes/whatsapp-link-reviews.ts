@@ -174,17 +174,31 @@ router.patch(
       res.json(result);
     } catch (error) {
       if (error instanceof WhatsAppBundleOverrideError) {
-        if (error.code === "INVALID_CHOICE") {
-          res.status(409).json({error:"تعذّر تطبيق الاختيار. تحقّق من الحزمة والصور والمورّد ثم حدّث الرسائل.",code:error.code});
-          return;
-        }
-        const status = error.code === "BUNDLE_TOO_LARGE" ? 409 : 404;
-        const message = error.code === "BUNDLE_NOT_FOUND"
-          ? "لم يُعثر على حزمة الرسائل."
-          : error.code === "MESSAGE_NOT_IN_BUNDLE"
-            ? "إحدى الصور لا تنتمي إلى هذه الحزمة."
-            : "تتجاوز الحزمة الحد الأقصى للرسائل.";
-        res.status(status).json({ error: message, code: error.code });
+        // One Arabic sentence per refusal rule, each naming the fix. The
+        // machine-readable `code` rides along so the mobile editor can map
+        // it to its own copy; INVALID_CHOICE is the stale-state fallback.
+        const refusals: Record<string, { status: number; message: string }> = {
+          BUNDLE_NOT_FOUND: { status: 404, message: "لم يُعثر على حزمة الرسائل." },
+          MESSAGE_NOT_IN_BUNDLE: { status: 404, message: "إحدى الصور لا تنتمي إلى هذه الحزمة." },
+          BUNDLE_TOO_LARGE: { status: 409, message: "تتجاوز الحزمة الحد الأقصى للرسائل." },
+          INVALID_CHOICE: { status: 409, message: "تغيّرت الحزمة منذ فتحتها. حدّث الرسائل ثم أعد المحاولة." },
+          MOVE_TARGET_NOT_FOUND: { status: 404, message: "لم تُعثر على الحزمة المصدر أو الوجهة. حدّث الرسائل ثم أعد المحاولة." },
+          MOVE_SENDER_MISMATCH: { status: 409, message: "النقل متاح فقط بين رسائل من المرسل نفسه." },
+          MOVE_BLOCKED_BY_REJECTION: { status: 409, message: "رفضتَ سابقًا ربط هذه الرسائل بالحزمة الوجهة، فلا يمكن نقلها إليها." },
+          MOVE_WITH_TEXT_NOT_ALLOWED: { status: 409, message: "لا يمكن نقل رسالة تحمل نصًّا. افصلها بدلًا من نقلها." },
+          MOVE_WITH_CAPTION_NOT_ALLOWED: { status: 409, message: "لا يمكن نقل رسالة تحمل تعليقًا على الصورة. افصلها بدلًا من نقلها." },
+          MOVE_MEDIA_NOT_STORED: { status: 409, message: "يمكن نقل الصور المخزّنة فقط. هذه الرسالة لا تحمل صورة مخزّنة صالحة للنقل." },
+          BUNDLE_TOO_SMALL_TO_REMOVE: { status: 409, message: "النقل سيترك الحزمة الأصلية بأقل من رسالتين. افصل الرسائل بدلًا من نقلها." },
+          PRIMARY_AD_REQUIRES_TEXT: { status: 409, message: "الإعلان الأساسي يجب أن يكون رسالة نصية أو رسالة معلّقة." },
+          COVER_MEDIA_INVALID: { status: 409, message: "صورة الغلاف المختارة ليست صورة مخزّنة في هذه الرسالة." },
+          MULTIPLE_PRIMARY_ADS: { status: 409, message: "يمكن تعيين إعلان أساسي واحد فقط في الحزمة." },
+          MULTIPLE_COVERS: { status: 409, message: "يمكن تعيين صورة غلاف واحدة فقط في الحزمة." },
+        };
+        const refusal = refusals[error.code] ?? {
+          status: 409,
+          message: "تعذّر تطبيق الاختيار. تحقّق من الحزمة والصور والمورّد ثم حدّث الرسائل.",
+        };
+        res.status(refusal.status).json({ error: refusal.message, code: error.code });
         return;
       }
       logger.error({ error }, "Failed to update WhatsApp bundle members");

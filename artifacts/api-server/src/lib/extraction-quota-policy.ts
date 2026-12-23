@@ -27,6 +27,15 @@ export const EXTRACTION_GATEWAY_RETRY_MAX_MS = 30 * 60_000;
 export const EXTRACTION_GATEWAY_MAX_ATTEMPTS = 6;
 export const EXTRACTION_COOLING_DOWN_MIN_DELAY_MS = 60_000;
 export const DEFAULT_EXTRACTION_QUOTA_PAUSE_MS = 6 * 60 * 60_000;
+/**
+ * How long a storage-quota refusal (HTTP 402 from Supabase Storage, e.g.
+ * `PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_402`) parks the job. The org
+ * quota refills at the billing-cycle reset, which we cannot read from here,
+ * so the park is a long sleep rather than a countdown: every wake re-tests
+ * the read path, and a wake inside the restriction costs one refused request
+ * instead of the whole retry ladder of downloads that can never succeed.
+ */
+export const EXTRACTION_STORAGE_QUOTA_PAUSE_MS = 6 * 60 * 60_000;
 
 const MIN_EXTRACTION_QUOTA_PAUSE_MS = 5 * 60_000;
 const TRANSIENT_PROVIDER_REASON_PATTERN =
@@ -41,6 +50,24 @@ export function isQuotaExhaustedReason(
   reason: string | null | undefined,
 ): boolean {
   return Boolean(reason?.trim().startsWith(QUOTA_EXHAUSTED_REASON_PREFIX));
+}
+
+const STORAGE_QUOTA_REASON_PATTERN =
+  /^(?:PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_402|(?:SUPABASE|R2)_STORAGE_(?:READ|SIGN|UPLOAD)_HTTP_402)$/;
+
+/**
+ * True when the failure is the storage org-quota refusal (HTTP 402), not a
+ * missing object (400/404) or a transient storage fault. While the org is
+ * restricted every read/sign/upload returns 402, so retrying on the normal
+ * ladder only re-downloads photos that cannot be served and burns the
+ * attempt budget — the December 2026 incident dead-lettered three jobs
+ * exactly this way before the egress quota reset.
+ */
+export function isStorageQuotaExhaustedReason(
+  reason: string | null | undefined,
+): boolean {
+  const normalized = reason?.trim();
+  return Boolean(normalized && STORAGE_QUOTA_REASON_PATTERN.test(normalized));
 }
 
 /** True when an upstream AI provider failed authentication/authorization or lacks a key. */
@@ -137,6 +164,15 @@ export type ExtractionFailurePlan =
       pauseWorkspaceQueue: true;
     }
   | {
+      kind: "storage_pause";
+      status: "pending";
+      nextRunAt: Date;
+      /** The attempt counter is given back; the org quota, not the job, failed. */
+      consumeAttempt: false;
+      /** Other pending jobs of the workspace would fail identically. */
+      pauseWorkspaceQueue: true;
+    }
+  | {
       kind: "provider_backoff";
       status: "pending";
       nextRunAt: Date;
@@ -169,6 +205,8 @@ export function planExtractionFailure(input: {
   gatewayMaxAttempts?: number;
   providerMaxAttempts?: number;
   quotaPauseMs?: number;
+  /** Park duration for a storage-quota (402) refusal; defaults to 6h. */
+  storagePauseMs?: number;
   coolingDownRetryAtMs?: number | null;
   /** Latest in-process workspace backoff deadline so concurrent batch jobs never wake earlier. */
   workspaceBackoffUntilMs?: number | null;
@@ -198,6 +236,20 @@ export function planExtractionFailure(input: {
       kind: "quota_pause",
       status: "pending",
       nextRunAt: new Date(now.getTime() + pauseMs),
+      consumeAttempt: false,
+      pauseWorkspaceQueue: true,
+    };
+  }
+  // Storage org-quota refusal (402): the photos are stored, the read path is
+  // refused until the billing cycle resets. Same shape as the AI quota pause
+  // — pending, attempt refunded, workspace queue postponed — so the job
+  // wakes by itself after the reset instead of dead-lettering on the ladder.
+  if (isStorageQuotaExhaustedReason(input.reason)) {
+    const pauseMs = input.storagePauseMs ?? EXTRACTION_STORAGE_QUOTA_PAUSE_MS;
+    return {
+      kind: "storage_pause",
+      status: "pending",
+      nextRunAt: new Date(jitterAfter(now.getTime() + pauseMs)),
       consumeAttempt: false,
       pauseWorkspaceQueue: true,
     };

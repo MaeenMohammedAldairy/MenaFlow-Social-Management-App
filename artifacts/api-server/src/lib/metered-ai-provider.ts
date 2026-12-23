@@ -7,6 +7,13 @@ import {
 } from "./ai-provider.ts";
 
 /**
+ * Read-only per-provider throttle snapshot (strict plan Phase 6 provider
+ * isolation). Re-exported here because routes may not import the dispatcher
+ * directly; a snapshot charges no quota and calls no model.
+ */
+export { aiProviderCooldownSnapshot } from "./ai-provider.ts";
+
+/**
  * One text conversation, in both providers' shapes.
  *
  * Every feature that asks the model something in prose — the two automatic
@@ -53,7 +60,7 @@ export class SubscriptionAiQuotaError extends Error {
  * What the caller does with an answer before it is worth a unit: it returns
  * normally when the answer is usable, or throws when it is not.
  */
-export type AiProviderGuard = (result: AiProviderResult) => void;
+export type AiProviderGuard = (result: AiProviderResult) => void | Promise<void>;
 
 export type AiCallPurpose = "content" | "auto_reply" | "product_extraction" | "vision_grouping";
 
@@ -87,7 +94,7 @@ export async function callMeteredAiProvider(
     // JSON that will not parse — raises from here, and the refund happens in the
     // same period the charge was taken from. Guarding outside this function
     // cannot do that: the period key is only known here.
-    guard?.(result);
+    await guard?.(result);
     if (planQuotaApproaching(quota.used, quota.planLimit)) {
       await notifyQuotaApproaching(workspaceId, "aiGenerations");
     }

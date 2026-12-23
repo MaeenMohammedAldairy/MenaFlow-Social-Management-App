@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import sharp from "sharp";
 
@@ -7,9 +8,12 @@ import { mock } from "node:test";
 import {
   MAX_VISION_IMAGES,
   prepareVisionImage,
+  prepareStoredVisionEntry,
   selectVisionMedia,
+  totalVisionReadFailure,
   visionMediaStorageLocator,
   visionProductExtractionEnabled,
+  visionReadFailureKind,
 } from "./product-vision-extraction.ts";
 
 function mediaRow(overrides = {}) {
@@ -565,3 +569,112 @@ test("R1: extraction hands the metered wrapper a guard, so a refused answer refu
     content: visionAnswer,
   });
 });
+
+// Drift guard (audit M14, 2026-12-21): production runs vision extraction ON
+// while both env templates shipped `false`, so a clean redeploy from a
+// template would silently disable a core capability. The templates are the
+// deployment contract — they must agree with the code default the audit
+// established, or this test fails loudly instead of the feature dying quietly.
+test("env templates keep vision extraction enabled like production", () => {
+  const root = new URL("../../../../", import.meta.url);
+  for (const name of [".env.example", ".env.production.example"]) {
+    const text = readFileSync(new URL(name, root), "utf8");
+    assert.match(
+      text,
+      /^PRODUCT_VISION_EXTRACTION_ENABLED=true$/m,
+      `${name} must enable vision extraction (production parity)`,
+    );
+  }
+});
+
+test("selectVisionMedia never sends the same photo fingerprint twice in one analysis", () => {
+  const sha = "a".repeat(64);
+  const rows = [
+    mediaRow({ id: "first", mediaIndex: 0, sha256: sha }),
+    mediaRow({ id: "repost", mediaIndex: 1, sha256: sha.toUpperCase() }),
+    mediaRow({ id: "distinct", mediaIndex: 2, sha256: "b".repeat(64) }),
+    mediaRow({ id: "unfingerprinted-1", mediaIndex: 3, sha256: null }),
+    mediaRow({ id: "unfingerprinted-2", mediaIndex: 4, sha256: null }),
+  ];
+  assert.deepEqual(
+    selectVisionMedia(rows).map((row) => row.id),
+    ["first", "distinct", "unfingerprinted-1", "unfingerprinted-2"],
+  );
+});
+
+test("vision read failures are kinded by subsystem, not by transport text", () => {
+  assert.equal(
+    visionReadFailureKind("SUPABASE_STORAGE_CONFIGURATION_REQUIRED"),
+    "CONFIGURATION",
+  );
+  assert.equal(
+    visionReadFailureKind("SUPABASE_STORAGE_READ_HTTP_503"),
+    "READ_HTTP_503",
+  );
+  assert.equal(visionReadFailureKind("fetch failed"), "NETWORK");
+  assert.equal(visionReadFailureKind("AI_IMAGE_TOO_LARGE"), "PREPARE");
+  assert.equal(
+    visionReadFailureKind("PRODUCT_VISION_MEDIA_UNAVAILABLE"),
+    "UNAVAILABLE",
+  );
+  assert.equal(visionReadFailureKind("something entirely else"), "UNKNOWN");
+  assert.equal(visionReadFailureKind(null), "UNKNOWN");
+});
+
+test("only a total read failure counts: stored photos, none read, every read failed", () => {
+  assert.deepEqual(
+    totalVisionReadFailure({
+      stored: 9,
+      used: 0,
+      readFailures: 9,
+      firstReadFailureReason: "SUPABASE_STORAGE_READ_HTTP_401",
+    }),
+    { kind: "READ_HTTP_401", reason: "SUPABASE_STORAGE_READ_HTTP_401" },
+  );
+  // Some images read: partial, already reported on the suggestion.
+  assert.equal(
+    totalVisionReadFailure({ stored: 9, used: 4, readFailures: 5 }),
+    null,
+  );
+  // Nothing was stored: there was nothing to fail.
+  assert.equal(
+    totalVisionReadFailure({ stored: 0, used: 0, readFailures: 0 }),
+    null,
+  );
+  // Selected but skipped without a counted failure: not a read outage.
+  assert.equal(
+    totalVisionReadFailure({ stored: 3, used: 0, readFailures: 0 }),
+    null,
+  );
+});
+
+test(
+  "concurrent albums bound original reads and release slots after failure",
+  { timeout: 5000 },
+  async () => {
+    let active = 0,
+      peak = 0;
+    const entry = { kind: "image", row: mediaRow({ mimeType: "image/png" }) };
+    const results = await Promise.allSettled(
+      Array.from({ length: 12 }, (_, index) =>
+        prepareStoredVisionEntry(entry, async () => {
+          peak = Math.max(peak, ++active);
+          await new Promise((resolve) => {
+            setImmediate(resolve);
+          });
+          active--;
+          if (index < 4) throw new Error("storage unavailable");
+          return Buffer.from([index]);
+        }),
+      ),
+    );
+    assert.equal(peak, 4);
+    assert.equal(results.filter((r) => r.status === "rejected").length, 4);
+    for (const [index, result] of results.entries())
+      if (index >= 4)
+        assert.equal(
+          result.value.dataBase64,
+          Buffer.from([index]).toString("base64"),
+        );
+  },
+);

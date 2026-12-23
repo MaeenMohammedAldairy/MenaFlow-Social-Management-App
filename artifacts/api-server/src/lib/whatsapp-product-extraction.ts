@@ -159,7 +159,11 @@ import {
 import type { ProductAvailability } from "./product-validation.ts";
 import { normalizedProductName } from "./product-utils.ts";
 import { shouldAutoCreateProductDraft } from "./product-draft-policy.ts";
-import { visionProductExtractionEnabled } from "./product-vision-extraction.ts";
+import {
+  VISION_READ_FAILED_EVENT,
+  totalVisionReadFailure,
+  visionProductExtractionEnabled,
+} from "./product-vision-extraction.ts";
 import { logger } from "./logger.ts";
 import { isMissingSchemaError } from "./schema-readiness.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
@@ -719,6 +723,38 @@ async function updateJob(
  * added to a merchant's offer for no protection.
  */
 const PRODUCT_MEDIA_WAIT_INTERVAL_MS = 60_000;
+
+const PRODUCT_MEDIA_WAIT_INTERVALS_MS = [
+  PRODUCT_MEDIA_WAIT_INTERVAL_MS,
+  120_000,
+  300_000,
+] as const;
+
+/**
+ * Backoff for a job parked on media that has not landed yet.
+ *
+ * The first waits stay at the queue pace (60s): healthy albums settle within
+ * the first couple of checks, so a merchant sees no added delay. A wait that
+ * has already burned several minutes is almost certainly an album whose
+ * declared photos will never all arrive (or a download that gave up), so
+ * re-checking it every minute only churns the log and the claim queue.
+ * Widening to 2m then 5m cuts those no-hope checks from ~60/hour to ~12/hour
+ * while the ten-minute idle seal in the album completion evidence still ends
+ * the wait on the same schedule as before.
+ */
+export function resolveProductMediaWaitIntervalMs(elapsedWaitingMs: number): number {
+  const elapsed = Number.isFinite(elapsedWaitingMs) ? Math.max(0, elapsedWaitingMs) : 0;
+  if (elapsed < 2 * 60_000) return PRODUCT_MEDIA_WAIT_INTERVALS_MS[0];
+  if (elapsed < 6 * 60_000) return PRODUCT_MEDIA_WAIT_INTERVALS_MS[1];
+  return PRODUCT_MEDIA_WAIT_INTERVALS_MS[2];
+}
+
+function productMediaWaitIntervalForJob(job: { createdAt: Date | string }): number {
+  const createdMs = new Date(job.createdAt).getTime();
+  return resolveProductMediaWaitIntervalMs(
+    Number.isFinite(createdMs) ? Date.now() - createdMs : 0,
+  );
+}
 
 /**
  * What a product group already has stored, so a group is read once per version
@@ -1527,7 +1563,7 @@ export async function processProductExtractionJob(
           stage: "media",
           reasonCode: "WAITING_MEDIA",
           lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
-          nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+          nextRunAt: new Date(Date.now() + productMediaWaitIntervalForJob(job)),
           attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
         });
         return;
@@ -1586,7 +1622,7 @@ export async function processProductExtractionJob(
       stage: "media",
       reasonCode: "WAITING_MEDIA",
       lastError: mediaGate.reason,
-      nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+      nextRunAt: new Date(Date.now() + productMediaWaitIntervalForJob(job)),
       // The claim spent an attempt to answer "not yet"; give it back. The quota
       // path already refunds this way, and for the same reason: a job must not
       // exhaust its retries on something that is not its failure. Without it,
@@ -1741,7 +1777,30 @@ export async function processProductExtractionJob(
   });
   const aiSources =
     foldedSources.aiSources.length > 0 ? foldedSources.aiSources : sources;
+  // Stored photos that were selected but every one failed to read. That is
+  // our failure, not the group's emptiness: the photos are in storage, so
+  // the job retries on the normal ladder instead of completing as though
+  // nothing arrived — a storage outage otherwise reads exactly like
+  // «nothing to extract» and the offer vanishes without a trace.
+  const visionReadFailure = totalVisionReadFailure(visionImages);
   if (!aiSources.some((source) => source.text) && !visionUsed) {
+    if (visionReadFailure) {
+      await recordExtractionEvent({
+        workspaceId: job.workspaceId,
+        event: VISION_READ_FAILED_EVENT,
+        jobId: job.id,
+        context: {
+          messageId: job.messageId,
+          stored: visionImages.stored,
+          readFailures: visionImages.readFailures,
+          failureKind: visionReadFailure.kind,
+          failureReason: visionReadFailure.reason,
+        },
+      });
+      throw new Error(
+        `PRODUCT_VISION_MEDIA_READ_FAILED:${visionReadFailure.kind}`,
+      );
+    }
     // Nothing readable: not a failure, but the merchant has to be told the
     // group carried no text and no picture anyone could open.
     await updateJob(job, {
@@ -1753,6 +1812,9 @@ export async function processProductExtractionJob(
     });
     return;
   }
+  // Media preparation may outlive the claim. Refresh it only if this worker
+  // still owns the same generation before starting a metered extraction.
+  if (!(await updateJob(job, { stage: "extraction" }))) return;
   let extraction: Awaited<ReturnType<typeof extractWhatsAppProductCandidates>>;
   try {
     extraction = await extractWhatsAppProductCandidates(
@@ -1773,6 +1835,23 @@ export async function processProductExtractionJob(
     // model had written.
     await recordRejectedExtractionResponses(job, error);
     throw error;
+  }
+  if (visionReadFailure) {
+    // The text carried this extraction, but every photo failed to read. The
+    // suggestion says so in its unread count; the event says why, so a
+    // storage outage is diagnosable from the job record instead of logs.
+    await recordExtractionEvent({
+      workspaceId: job.workspaceId,
+      event: VISION_READ_FAILED_EVENT,
+      jobId: job.id,
+      context: {
+        messageId: job.messageId,
+        stored: visionImages.stored,
+        readFailures: visionImages.readFailures,
+        failureKind: visionReadFailure.kind,
+        failureReason: visionReadFailure.reason,
+      },
+    });
   }
   // Re-attach any unseen sibling photos of a confirmed album onto the candidate
   // that claimed their sampled album photos so all album photos stay with the
@@ -1899,7 +1978,7 @@ export async function processProductExtractionJob(
     senderId:
       sourceMessages.find((message) => message.senderId)?.senderId ?? null,
   });
-  const persisted = await db.transaction(async (transaction) => {
+  const persistExtraction = () => db.transaction(async (transaction) => {
     await transaction.execute(sql`
       SELECT pg_advisory_xact_lock(
         hashtextextended(${`product-extraction:${job.workspaceId}`}, 0)
@@ -2446,6 +2525,8 @@ export async function processProductExtractionJob(
                 signals: [],
               },
             ];
+      // Batch per suggestion; keep invalid scores out of the entire insert.
+      const matches: (typeof menaProductMatchCandidates.$inferInsert)[] = [];
       for (const matchCandidate of matchCandidateRows) {
         const candidateScore = normalizeMatchScore(matchCandidate.score);
         if (candidateScore.formatted === null) {
@@ -2463,7 +2544,7 @@ export async function processProductExtractionJob(
           );
           continue;
         }
-        await transaction.insert(menaProductMatchCandidates).values({
+        matches.push({
           id: randomUUID(),
           workspaceId: job.workspaceId,
           suggestionId,
@@ -2474,13 +2555,18 @@ export async function processProductExtractionJob(
           signals: sanitizeJsonbValue(matchCandidate.signals ?? []),
         });
       }
-      for (const messageId of candidate.sourceMessageIds) {
-        await transaction.insert(productExtractionSources).values({
-          workspaceId: job.workspaceId,
-          messageId,
-          suggestionId,
-          itemIndex: itemIndex + 1,
-        });
+      if (matches.length) {
+        await transaction.insert(menaProductMatchCandidates).values(matches);
+      }
+      if (candidate.sourceMessageIds.length) {
+        await transaction.insert(productExtractionSources).values(
+          candidate.sourceMessageIds.map((messageId) => ({
+            workspaceId: job.workspaceId,
+            messageId,
+            suggestionId,
+            itemIndex: itemIndex + 1,
+          })),
+        );
       }
     }
     return {
@@ -2492,6 +2578,16 @@ export async function processProductExtractionJob(
     };
   });
 
+  // PostgreSQL aborted the entire transaction on either conflict. Retry once
+  // with fresh locks and ownership checks, not another metered model call.
+  // Never infer rollback from a lost connection or an ambiguous commit.
+  const persisted = await persistExtraction().catch((error: unknown) => {
+    const cause = error instanceof Error && !("code" in error) ? error.cause : error;
+    const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+    if (code !== "40001" && code !== "40P01") throw error;
+    logger.warn({ jobId: job.id, code }, "PRODUCT_EXTRACTION_TRANSACTION_RETRY");
+    return persistExtraction();
+  });
   if (persisted.outcome === "claim_lost") {
     await releaseSupersededGeneration(job);
     logger.info(
@@ -2972,7 +3068,14 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
           const failureReason: ExtractionReasonCode =
             plan.kind === "quota_pause"
               ? "PAUSED_AI_QUOTA"
-              : reasonCodeFromLastError(reason);
+              : plan.kind === "storage_pause"
+                ? // Parked on the storage org quota, not dead: the photos are
+                  // stored and the job wakes after the cycle reset re-tests
+                  // the read path. FAILED_MEDIA_UNRECOVERABLE would tell the
+                  // merchant the pictures are gone when they are merely
+                  // unreachable for now.
+                  "WAITING_MEDIA"
+                : reasonCodeFromLastError(reason);
           const updated = await updateJob(job, {
             status: plan.status,
             stage:
@@ -3000,7 +3103,9 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
             return;
           }
           const willRetry =
-            plan.kind === "retry" || plan.kind === "provider_backoff";
+            plan.kind === "retry" ||
+            plan.kind === "provider_backoff" ||
+            plan.kind === "storage_pause";
           await recordExtractionEvent({
             workspaceId: job.workspaceId,
             event: extractionEventForReason(failureReason),
@@ -3021,7 +3126,11 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
                 { markQuotaPaused: plan.kind === "quota_pause" },
               )
             : 0;
-          if (plan.kind === "quota_pause" || plan.kind === "provider_backoff") {
+          if (
+            plan.kind === "quota_pause" ||
+            plan.kind === "provider_backoff" ||
+            plan.kind === "storage_pause"
+          ) {
             logger.warn(
               {
                 workspaceId: job.workspaceId,
@@ -3033,7 +3142,9 @@ export async function processWhatsAppProductExtractionQueue(): Promise<number> {
               },
               plan.kind === "quota_pause"
                 ? "PRODUCT_EXTRACTION_PAUSED_FOR_AI_QUOTA"
-                : "PRODUCT_EXTRACTION_BACKED_OFF_FOR_PROVIDER",
+                : plan.kind === "storage_pause"
+                  ? "PRODUCT_EXTRACTION_PAUSED_FOR_STORAGE_QUOTA"
+                  : "PRODUCT_EXTRACTION_BACKED_OFF_FOR_PROVIDER",
             );
           } else {
             logger.error(

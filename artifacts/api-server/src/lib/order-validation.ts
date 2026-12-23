@@ -16,7 +16,11 @@ export type CreateOrderInput = {
     instanceName: string;
     remoteJidHash: string;
   };
-  items: Array<{ productId: string; quantity: number }>;
+  items: Array<{
+    productId: string;
+    quantity: number;
+    expectedPrice?: { amount: string; currency: string };
+  }>;
 };
 
 export type OrderableProduct = {
@@ -154,10 +158,23 @@ export function parseCreateOrderInput(value: unknown): CreateOrderInput | null {
     ) {
       return null;
     }
+    let expectedPrice: { amount: string; currency: string } | undefined;
+    if ("expectedPrice" in item) {
+      const price = item.expectedPrice;
+      if (
+        !price || typeof price !== "object" ||
+        !("amount" in price) || typeof price.amount !== "string" ||
+        moneyToMinorUnits(price.amount) === null ||
+        !("currency" in price) || typeof price.currency !== "string" ||
+        !/^[A-Z]{3}$/.test(price.currency)
+      ) return null;
+      expectedPrice = { amount: price.amount, currency: price.currency };
+    }
     productIds.add(item.productId);
     items.push({
       productId: item.productId,
       quantity: item.quantity as number,
+      ...(expectedPrice ? { expectedPrice } : {}),
     });
   }
   return {
@@ -377,6 +394,7 @@ export function calculateOrder(
         | "PRODUCT_UNAVAILABLE"
         | "PRODUCT_NOT_ORDERABLE"
         | "INSUFFICIENT_STOCK"
+        | "PRODUCT_PRICE_CHANGED"
         | "INVALID_PRODUCT_PRICE"
         | "ORDER_TOTAL_TOO_LARGE";
     } {
@@ -413,6 +431,12 @@ export function calculateOrder(
       (currency !== null && currency !== product.currency)
     ) {
       return { error: "INVALID_PRODUCT_PRICE" };
+    }
+    // The client supplies a precondition, never the authoritative price.
+    const expected = requestedItem.expectedPrice;
+    if (expected && (expected.currency !== product.currency ||
+      moneyToMinorUnits(expected.amount) !== unitPriceMinorUnits)) {
+      return { error: "PRODUCT_PRICE_CHANGED" };
     }
     currency = product.currency;
     const lineTotalMinorUnits = unitPriceMinorUnits * requestedItem.quantity;

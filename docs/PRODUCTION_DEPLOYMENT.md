@@ -361,7 +361,8 @@ What the file guarantees, and why each decision is written down:
 
 - **One API process owns the queues.** In-process workers start only after the process acquires the PostgreSQL advisory lock in `artifacts/api-server/src/lib/queue-driver-lock.ts`; an extra replica still serves HTTP but does not run queue loops. The compose file declares one `api` service because one is enough, and `scripts/deploy-contract.test.mjs` fails if a replica is added without a deliberate decision. External cron (`GET`/`POST /api/internal/worker-tick`) or `start:worker` remain available when HTTP and workers are split across services.
 - **Evolution is bound to `127.0.0.1`** (`127.0.0.1:${EVOLUTION_PORT:-8082}:8080`). Its unauthenticated management surface is not exposed to the internet; only `api` publishes `${API_PORT:-8080}:8080`, which should sit behind a TLS reverse proxy restricted by `MENA_CORS_ORIGINS`. Until a proxy exists, Compose sets `MENA_TRUST_PROXY=false` so a client cannot forge `X-Forwarded-For` to choose its own rate-limit key; once the proxy is in place, set `MENA_TRUST_PROXY=1` in `.env`.
-- **Bridge state lives in a named volume** (`menaflow_evolution_instances`, mounted at `/evolution/instances` for Evolution's SQLite store), not a bind mount: a bind mount inherits host permissions and is the usual way a container "loses" its state between restarts. Application data lives in managed Supabase Postgres and Supabase Storage, not on the Compose host.
+- **Evolution has its own PostgreSQL database** (`EVOLUTION_DATABASE_URL`, required). It holds the instances and WhatsApp session keys, so losing it unlinks every number: back it up. Evolution supports only PostgreSQL or MySQL and runs its own migrations, so it must never be given the application's `DATABASE_URL`.
+- **Bridge files live in a named volume** (`menaflow_evolution_instances`, mounted at `/evolution/instances`), not a bind mount: a bind mount inherits host permissions and is the usual way a container "loses" its state between restarts. Application data lives in managed Supabase Postgres and Supabase Storage, not on the Compose host.
 - **Evolution is pinned** (`EVOLUTION_IMAGE`). `latest` turns a restart into a silent upgrade of the component that talks to WhatsApp.
 - **No Postgres service.** `lib/db/src/index.ts` refuses any host other than `*.supabase.co` / `*.pooler.supabase.com`. The database is managed at Supabase because the media bucket lives there too; a compose Postgres would pass its health check and then fail on the first query. `scripts/deploy-contract.test.mjs` fails if one is added back.
 - **The image carries no `pg_dump`.** A backup tool inside the application container with the production credentials is a second way into the database from an HTTP-bug surface. Backups run from an operator machine or a scheduled job.
@@ -458,3 +459,62 @@ The worker requires `EXPO_PUSH_ACCESS_TOKEN` and the push worker to be enabled;
 `push-notification-retention` prunes settled/expired rows after retention.
 Both schema changes are additive; no production migration is applied by a local
 build or by these instructions.
+
+## Release gates: WhatsApp edit ordering and mobile connectivity
+
+1. Verify the target project and its migration ledger, take a restorable backup,
+   and rehearse on staging first. For new databases apply
+   `supabase/migrations/20261223000000_whatsapp_provider_edited_at.sql` before
+   starting the new API or workers. The Drizzle snapshot is **not** a second
+   production migration. Do not backfill the edit clock from local `updated_at`.
+   Verify the following returns `timestamp with time zone` and `YES`:
+
+   ```sql
+   SELECT data_type, is_nullable FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name = 'mena_whatsapp_messages'
+     AND column_name = 'provider_edited_at';
+   ```
+
+   On MenaFlow the live ledger records `20261223223450`, mapped in
+   `migration-history.test.mjs`. Do not reapply it. Drain old writers,
+   deploy the API and workers, check `/api/readyz` for HTTP 200 and no stale
+   workers. If rolling the app back, keep the nullable column; older writers
+   cannot enforce provider edit ordering. Pause ingestion if ordering is at risk.
+2. In a dedicated test workspace with test recipients, send the same WhatsApp
+   image twice, then newer and older timestamped edits. Verify one message,
+   one extraction job and the newest price. Use a private test Page and linked
+   Instagram test account for a single scheduled image. Compare remote IDs
+   with saved channel results. For an uncertain result follow
+   `PUBLISHING_RECOVERY.md`; never retry merely because a response was lost.
+   Use a capped provider account and compare workspace usage before and after
+   one accepted draft and one rejected draft. Check vendor spend separately.
+3. Match production CPU, memory, DB pool, latency and replica count before
+   interpreting load measurements. Record throughput, p95/p99, errors, pool
+   wait time and peak RSS under normal traffic and bursts; verify one stock
+   reservation per available unit and no duplicate replies before promoting.
+4. From `artifacts/menaflow-mobile`, export both Metro bundles with
+   `pnpm exec expo export --platform android --platform ios --output-dir dist/native`.
+   This does not compile or sign native code. With the intended EAS project,
+   preview variables and signing credentials configured, run
+   `eas build --platform all --profile preview`. Install on both platforms.
+   Disconnect during a list refresh and during order creation. Confirm that
+   reconnecting retries failed reads without replaying writes. Check the order
+   list before manually retrying a timed-out order. Confirm Arabic RTL layout,
+   screen reader announcements and switching workspaces on a slow connection.
+
+### Decision: recovery of paid extraction results
+
+The job's `rawExtractionResponse` is diagnostic data, not a replay cache. It
+may contain a rejected answer and is not proof of a committed suggestion or a
+charge. Retry confirmed transaction aborts in memory, but do not automatically
+reuse this field after a crash. Existing suggestion snapshots and input hashes
+can identify an already committed result, not an in-flight provider request.
+
+A durable checkpoint would need a separate accepted-result state scoped to the
+workspace, job generation, source content and media fingerprints, prompt/model
+version and billing period. Require claim fencing, redaction, bounded retention,
+workspace deletion coverage and atomic consumption with the suggestion write.
+Reject stale input on recovery. A crash between provider acceptance and the
+checkpoint still requires provider-side idempotency or a verifiable request
+receipt. Do not promise exactly-once vendor billing or enable a raw-response
+cache without these controls and a reviewed retention policy.

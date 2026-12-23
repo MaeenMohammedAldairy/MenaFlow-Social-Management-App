@@ -475,11 +475,11 @@ test(
             save([
               { messageId: "album-p1", included: true, coverMediaId: "med-p2" },
             ]),
-            /INVALID_CHOICE/,
+            /COVER_MEDIA_INVALID/,
           );
           await assert.rejects(
             save([{ messageId: "album-p1", included: true, primaryAd: true }]),
-            /INVALID_CHOICE/,
+            /PRIMARY_AD_REQUIRES_TEXT/,
           );
           await pool.query(
             `UPDATE mena_whatsapp_content_associations SET decided_by='whatsapp-vision-match' WHERE content_bundle_id=$1`,
@@ -519,13 +519,15 @@ test(
           });
           const dest = (await resolveProductGroup("ws", "dest-1")).bundleId;
           const move = [{ messageId: "album-p3", included: false }];
-          await assert.rejects(save(move, dest), /INVALID_CHOICE/);
+          // Each refusal now carries the code of the rule that refused it,
+          // so the editor can name the fix instead of one generic failure.
+          await assert.rejects(save(move, dest), /MOVE_SENDER_MISMATCH/);
           await pool.query(
             `UPDATE mena_whatsapp_messages SET sender_id='phone:967777187184' WHERE id in ('dest-1','dest-2')`,
           );
           await assert.rejects(
             save([...move, { messageId: "album-cap", included: false }], dest),
-            /INVALID_CHOICE/,
+            /MOVE_WITH_TEXT_NOT_ALLOWED/,
           );
           assert.deepEqual(
             await resolveProductGroup("ws", "album-p3"),
@@ -534,7 +536,7 @@ test(
           );
           await pool.query(`INSERT INTO mena_whatsapp_content_associations (id,owner_id,workspace_id,instance_name,group_id,left_message_id,right_message_id,decision,decided_by)
         VALUES ('transfer-veto','owner','ws','inst','g1','album-p3','dest-1','rejected','owner')`);
-          await assert.rejects(save(move, dest), /INVALID_CHOICE/);
+          await assert.rejects(save(move, dest), /MOVE_BLOCKED_BY_REJECTION/);
           await pool.query(
             "DELETE FROM mena_whatsapp_content_associations WHERE id='transfer-veto'",
           );

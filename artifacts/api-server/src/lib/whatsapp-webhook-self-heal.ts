@@ -12,7 +12,7 @@
  * an orphan holding a different number is not skipped.
  */
 
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   db,
   menaInboundWebhookEvents,
@@ -24,10 +24,13 @@ import { logger } from "./logger.ts";
 import {
   configureWhatsAppWebhook,
   EvolutionApiError,
+  evolutionConnectionState,
+  evolutionRequest,
   resolveWhatsAppWebhookSecret,
   whatsappWebhookUrl,
 } from "./whatsapp-evolution.ts";
 import { isInboundWebhookRejection } from "./inbound-webhook-diagnostics.ts";
+import { finishPendingWhatsAppUnlinks } from "./whatsapp-pending-unlink.ts";
 import {
   sweepOrphanWhatsAppInstances,
   type OrphanSweepResult,
@@ -35,6 +38,8 @@ import {
 import {
   DEFAULT_SELF_HEAL_PROBE_WINDOW_MS,
   DEFAULT_SELF_HEAL_RECONFIGURE_COOLDOWN_MS,
+  DEFAULT_SELF_HEAL_SILENCE_COOLDOWN_MS,
+  DEFAULT_SELF_HEAL_SILENCE_MS,
   DEFAULT_SELF_HEAL_VERIFY_WINDOW_MS,
   SELF_HEAL_ADVISORY_LOCK_KEY,
   WHATSAPP_WEBHOOK_PROCESSED_EVENT,
@@ -122,9 +127,50 @@ export async function probeWhatsAppInboundHealth(
       workspaceId: menaWhatsAppConnections.workspaceId,
       instanceName: menaWhatsAppConnections.instanceName,
       phoneNumber: menaWhatsAppConnections.phoneNumber,
+      connectedAt: menaWhatsAppConnections.connectedAt,
     })
     .from(menaWhatsAppConnections)
     .where(eq(menaWhatsAppConnections.status, "connected"));
+
+  // Silence evidence lives outside the probe window: the last accepted event
+  // per active instance, however old it is. A lookup failure degrades to "not
+  // measured" (empty record) rather than failing the whole probe — the cycle
+  // then simply behaves as it did before silence detection existed.
+  const lastProcessedAtByInstance: Record<string, Date | null> = {};
+  try {
+    const activeInstanceNames = [
+      ...new Set(connections.map((row) => row.instanceName)),
+    ];
+    for (const instanceName of activeInstanceNames) {
+      lastProcessedAtByInstance[instanceName] = null;
+    }
+    if (activeInstanceNames.length > 0) {
+      const rows = await db
+        .select({
+          instanceName: menaInboundWebhookEvents.instanceName,
+          lastAt: sql<Date | null>`max(${menaInboundWebhookEvents.createdAt})`,
+        })
+        .from(menaInboundWebhookEvents)
+        .where(
+          and(
+            eq(menaInboundWebhookEvents.platform, "whatsapp"),
+            eq(
+              menaInboundWebhookEvents.event,
+              WHATSAPP_WEBHOOK_PROCESSED_EVENT,
+            ),
+            inArray(menaInboundWebhookEvents.instanceName, activeInstanceNames),
+          ),
+        )
+        .groupBy(menaInboundWebhookEvents.instanceName);
+      for (const row of rows) {
+        if (row.instanceName) {
+          lastProcessedAtByInstance[row.instanceName] = row.lastAt ?? null;
+        }
+      }
+    }
+  } catch (error) {
+    logger.warn({ error }, "WHATSAPP_SELF_HEAL_PROCESSED_LOOKUP_FAILED");
+  }
 
   const unknownInstanceNames = [
     ...new Set(
@@ -162,7 +208,9 @@ export async function probeWhatsAppInboundHealth(
       workspaceId: connection.workspaceId,
       instanceName: connection.instanceName,
       phoneNumber: connection.phoneNumber ?? null,
+      connectedAt: connection.connectedAt ?? null,
     })),
+    lastProcessedAtByInstance,
   };
 }
 
@@ -201,6 +249,7 @@ export type DetailedRepairResult = RepairResult & {
   sweep: OrphanSweepResult | null;
   configurationCode: string | null;
   reconfigureFailures: ReconfigureFailure[];
+  reconnectedInstanceNames: string[];
 };
 
 /**
@@ -243,6 +292,41 @@ export async function repairWhatsAppInbound(input: {
     );
   }
 
+  // Silence repair, before any reconfigure: a session Evolution itself does
+  // not report as open will never deliver events no matter how often its
+  // webhook is re-set, so ask Evolution to reconnect it first. An instance
+  // already open is left alone — its silence is a quiet inbox, not a death.
+  const reconnectedInstanceNames: string[] = [];
+  if (input.plan.needsReconnect) {
+    const silentNames = [...new Set(input.plan.silentInstanceNames ?? [])];
+    for (const instanceName of silentNames) {
+      try {
+        const state = await evolutionConnectionState(instanceName).catch(
+          () => null,
+        );
+        if (state !== "open") {
+          await evolutionRequest(
+            `instance/connect/${encodeURIComponent(instanceName)}`,
+          );
+          reconnectedInstanceNames.push(instanceName);
+        }
+        logger.info(
+          { instanceName, state },
+          "WHATSAPP_SELF_HEAL_RECONNECT_ATTEMPTED",
+        );
+      } catch (error) {
+        const code =
+          error instanceof EvolutionApiError
+            ? error.message
+            : "EVOLUTION_RECONNECT_FAILED";
+        logger.warn(
+          { instanceName, code },
+          "WHATSAPP_SELF_HEAL_RECONNECT_FAILED",
+        );
+      }
+    }
+  }
+
   const reconfiguredInstanceNames: string[] = [];
   const reconfigureFailures: ReconfigureFailure[] = [];
   if (wantsReconfigure) {
@@ -277,11 +361,14 @@ export async function repairWhatsAppInbound(input: {
   }
 
   const repaired =
-    deletedInstanceNames.length > 0 || reconfiguredInstanceNames.length > 0;
+    deletedInstanceNames.length > 0 ||
+    reconfiguredInstanceNames.length > 0 ||
+    reconnectedInstanceNames.length > 0;
   return {
     repairStartedAt: repaired ? now : null,
     deletedInstanceNames,
     reconfiguredInstanceNames,
+    reconnectedInstanceNames,
     sweep,
     configurationCode: configuration.code,
     reconfigureFailures,
@@ -336,8 +423,13 @@ async function withSelfHealLock<T>(
 export async function runWhatsAppWebhookSelfHeal(
   now: Date = new Date(),
 ): Promise<void> {
-  const outcome = await withSelfHealLock(() =>
-      executeSelfHealCycle({
+  const outcome = await withSelfHealLock(async () => {
+      try {
+        await finishPendingWhatsAppUnlinks(now);
+      } catch (error) {
+        logger.warn({ error }, "WHATSAPP_PENDING_UNLINK_RUN_FAILED");
+      }
+      return executeSelfHealCycle({
         now,
         probeHealth: () => probeWhatsAppInboundHealth(now),
         validateConfig: validateWhatsAppWebhookConfiguration,
@@ -350,13 +442,21 @@ export async function runWhatsAppWebhookSelfHeal(
           "WHATSAPP_SELF_HEAL_RECONFIGURE_COOLDOWN_MS",
           DEFAULT_SELF_HEAL_RECONFIGURE_COOLDOWN_MS,
         ),
+        silenceThresholdMs: envDuration(
+          "WHATSAPP_SELF_HEAL_SILENCE_MS",
+          DEFAULT_SELF_HEAL_SILENCE_MS,
+        ),
+        silenceCooldownMs: envDuration(
+          "WHATSAPP_SELF_HEAL_SILENCE_COOLDOWN_MS",
+          DEFAULT_SELF_HEAL_SILENCE_COOLDOWN_MS,
+        ),
         verifyWindowMs: envDuration(
           "WHATSAPP_SELF_HEAL_VERIFY_WINDOW_MS",
           DEFAULT_SELF_HEAL_VERIFY_WINDOW_MS,
         ),
         logger,
-      }),
-  );
+      });
+  });
   if (!outcome.acquired) {
     logger.debug({}, "WHATSAPP_SELF_HEAL_LOCK_BUSY");
   }

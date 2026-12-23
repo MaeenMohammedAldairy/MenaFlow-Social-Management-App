@@ -40,9 +40,11 @@ import { assertWorkspaceContext } from "./workspace-record-access";
 import {
   FAILED_MEDIA_REVIVAL_COOLDOWN_MS,
   MEDIA_UPSTREAM_EXPIRY_AGE_MS,
+  isStorageQuotaUploadError,
   mediaDownloadAttemptLimit,
   mediaDownloadFailureReason,
   mediaDownloadRetryAt,
+  mediaStorageQuotaRetryAt,
   messageAgeMs,
   shouldReviveFailedMedia,
   sortWhatsAppMediaByUrgency,
@@ -266,21 +268,37 @@ function mediaBuffer(payload: Record<string, unknown>): Buffer | null {
     const encoded = nested.base64.includes(",")
       ? nested.base64.slice(nested.base64.indexOf(",") + 1)
       : nested.base64;
+    // Metadata can understate the size. Avoid allocating an oversized decode;
+    // byteLength alone overestimates wrapped Base64, so bound that case too.
+    if (Buffer.byteLength(encoded, "base64") > MAX_WHATSAPP_MEDIA_BYTES) {
+      if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+        throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
+      }
+      const bounded = Buffer.allocUnsafe(MAX_WHATSAPP_MEDIA_BYTES + 1);
+      const written = bounded.write(encoded, "base64");
+      if (written > MAX_WHATSAPP_MEDIA_BYTES) {
+        throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
+      }
+      return written ? bounded.subarray(0, written) : null;
+    }
     const buffer = Buffer.from(encoded, "base64");
     return buffer.length > 0 ? buffer : null;
   }
   const serialized = asRecord(nested.buffer);
   if (
     serialized?.type === "Buffer" &&
-    Array.isArray(serialized.data) &&
-    serialized.data.every(
+    Array.isArray(serialized.data)
+  ) {
+    if (serialized.data.length > MAX_WHATSAPP_MEDIA_BYTES) {
+      throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
+    }
+    if (!serialized.data.every(
       (byte) =>
         typeof byte === "number" &&
         Number.isInteger(byte) &&
         byte >= 0 &&
         byte <= 255,
-    )
-  ) {
+    )) return null;
     const buffer = Buffer.from(serialized.data);
     return buffer.length > 0 ? buffer : null;
   }
@@ -332,7 +350,8 @@ async function hasUsableFile(
   provider: string,
 ): Promise<boolean> {
   if (!filePath) return false;
-  if (provider === "supabase") return hasMediaObject(filePath);
+  if (provider === "supabase" || provider === "r2")
+    return hasMediaObject(filePath);
   try {
     const file = await stat(filePath);
     return file.isFile() && file.size > 0;
@@ -410,7 +429,7 @@ type AcquiredMedia =
       storageKey: string;
       storagePath: string;
       thumbnailPath: string | null;
-      provider: "supabase" | "local";
+      provider: "supabase" | "r2" | "local";
       fileName: string;
       sizeBytes: number;
       downloadMs: number;
@@ -529,7 +548,7 @@ async function acquireAndStoreMediaBuffer(input: {
   );
   const uploadMs = Math.round(performance.now() - uploadStartedAt);
   const storagePath =
-    provider === "supabase"
+    provider === "supabase" || provider === "r2"
       ? objectPath
       : path.join(
           MEDIA_ROOT,
@@ -551,7 +570,7 @@ async function acquireAndStoreMediaBuffer(input: {
     try {
       const thumbnail = await createMediaThumbnail(downloaded.buffer);
       const thumbObjectPath = thumbnailObjectPath(objectPath);
-      if (provider === "supabase") {
+      if (provider === "supabase" || provider === "r2") {
         await storeMediaObject(thumbObjectPath, thumbnail, "image/webp");
         thumbnailPath = thumbObjectPath;
       } else {
@@ -942,12 +961,20 @@ async function storeMedia(
     });
     const unsupported = UNSUPPORTED_MEDIA_REASONS.has(failureReason);
     const terminalStatus = unsupported ? "not_required" : "failed";
+    // A storage-quota refusal (402) parks the row for hours with the attempt
+    // refunded below: the bytes came from the provider fine, only the store
+    // is refused until the org cycle resets, and failing terminally here
+    // would discard media WhatsApp may not serve again.
+    const storageQuota = isStorageQuotaUploadError(failureReason);
     const retry =
       !unsupported &&
-      isRetryableMediaError(failureReason) &&
-      attempt.downloadAttempts < attemptLimit;
+      (storageQuota ||
+        (isRetryableMediaError(failureReason) &&
+          attempt.downloadAttempts < attemptLimit));
     const retryAt = retry
-      ? nextRetryAt(attempt.downloadAttempts, new Date())
+      ? storageQuota
+        ? mediaStorageQuotaRetryAt(new Date())
+        : nextRetryAt(attempt.downloadAttempts, new Date())
       : null;
     const settledRow = await runWithActiveParentMessageLock(
       message.workspaceId,
@@ -960,6 +987,13 @@ async function storeMedia(
             failureReason,
             lastError: failureReason,
             nextAttemptAt: retryAt,
+            // The quota refusal is not this row's failure: give the attempt
+            // back so a long restriction cannot exhaust the limit.
+            ...(storageQuota
+              ? {
+                  downloadAttempts: sql`greatest(${menaWhatsAppMessageMedia.downloadAttempts} - 1, 0)`,
+                }
+              : {}),
             updatedAt: new Date(),
           })
           .where(claimFence)
@@ -1216,11 +1250,15 @@ async function storeDirectMedia(
       messageAgeMs: messageAgeMs(media.createdAt, new Date()),
       errorCode,
     });
+    const storageQuota = isStorageQuotaUploadError(failureReason);
     const retry =
-      isRetryableMediaError(failureReason) &&
-      attempt.downloadAttempts < attemptLimit;
+      storageQuota ||
+      (isRetryableMediaError(failureReason) &&
+        attempt.downloadAttempts < attemptLimit);
     const retryAt = retry
-      ? nextRetryAt(attempt.downloadAttempts, new Date())
+      ? storageQuota
+        ? mediaStorageQuotaRetryAt(new Date())
+        : nextRetryAt(attempt.downloadAttempts, new Date())
       : null;
     const [settledRow] = await db
       .update(menaWhatsAppDirectMessageMedia)
@@ -1229,6 +1267,13 @@ async function storeDirectMedia(
         errorCode: failureReason,
         lastError: failureReason,
         nextAttemptAt: retryAt,
+        // Refund the attempt: the org quota refused the store, and a long
+        // restriction must not exhaust this row's attempt limit.
+        ...(storageQuota
+          ? {
+              downloadAttempts: sql`greatest(${menaWhatsAppDirectMessageMedia.downloadAttempts} - 1, 0)`,
+            }
+          : {}),
         updatedAt: new Date(),
       })
       .where(
@@ -1829,12 +1874,16 @@ async function buildMediaThumbnail(
     throw new Error("MEDIA_SOURCE_UNAVAILABLE");
   }
   const original =
-    candidate.storageProvider === "supabase"
+    candidate.storageProvider === "supabase" ||
+    candidate.storageProvider === "r2"
       ? await readMediaObject(candidate.storagePath)
       : await readLocalMedia(candidate.storagePath);
   const thumbnail = await createMediaThumbnail(original);
   let thumbnailPath = thumbnailObjectPath(candidate.storagePath);
-  if (candidate.storageProvider === "supabase") {
+  if (
+    candidate.storageProvider === "supabase" ||
+    candidate.storageProvider === "r2"
+  ) {
     await storeMediaObject(thumbnailPath, thumbnail, "image/webp");
   } else {
     thumbnailPath = path.join(
