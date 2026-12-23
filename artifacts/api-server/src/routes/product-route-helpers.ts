@@ -296,66 +296,70 @@ export async function catalogProductResponses(
     if (product.supplierId) supplierIds.add(product.supplierId);
     if (product.preferredOfferId) offerIds.add(product.preferredOfferId);
   }
-  const [storedMediaRows, supplierRows, offerRows] = await Promise.all([
-    storedMediaIds.size
-      ? db
-          .select({
-            id: menaWhatsAppMessageMedia.id,
-            mediaType: menaWhatsAppMessageMedia.mediaType,
-          })
-          .from(menaWhatsAppMessageMedia)
-          .where(
-            and(
-              eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-              eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-              inArray(menaWhatsAppMessageMedia.id, [...storedMediaIds]),
-            ),
-          )
-      : [],
-    supplierIds.size
-      ? db
-          .select({
-            id: menaProductSuppliers.id,
-            displayName: menaProductSuppliers.displayName,
-            preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
-            role: menaProductSuppliers.role,
-            trust: menaProductSuppliers.trust,
-            productMessageCount: menaProductSuppliers.productMessageCount,
-            lastSeenAt: menaProductSuppliers.lastSeenAt,
-          })
-          .from(menaProductSuppliers)
-          .where(
-            and(
-              eq(menaProductSuppliers.workspaceId, workspaceId),
-              inArray(menaProductSuppliers.id, [...supplierIds]),
-            ),
-          )
-      : [],
-    offerIds.size
-      ? db
-          .select({
-            id: menaProductSupplierOffers.id,
-            supplierId: menaProductSupplierOffers.supplierId,
-            productId: menaProductSupplierOffers.productId,
-            suggestionId: menaProductSupplierOffers.suggestionId,
-            label: menaProductSupplierOffers.label,
-            price: menaProductSupplierOffers.price,
-            currency: menaProductSupplierOffers.currency,
-            rawPriceText: menaProductSupplierOffers.rawPriceText,
-            status: menaProductSupplierOffers.status,
-            confidence: menaProductSupplierOffers.confidence,
-            observedAt: menaProductSupplierOffers.observedAt,
-            expiresAt: menaProductSupplierOffers.expiresAt,
-          })
-          .from(menaProductSupplierOffers)
-          .where(
-            and(
-              eq(menaProductSupplierOffers.workspaceId, workspaceId),
-              inArray(menaProductSupplierOffers.id, [...offerIds]),
-            ),
-          )
-      : [],
-  ]);
+  const [storedMediaResult, supplierRowsResult, offerRowsResult] =
+    await Promise.all([
+      storedMediaIds.size
+        ? db
+            .select({
+              id: menaWhatsAppMessageMedia.id,
+              mediaType: menaWhatsAppMessageMedia.mediaType,
+            })
+            .from(menaWhatsAppMessageMedia)
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+                inArray(menaWhatsAppMessageMedia.id, [...storedMediaIds]),
+              ),
+            )
+        : null,
+      supplierIds.size
+        ? db
+            .select({
+              id: menaProductSuppliers.id,
+              displayName: menaProductSuppliers.displayName,
+              preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
+              role: menaProductSuppliers.role,
+              trust: menaProductSuppliers.trust,
+              productMessageCount: menaProductSuppliers.productMessageCount,
+              lastSeenAt: menaProductSuppliers.lastSeenAt,
+            })
+            .from(menaProductSuppliers)
+            .where(
+              and(
+                eq(menaProductSuppliers.workspaceId, workspaceId),
+                inArray(menaProductSuppliers.id, [...supplierIds]),
+              ),
+            )
+        : null,
+      offerIds.size
+        ? db
+            .select({
+              id: menaProductSupplierOffers.id,
+              supplierId: menaProductSupplierOffers.supplierId,
+              productId: menaProductSupplierOffers.productId,
+              suggestionId: menaProductSupplierOffers.suggestionId,
+              label: menaProductSupplierOffers.label,
+              price: menaProductSupplierOffers.price,
+              currency: menaProductSupplierOffers.currency,
+              rawPriceText: menaProductSupplierOffers.rawPriceText,
+              status: menaProductSupplierOffers.status,
+              confidence: menaProductSupplierOffers.confidence,
+              observedAt: menaProductSupplierOffers.observedAt,
+              expiresAt: menaProductSupplierOffers.expiresAt,
+            })
+            .from(menaProductSupplierOffers)
+            .where(
+              and(
+                eq(menaProductSupplierOffers.workspaceId, workspaceId),
+                inArray(menaProductSupplierOffers.id, [...offerIds]),
+              ),
+            )
+        : null,
+    ]);
+  const storedMediaRows = storedMediaResult ?? [];
+  const supplierRows = supplierRowsResult ?? [];
+  const offerRows = offerRowsResult ?? [];
   const storedPreviewById = new Map<string, ProductMediaPreview>();
   for (const media of storedMediaRows) {
     const url = productMediaUrl(media.id, media.mediaType, requestOrigin);

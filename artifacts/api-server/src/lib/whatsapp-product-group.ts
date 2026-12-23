@@ -526,11 +526,9 @@ export async function resolveProductGroups(
     ),
   ];
   const groupKeys = new Set(
-    initialRows
-      .filter((row): row is GroupMessageRow & { groupId: string } =>
-        Boolean(row.groupId),
-      )
-      .map((row) => groupScopeKey(row.instanceName, row.groupId)),
+    initialRows.flatMap((row) =>
+      row.groupId ? [groupScopeKey(row.instanceName, row.groupId)] : [],
+    ),
   );
 
   const associationsByGroup = new Map<string, AssociationRow[]>();

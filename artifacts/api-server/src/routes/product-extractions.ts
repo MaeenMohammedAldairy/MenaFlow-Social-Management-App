@@ -404,10 +404,10 @@ router.get(
     ];
     // Wave 2: page-scoped reads that depend only on `suggestions`.
     const [
-      workspaceProducts,
-      matchCandidateRows,
-      supplierOfferRows,
-      sourceRows,
+      workspaceProductsResult,
+      matchCandidateRowsResult,
+      supplierOfferRowsResult,
+      sourceRowsResult,
     ] = await Promise.all([
       possibleDuplicateSuggestions.length
         ? db
@@ -423,7 +423,7 @@ router.get(
             })
             .from(products)
             .where(eq(products.workspaceId, workspaceId))
-        : Promise.resolve([]),
+        : null,
       suggestionIds.length
         ? db
             .select()
@@ -439,7 +439,7 @@ router.get(
               asc(menaProductMatchCandidates.createdAt),
               asc(menaProductMatchCandidates.id),
             )
-        : Promise.resolve([]),
+        : null,
       suggestionIds.length
         ? db
             .select()
@@ -464,7 +464,7 @@ router.get(
               desc(menaProductSupplierOffers.observedAt),
               asc(menaProductSupplierOffers.id),
             )
-        : Promise.resolve([]),
+        : null,
       suggestionIds.length
         ? db
             .select({
@@ -514,8 +514,12 @@ router.get(
               asc(menaWhatsAppMessages.mediaGroupIndex),
               asc(menaWhatsAppMessages.id),
             )
-        : Promise.resolve([]),
+        : null,
     ]);
+    const workspaceProducts = workspaceProductsResult ?? [];
+    const matchCandidateRows = matchCandidateRowsResult ?? [];
+    const supplierOfferRows = supplierOfferRowsResult ?? [];
+    const sourceRows = sourceRowsResult ?? [];
     const duplicateProductsBySuggestionId = new Map(
       possibleDuplicateSuggestions.map((suggestion) => {
         const extracted = suggestion.extractedData as {
@@ -597,102 +601,109 @@ router.get(
       if (firstSourceId) firstSourceByGroupKey.set(groupKey, firstSourceId);
     }
     // Wave 3: dependent enrichment reads + batched bundle resolution in parallel.
-    const [candidateProducts, supplierRows, sourceMediaRows, resolvedBundles] =
-      await Promise.all([
-        candidateProductIds.length
-          ? db
-              .select({
-                id: products.id,
-                name: products.name,
-                sku: products.sku,
-                status: products.status,
-                description: products.description,
-                price: products.price,
-                currency: products.currency,
-                availability: products.availability,
-                category: products.category,
-                supplierId: products.supplierId,
-              })
-              .from(products)
-              .where(
-                and(
-                  eq(products.workspaceId, workspaceId),
-                  inArray(products.id, candidateProductIds),
+    const [
+      candidateProductsResult,
+      supplierRowsResult,
+      sourceMediaRowsResult,
+      resolvedBundles,
+    ] = await Promise.all([
+      candidateProductIds.length
+        ? db
+            .select({
+              id: products.id,
+              name: products.name,
+              sku: products.sku,
+              status: products.status,
+              description: products.description,
+              price: products.price,
+              currency: products.currency,
+              availability: products.availability,
+              category: products.category,
+              supplierId: products.supplierId,
+            })
+            .from(products)
+            .where(
+              and(
+                eq(products.workspaceId, workspaceId),
+                inArray(products.id, candidateProductIds),
+              ),
+            )
+        : null,
+      supplierIds.length
+        ? db
+            .select({
+              id: menaProductSuppliers.id,
+              displayName: menaProductSuppliers.displayName,
+              preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
+              role: menaProductSuppliers.role,
+              trust: menaProductSuppliers.trust,
+              productMessageCount: menaProductSuppliers.productMessageCount,
+              lastSeenAt: menaProductSuppliers.lastSeenAt,
+            })
+            .from(menaProductSuppliers)
+            .where(
+              and(
+                eq(menaProductSuppliers.workspaceId, workspaceId),
+                inArray(menaProductSuppliers.id, supplierIds),
+              ),
+            )
+        : null,
+      sourceMessageIds.length
+        ? db
+            .select({
+              messageId: menaWhatsAppMessageMedia.messageId,
+              id: menaWhatsAppMessageMedia.id,
+              mediaType: menaWhatsAppMessageMedia.mediaType,
+            })
+            .from(menaWhatsAppMessageMedia)
+            .innerJoin(
+              menaWhatsAppMessages,
+              and(
+                eq(
+                  menaWhatsAppMessages.id,
+                  menaWhatsAppMessageMedia.messageId,
                 ),
-              )
-          : Promise.resolve([]),
-        supplierIds.length
-          ? db
-              .select({
-                id: menaProductSuppliers.id,
-                displayName: menaProductSuppliers.displayName,
-                preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
-                role: menaProductSuppliers.role,
-                trust: menaProductSuppliers.trust,
-                productMessageCount: menaProductSuppliers.productMessageCount,
-                lastSeenAt: menaProductSuppliers.lastSeenAt,
-              })
-              .from(menaProductSuppliers)
-              .where(
-                and(
-                  eq(menaProductSuppliers.workspaceId, workspaceId),
-                  inArray(menaProductSuppliers.id, supplierIds),
+                eq(
+                  menaWhatsAppMessages.workspaceId,
+                  menaWhatsAppMessageMedia.workspaceId,
                 ),
-              )
-          : Promise.resolve([]),
-        sourceMessageIds.length
-          ? db
-              .select({
-                messageId: menaWhatsAppMessageMedia.messageId,
-                id: menaWhatsAppMessageMedia.id,
-                mediaType: menaWhatsAppMessageMedia.mediaType,
-              })
-              .from(menaWhatsAppMessageMedia)
-              .innerJoin(
-                menaWhatsAppMessages,
-                and(
-                  eq(
-                    menaWhatsAppMessages.id,
-                    menaWhatsAppMessageMedia.messageId,
-                  ),
-                  eq(
-                    menaWhatsAppMessages.workspaceId,
-                    menaWhatsAppMessageMedia.workspaceId,
-                  ),
-                  eq(
-                    menaWhatsAppMessages.instanceName,
-                    menaWhatsAppMessageMedia.instanceName,
-                  ),
-                  eq(
-                    menaWhatsAppMessages.groupId,
-                    menaWhatsAppMessageMedia.groupId,
-                  ),
-                  eq(
-                    menaWhatsAppMessages.groupJid,
-                    menaWhatsAppMessageMedia.groupJid,
-                  ),
+                eq(
+                  menaWhatsAppMessages.instanceName,
+                  menaWhatsAppMessageMedia.instanceName,
                 ),
-              )
-              .where(
-                and(
-                  eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-                  eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-                  isNotNull(menaWhatsAppMessages.groupId),
-                  sql`${menaWhatsAppMessages.groupJid} like ${"%@g.us"}`,
-                  inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
+                eq(
+                  menaWhatsAppMessages.groupId,
+                  menaWhatsAppMessageMedia.groupId,
                 ),
-              )
-              .orderBy(
-                asc(menaWhatsAppMessageMedia.mediaIndex),
-                asc(menaWhatsAppMessageMedia.createdAt),
-              )
-          : Promise.resolve([]),
-        firstSourceByGroupKey.size > 0
-          ? resolveProductGroups(workspaceId, [
-              ...firstSourceByGroupKey.values(),
-            ]).catch(() => null)
-          : Promise.resolve(null),
-      ]);
+                eq(
+                  menaWhatsAppMessages.groupJid,
+                  menaWhatsAppMessageMedia.groupJid,
+                ),
+              ),
+            )
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+                isNotNull(menaWhatsAppMessages.groupId),
+                sql`${menaWhatsAppMessages.groupJid} like ${"%@g.us"}`,
+                inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
+              ),
+            )
+            .orderBy(
+              asc(menaWhatsAppMessageMedia.mediaIndex),
+              asc(menaWhatsAppMessageMedia.createdAt),
+            )
+        : null,
+      firstSourceByGroupKey.size > 0
+        ? resolveProductGroups(workspaceId, [
+            ...firstSourceByGroupKey.values(),
+          ]).catch(() => null)
+        : null,
+    ]);
+    const candidateProducts = candidateProductsResult ?? [];
+    const supplierRows = supplierRowsResult ?? [];
+    const sourceMediaRows = sourceMediaRowsResult ?? [];
     const candidateProductById = new Map(
       candidateProducts.map((product) => [product.id, product]),
     );
