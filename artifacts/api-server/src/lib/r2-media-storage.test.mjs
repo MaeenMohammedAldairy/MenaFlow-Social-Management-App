@@ -174,14 +174,15 @@ function recomputePresignedSignature(objectPath, expiresInSeconds, now) {
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join("&");
-  const emptyHash = createHash("sha256").update("").digest("hex");
+  // Pre-signed canonical requests use UNSIGNED-PAYLOAD: the payload hash is
+  // not transmitted, so S3/R2 reconstruct it as such when verifying.
   const canonicalRequest = [
     "GET",
     uri,
     query,
     `host:${TEST_ACCOUNT_ID}.r2.cloudflarestorage.com\n`,
     "host",
-    emptyHash,
+    "UNSIGNED-PAYLOAD",
   ].join("\n");
   const stringToSign = [
     "AWS4-HMAC-SHA256",
