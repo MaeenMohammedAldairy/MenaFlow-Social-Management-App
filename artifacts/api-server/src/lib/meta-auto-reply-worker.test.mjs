@@ -155,7 +155,7 @@ async function loadMetaWorker({
     "auto-reply-failure": `export const planAutoReplyFailure = (_e, attempts, max) => ({ kind: attempts >= max ? "fail" : "retry", status: "failed", errorCode: "REPLY_ERROR", nextRunAt: new Date() });`,
     "meta-order-messages": `export const formatMetaOrderDraftReply = () => "draft";`,
     "meta-order-intake": `export const processMetaOrderIntake = async () => ({ matched: false });`,
-    "public-media-url": `export const signedWhatsAppMediaUrl = () => "https://media.example/1.jpg"; export const signedProductMediaUrl = () => "https://media.example/p.jpg";`,
+    "public-media-url": `export const signedWhatsAppMediaUrl = () => "https://media.example/1.jpg"; export const signedProductMediaUrl = () => "https://media.example/p.jpg"; export const signedMediaCacheMaxAgeSeconds=(variant)=>variant==="thumbnail"?21600:300;`,
     "product-utils.ts": `export const workspaceMediaKey = () => "wskey";`,
     "meta-inbox-graph": `
       const __mw = globalThis.__metaWorkerTest;

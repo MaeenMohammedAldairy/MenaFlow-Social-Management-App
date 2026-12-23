@@ -412,7 +412,7 @@ export async function responseForRow(
   const authorizedIds =
     authorizedMediaIds ?? (await workspaceMediaIds(workspaceId, mediaIds));
   const mediaEntries = mediaIds
-    .map((value, index) => {
+    .map((value) => {
       if (/^https?:\/\//i.test(value)) return { url: value, previewUrl: value };
       if (!authorizedIds.has(value)) return null;
       try {
@@ -424,9 +424,12 @@ export async function responseForRow(
         const thumbnailUrl = isProductMedia
           ? signedProductMediaUrl(value, "thumbnail", requestOrigin)
           : signedWhatsAppMediaUrl(value, true, "thumbnail", requestOrigin);
+        // Previews are list imagery: always the thumbnail derivative. Serving
+        // the original beyond the third item burned storage egress on every
+        // feed render for a derivative that already exists.
         return {
           url,
-          previewUrl: index < 3 ? (thumbnailUrl ?? url) : url,
+          previewUrl: thumbnailUrl ?? url,
         };
       } catch {
         return null;

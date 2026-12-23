@@ -14,6 +14,7 @@ async function loadHelpers() {
         return (origin ?? "") + "/wa/" + id + "/" + variant;
       };
       export const signedProductMediaUrl = (id) => "/prod/" + id;
+      export const signedMediaCacheMaxAgeSeconds = (variant) => variant === "thumbnail" ? 21600 : 300;
     `,
     "../lib/product-utils.ts": `export const productMediaInfo = () => ({});`,
     "../lib/product-price-format.ts": `export const formatProductPrice = () => "";`,
