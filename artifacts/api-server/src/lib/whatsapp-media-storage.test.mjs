@@ -150,6 +150,13 @@ const DUAL_SUPABASE_ENV = {
   SUPABASE_STORAGE_BUCKET: "whatsapp-media",
 };
 
+function isR2RequestUrl(value) {
+  return (
+    new URL(String(value)).hostname ===
+    `${DUAL_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
+  );
+}
+
 async function withDualStorageEnv(overrides, fetchImpl, fn) {
   const saved = new Map(
     DUAL_STORAGE_ENV_KEYS.map((key) => [key, process.env[key]]),
@@ -229,7 +236,7 @@ test("createSignedMediaUrl falls back to Supabase signing for pre-switch objects
     { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
     async (reqUrl, init) => {
       calls.push({ url: String(reqUrl), method: init?.method });
-      if (String(reqUrl).includes("r2.cloudflarestorage.com")) {
+      if (isR2RequestUrl(reqUrl)) {
         return new Response(null, { status: 404 });
       }
       return new Response(
@@ -257,8 +264,7 @@ test("readMediaObject and hasMediaObject fall back to Supabase on an R2 miss", a
   await withDualStorageEnv(
     { ...DUAL_SUPABASE_ENV, ...DUAL_R2_ENV },
     async (reqUrl, init) => {
-      const host = String(reqUrl);
-      if (host.includes("r2.cloudflarestorage.com")) {
+      if (isR2RequestUrl(reqUrl)) {
         return new Response("missing", { status: 404 });
       }
       if (init?.method === "HEAD") return new Response(null, { status: 200 });
