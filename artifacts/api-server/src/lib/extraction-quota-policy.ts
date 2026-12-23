@@ -53,7 +53,7 @@ export function isQuotaExhaustedReason(
 }
 
 const STORAGE_QUOTA_REASON_PATTERN =
-  /^(?:PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_402|SUPABASE_STORAGE_(?:READ|SIGN|UPLOAD)_HTTP_402)$/;
+  /^(?:PRODUCT_VISION_MEDIA_READ_FAILED:READ_HTTP_402|(?:SUPABASE|R2)_STORAGE_(?:READ|SIGN|UPLOAD)_HTTP_402)$/;
 
 /**
  * True when the failure is the storage org-quota refusal (HTTP 402), not a

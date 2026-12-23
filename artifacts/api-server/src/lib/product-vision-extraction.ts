@@ -90,10 +90,15 @@ export function visionProductExtractionEnabled(
 /** Storage locator for a row, or null when the object cannot be read back. */
 export function visionMediaStorageLocator(
   row: StoredVisionMediaRow,
-): { provider: "supabase" | "local"; locator: string } | null {
-  if (row.storageProvider === "supabase") {
+): { provider: "supabase" | "r2" | "local"; locator: string } | null {
+  if (row.storageProvider === "supabase" || row.storageProvider === "r2") {
     const key = row.storageKey?.trim();
-    return key ? { provider: "supabase", locator: key } : null;
+    return key
+      ? {
+          provider: row.storageProvider === "r2" ? "r2" : "supabase",
+          locator: key,
+        }
+      : null;
   }
   if (row.storageProvider === "local") {
     const localPath = row.storagePath?.trim();
@@ -107,11 +112,14 @@ export function visionMediaStorageLocator(
 /** Storage locator for a stored thumbnail object, or null when unavailable. */
 export function visionThumbnailStorageLocator(
   row: StoredVisionMediaRow,
-): { provider: "supabase" | "local"; locator: string } | null {
+): { provider: "supabase" | "r2" | "local"; locator: string } | null {
   const thumbnailPath = row.thumbnailPath?.trim() ?? "";
   if (!thumbnailPath) return null;
-  if (row.storageProvider === "supabase") {
-    return { provider: "supabase", locator: thumbnailPath };
+  if (row.storageProvider === "supabase" || row.storageProvider === "r2") {
+    return {
+      provider: row.storageProvider === "r2" ? "r2" : "supabase",
+      locator: thumbnailPath,
+    };
   }
   if (row.storageProvider === "local" && path.isAbsolute(thumbnailPath)) {
     return { provider: "local", locator: thumbnailPath };
@@ -206,8 +214,12 @@ export function visionReadFailureKind(
   reason: string | null | undefined,
 ): string {
   const text = (reason ?? "").trim();
-  if (text.includes("SUPABASE_STORAGE_CONFIGURATION")) return "CONFIGURATION";
-  const http = /SUPABASE_STORAGE_READ_HTTP_(\d{3})/.exec(text);
+  if (
+    text.includes("SUPABASE_STORAGE_CONFIGURATION") ||
+    text.includes("R2_STORAGE_CONFIGURATION")
+  )
+    return "CONFIGURATION";
+  const http = /(?:SUPABASE|R2)_STORAGE_READ_HTTP_(\d{3})/.exec(text);
   if (http) return `READ_HTTP_${http[1]}`;
   if (text === "PRODUCT_VISION_MEDIA_UNAVAILABLE") return "UNAVAILABLE";
   if (/fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|aborted/i.test(text)) {
@@ -263,7 +275,7 @@ export const VISION_READ_FAILED_EVENT = "EXTRACTION_VISION_READ_FAILED";
 export async function readStoredVisionMedia(
   row: StoredVisionMediaRow,
   readStoredObject: (locator: {
-    provider: "supabase" | "local";
+    provider: "supabase" | "r2" | "local";
     locator: string;
   }) => Promise<Buffer>,
 ): Promise<Buffer> {
@@ -276,7 +288,7 @@ export async function readStoredVisionMedia(
 export async function readStoredVisionMediaEntry(
   entry: SelectedVisionMediaEntry,
   readStoredObject: (locator: {
-    provider: "supabase" | "local";
+    provider: "supabase" | "r2" | "local";
     locator: string;
   }) => Promise<Buffer>,
 ): Promise<Buffer> {

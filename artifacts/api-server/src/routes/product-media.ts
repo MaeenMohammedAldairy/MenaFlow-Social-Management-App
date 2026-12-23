@@ -97,7 +97,14 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
           ([, value]) => value.extension === parsed.extension,
         )?.[0] ?? "application/octet-stream");
 
-  if (process.env.SUPABASE_URL || process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  const objectStorageConfigured = Boolean(
+    process.env.SUPABASE_URL ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      (process.env.R2_ACCESS_KEY_ID?.trim() &&
+        process.env.R2_SECRET_ACCESS_KEY?.trim() &&
+        (process.env.R2_ACCOUNT_ID?.trim() || process.env.R2_ENDPOINT?.trim())),
+  );
+  if (objectStorageConfigured) {
     try {
       if (variant === "instagram-jpeg") {
         const cachedPath = instagramJpegObjectPath(storagePath);

@@ -37,7 +37,7 @@ async function deleteOneStoredFile(
   storageProvider: string | null,
   storagePath: string,
 ): Promise<void> {
-  if (storageProvider === "supabase") {
+  if (storageProvider === "supabase" || storageProvider === "r2") {
     await deleteMediaObject(storagePath);
     return;
   }
@@ -118,11 +118,11 @@ export async function deleteUnreferencedMediaObjects(
       continue;
     }
     const thumb =
-      provider === "supabase"
+      provider === "supabase" || provider === "r2"
         ? thumbnailObjectPath(storagePath)
         : path.join(path.dirname(storagePath), path.basename(thumbnailObjectPath(storagePath)));
     const igJpeg =
-      provider === "supabase"
+      provider === "supabase" || provider === "r2"
         ? instagramJpegObjectPath(storagePath)
         : path.join(
             path.dirname(storagePath),

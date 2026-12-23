@@ -159,7 +159,7 @@ async function mediaResponse(
   const storagePath = thumbnailPath ?? media.storagePath;
   if (variant === "instagram-jpeg") {
     let buffer: Buffer;
-    if (media.storageProvider === "supabase") {
+    if (media.storageProvider === "supabase" || media.storageProvider === "r2") {
       const cachedPath = instagramJpegObjectPath(storagePath);
       assertMediaObjectPath(cachedPath);
       try {
@@ -250,7 +250,7 @@ async function mediaResponse(
       };
     }
   }
-  if (media.storageProvider === "supabase") {
+  if (media.storageProvider === "supabase" || media.storageProvider === "r2") {
     assertMediaObjectPath(storagePath);
     const redirectUrl = await createSignedMediaUrl(
       storagePath,
@@ -368,7 +368,8 @@ async function storedMediaExists(
   if (!media.storagePath) return false;
   const thumbnailPath = variant === "thumbnail" ? media.thumbnailPath : null;
   const storagePath = thumbnailPath ?? media.storagePath;
-  if (media.storageProvider === "supabase") return hasMediaObject(storagePath);
+  if (media.storageProvider === "supabase" || media.storageProvider === "r2")
+    return hasMediaObject(storagePath);
   const rootPath = path.resolve(WHATSAPP_MEDIA_STORAGE_ROOT);
   const resolvedPath = path.resolve(storagePath);
   if (!resolvedPath.startsWith(`${rootPath}${path.sep}`)) {

@@ -123,7 +123,7 @@ export function assertProductionConfiguration(): void {
   const mediaStorage = mediaStorageConfigurationStatus();
   if (!mediaStorage.configured) {
     throw new Error(
-      `SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET must configure HTTPS object storage in production (media storage: ${mediaStorage.reason}).`,
+      `SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET (or the R2_* variables) must configure HTTPS object storage in production (media storage: ${mediaStorage.reason}).`,
     );
   }
 
