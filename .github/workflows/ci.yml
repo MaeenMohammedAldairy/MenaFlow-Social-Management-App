@@ -92,6 +92,8 @@ jobs:
           EOF
           chmod +x "$tools/client"
           for tool in psql pg_dump pg_restore; do ln -s client "$tools/$tool"; done
+          "$tools/pg_dump" --version
+          "$tools/pg_restore" --version
           echo "$tools" >> "$GITHUB_PATH"
       - name: Run tests (PostgreSQL integration required)
         env:
