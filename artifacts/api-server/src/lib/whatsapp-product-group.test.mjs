@@ -152,7 +152,8 @@ mock.module("@workspace/db", {
   namedExports: { db, ...tables },
 });
 
-const { resolveProductGroup } = await import("./whatsapp-product-group.ts");
+const { resolveProductGroup, resolveProductGroups } =
+  await import("./whatsapp-product-group.ts");
 
 const workspaceId = "ws-1";
 const scope = { workspaceId, instanceName: "inst", groupId: "group-1" };
@@ -357,4 +358,78 @@ test("deleted album and bundle members are excluded from memberIds while preserv
   assert.equal(bridged?.bundleId, "bundle-del");
   assert.deepEqual(bridged?.memberIds, ["cap", "img-1"]);
   assert.deepEqual(bridged?.deletedMemberIds, ["img-2"]);
+});
+
+test("resolveProductGroups matches resolveProductGroup in a bounded batch of queries", async () => {
+  reset();
+  seedMessage({ id: "solo-no-group", groupId: null });
+  seedMessage({ id: "lone-1" });
+  seedMessage({
+    id: "alb-a",
+    mediaGroupId: "album-batch",
+    mediaGroupSource: "protocol_association",
+    messageStatus: "received",
+  });
+  seedMessage({
+    id: "alb-b",
+    mediaGroupId: "album-batch",
+    mediaGroupSource: "protocol_association",
+    messageStatus: "deleted",
+  });
+  seedMessage({ id: "cap-1", groupId: "group-2" });
+  seedMessage({
+    id: "photo-g2",
+    groupId: "group-2",
+    mediaGroupId: "album-g2",
+    mediaGroupSource: "protocol_association",
+    messageStatus: "received",
+  });
+  seedMessage({
+    id: "photo-g2-b",
+    groupId: "group-2",
+    mediaGroupId: "album-g2",
+    mediaGroupSource: "protocol_association",
+    messageStatus: "received",
+  });
+  rowsFor("menaWhatsAppContentAssociations").push({
+    leftMessageId: "cap-1",
+    rightMessageId: "photo-g2",
+    decision: "accepted",
+    contentBundleId: "bundle-g2",
+    workspaceId,
+    instanceName: "inst",
+    groupId: "group-2",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  });
+  seedMessage({
+    id: "inst-b-msg",
+    instanceName: "inst-b",
+    groupId: "group-1",
+  });
+
+  const ids = [
+    "ghost",
+    "solo-no-group",
+    "lone-1",
+    "alb-a",
+    "cap-1",
+    "inst-b-msg",
+  ];
+  const expected = new Map();
+  for (const id of ids) {
+    expected.set(id, await resolveProductGroup(workspaceId, id));
+  }
+
+  let selectCount = 0;
+  const countingReader = {
+    select: () => {
+      selectCount += 1;
+      return new Query();
+    },
+  };
+  const batched = await resolveProductGroups(workspaceId, ids, countingReader);
+  assert.ok(selectCount <= 6, `expected <= 6 queries, got ${selectCount}`);
+  for (const id of ids) {
+    assert.deepEqual(batched.get(id), expected.get(id), `mismatch for ${id}`);
+  }
 });

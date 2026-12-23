@@ -82,14 +82,12 @@ export const extractionFilterDefinitions: Array<{
         "update_proposed",
         "accepted_update",
         "rejected_update",
-        "superseded",
       ],
     },
     count: (counts) =>
       counts.updateProposed +
       counts.acceptedUpdate +
-      counts.rejectedUpdate +
-      counts.superseded,
+      counts.rejectedUpdate,
     emptyMessage:
       "لا توجد تحديثات مقترحة. ستظهر هنا عند وصول معلومات جديدة لمنتج موجود.",
   },

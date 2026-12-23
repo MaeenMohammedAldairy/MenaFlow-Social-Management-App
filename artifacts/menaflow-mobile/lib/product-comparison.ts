@@ -1,6 +1,7 @@
 const fieldLabels: Readonly<Record<string, string>> = {
   name: "الاسم",
   sku: "رمز المنتج",
+  category: "الفئة",
   description: "الوصف",
   price: "السعر",
   currency: "العملة",
@@ -11,6 +12,7 @@ const fieldLabels: Readonly<Record<string, string>> = {
   stockOnHand: "الكمية المتاحة",
   lowStockThreshold: "حد التنبيه",
   inventoryTracked: "تتبع المخزون",
+  media: "الوسائط",
   mediaUrls: "الوسائط",
 };
 const availabilityLabels: Readonly<Record<string, string>> = {

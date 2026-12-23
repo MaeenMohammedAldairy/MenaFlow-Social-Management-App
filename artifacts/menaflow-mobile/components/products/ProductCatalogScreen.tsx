@@ -46,6 +46,7 @@ import React, {
   useState,
 } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
+import { productComparisonLabel } from "@/lib/product-comparison";
 import { bulkApprovableProductSuggestions } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
 import {
@@ -484,6 +485,9 @@ function ProductCatalogContent({
       queryClient.invalidateQueries({
         queryKey: ["product-change-proposals", userId ?? "local"],
       }),
+      queryClient.invalidateQueries({
+        queryKey: ["product-extraction-metrics", userId ?? "local"],
+      }),
     ]);
   };
   const requireProductWrite = () => {
@@ -714,6 +718,9 @@ function ProductCatalogContent({
   const extractionCounts =
     extractionPages[0]?.suggestionCounts ??
     emptyProductExtractionSuggestionCounts;
+  const missingPriceCount =
+    badgeCounts?.pendingProductReviewMissingPrice ??
+    extractionCounts.pendingProductReviewMissingPrice;
   const extractionPagination =
     extractionPages[extractionPages.length - 1]?.pagination ??
     emptyProductExtractionPagination;
@@ -903,7 +910,7 @@ function ProductCatalogContent({
         title: "تم الدمج في المنتج",
         message:
           result.mergedFields.length || result.mediaAttached
-            ? `أُضيف: ${result.mergedFields.join("، ") || "بدون حقول جديدة"}${result.mediaAttached ? ` · ${result.mediaAttached} وسائط` : ""}. القيم الموجودة لم تتغير.`
+            ? `أُضيف: ${result.mergedFields.map(productComparisonLabel).join("، ") || "بدون حقول جديدة"}${result.mediaAttached ? ` · ${result.mediaAttached} وسائط` : ""}. القيم الموجودة لم تتغير.`
             : "المنتج يحتوي كل الحقول أصلًا — لم يُغيَّر شيء.",
         tone: "success",
       });
@@ -1111,7 +1118,11 @@ function ProductCatalogContent({
                   });
                 }
                 setSelectedSuggestionIds(new Set());
-                await refresh().catch(() => {});
+                await refresh().catch(() =>
+                  setError(
+                    "تم اعتماد بعض الاقتراحات، لكن تعذر تحديث القائمة. اسحب للتحديث.",
+                  ),
+                );
                 if (failed === 0) {
                   showAppNotice({
                     title: "تم حفظ المسودات",
@@ -1253,13 +1264,44 @@ function ProductCatalogContent({
       setBulkDismissPending(false);
     }
   };
+  const reprocessIsRateLimited = (cause: unknown) =>
+    cause instanceof ApiError &&
+    (cause.status === 429 ||
+      (cause.data as { code?: string } | null)?.code ===
+        "WHATSAPP_REPROCESS_RATE_LIMITED");
+  const selectedReprocessableIds = useMemo(
+    () =>
+      [...selectedSuggestionIds].filter((id) => {
+        const item = extractionSuggestions.find(
+          (candidate) => candidate.id === id,
+        );
+        return (
+          item?.classification === "product" &&
+          item.status !== "draft_created" &&
+          item.status !== "dismissed"
+        );
+      }),
+    [extractionSuggestions, selectedSuggestionIds],
+  );
   const reprocessManyExtractions = async (suggestionIds: string[]) => {
     if (batchReprocessPending || reprocessExtraction.isPending) return;
+    const eligibleIds = suggestionIds.filter((id) => {
+      const item = extractionSuggestions.find(
+        (candidate) => candidate.id === id,
+      );
+      return (
+        item?.classification === "product" &&
+        item.status !== "draft_created" &&
+        item.status !== "dismissed"
+      );
+    });
+    if (eligibleIds.length === 0) return;
+    const skipped = suggestionIds.length - eligibleIds.length;
     setBatchReprocessPending(true);
     setError("");
     try {
       const results = await Promise.allSettled(
-        suggestionIds.map((id) => reprocessProductExtraction(id)),
+        eligibleIds.map((id) => reprocessProductExtraction(id)),
       );
       const queued = results.filter(
         (result) => result.status === "fulfilled" && result.value.queued,
@@ -1268,18 +1310,30 @@ function ProductCatalogContent({
         (result) =>
           result.status === "rejected" && reprocessIsActive(result.reason),
       ).length;
-      const remaining = results.length - queued - active;
+      const rateLimited = results.filter(
+        (result) =>
+          result.status === "rejected" && reprocessIsRateLimited(result.reason),
+      ).length;
+      const remaining = results.length - queued - active - rateLimited;
       setSelectedSuggestionIds(new Set());
       showAppNotice({
         title: queued ? "تمت جدولة إعادة التحليل" : "لم تُجدول مهام جديدة",
         message: [
           `جُدول: ${formatArabicNumber(queued)}`,
-          `لديها تحليل قائم: ${formatArabicNumber(active)}`,
-          `لم تُجدول: ${formatArabicNumber(remaining)}`,
+          ...(active ? [`لديها تحليل قائم: ${formatArabicNumber(active)}`] : []),
+          ...(rateLimited
+            ? [
+                `تجاوزت الحد المؤقت (٣ طلبات كل ١٥ دقيقة): ${formatArabicNumber(rateLimited)}`,
+              ]
+            : []),
+          ...(remaining ? [`لم تُجدول: ${formatArabicNumber(remaining)}`] : []),
+          ...(skipped ? [`تُجوهلت غير مؤهلة: ${formatArabicNumber(skipped)}`] : []),
         ].join(" · "),
-        tone: remaining ? "error" : queued ? "success" : "info",
+        tone: remaining || rateLimited ? "error" : queued ? "success" : "info",
       });
-      await refresh();
+      await refresh().catch(() =>
+        setError("تمت جدولة بعض الطلبات، لكن تعذر تحديث القائمة. اسحب للتحديث."),
+      );
     } finally {
       setBatchReprocessPending(false);
     }
@@ -1917,8 +1971,7 @@ function ProductCatalogContent({
                   color={colors.primary}
                 />
               </Pressable>
-              {(badgeCounts?.pendingProductReviewMissingPrice ?? 0) > 0 ||
-              missingPriceOnly ? (
+              {missingPriceCount > 0 || missingPriceOnly ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: missingPriceOnly }}
@@ -1939,9 +1992,7 @@ function ProductCatalogContent({
                     ]}
                   >
                     بلا سعر
-                    {(badgeCounts?.pendingProductReviewMissingPrice ?? 0) > 0
-                      ? ` (${badgeCounts?.pendingProductReviewMissingPrice})`
-                      : ""}
+                    {missingPriceCount > 0 ? ` (${missingPriceCount})` : ""}
                   </Text>
                 </Pressable>
               ) : null}
@@ -2203,22 +2254,24 @@ function ProductCatalogContent({
                     {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
                   </Text>
                 </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={
-                    batchReprocessPending || reprocessExtraction.isPending
-                  }
-                  onPress={() =>
-                    void reprocessManyExtractions([...selectedSuggestionIds])
-                  }
-                  style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                >
-                  <Text style={[styles.link, { color: colors.primary }]}>
-                    {batchReprocessPending
-                      ? "جارٍ إرسال طلبات التحليل…"
-                      : "إعادة تحليل المحدد"}
-                  </Text>
-                </Pressable>
+                {selectedReprocessableIds.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={
+                      batchReprocessPending || reprocessExtraction.isPending
+                    }
+                    onPress={() =>
+                      void reprocessManyExtractions([...selectedSuggestionIds])
+                    }
+                    style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+                  >
+                    <Text style={[styles.link, { color: colors.primary }]}>
+                      {batchReprocessPending
+                        ? "جارٍ إرسال طلبات التحليل…"
+                        : `إعادة تحليل المحدد (${formatArabicNumber(selectedReprocessableIds.length)})`}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {

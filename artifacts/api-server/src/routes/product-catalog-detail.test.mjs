@@ -103,7 +103,7 @@ test("product detail validates the serialized response rather than Date objects"
     "workspace-context": `export const requireWorkspace=()=>{},requestWorkspaceId=()=>"w1";`,
     "meta-inbox-utils": `export const metaString=x=>x;`,
     "product-catalog-query": `export const DEFAULT_UNPAGINATED_PRODUCT_CAP=100,encodeProductCatalogCursor=()=>{},parseProductCatalogQuery=()=>{};`,
-    "product-route-helpers": `export const mediaUrls=()=>{},mediaRequestOrigin=()=>{},productMediaPreviews=()=>{},catalogProductResponse=async p=>p;`,
+    "product-route-helpers": `export const mediaUrls=()=>{},mediaRequestOrigin=()=>{},productMediaPreviews=()=>{},catalogProductResponse=async p=>p,catalogProductResponses=async ps=>ps;`,
   };
   try {
     const result = await build({

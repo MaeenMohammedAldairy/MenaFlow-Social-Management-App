@@ -53,7 +53,10 @@ import {
 import { requestOwnerId, requireOwnerId } from "../lib/owner-access";
 
 import { queueUnprocessedWhatsAppProductMessages } from "../lib/whatsapp-product-extraction";
-import { resolveProductGroup } from "../lib/whatsapp-product-group.ts";
+import {
+  resolveProductGroup,
+  resolveProductGroups,
+} from "../lib/whatsapp-product-group.ts";
 import {
   QUOTA_EXHAUSTED_REASON_PREFIX,
   estimateExtractionQuota,
@@ -251,21 +254,6 @@ router.get(
     // filter cannot disagree with the rows they describe.
     const hasPriceExpr = () =>
       sql<boolean>`coalesce(btrim(${productExtractionSuggestions.extractedData}->>'price'), '') <> ''`;
-    const countRows = await db
-      .select({
-        classification: productExtractionSuggestions.classification,
-        status: productExtractionSuggestions.status,
-        hasPrice: hasPriceExpr(),
-        total: sql<number>`count(*)::int`,
-      })
-      .from(productExtractionSuggestions)
-      .where(notDismissed)
-      .groupBy(
-        productExtractionSuggestions.classification,
-        productExtractionSuggestions.status,
-        hasPriceExpr(),
-      );
-    const suggestionCounts = summarizeProductExtractionSuggestions(countRows);
     const senderRoleFilter =
       typeof req.query.senderRole === "string" &&
       ["merchant", "customer", "unknown"].includes(req.query.senderRole)
@@ -326,27 +314,75 @@ router.get(
           ? [hasPriceExpr()]
           : []),
     );
-    const suggestions = await db
-      .select()
-      .from(productExtractionSuggestions)
-      .where(filteredWhere)
-      .orderBy(desc(productExtractionSuggestions.createdAt), desc(productExtractionSuggestions.id))
-      .limit(listQuery.limit)
-      .offset(listQuery.offset);
     const unfiltered =
       listQuery.classification === null &&
       listQuery.statuses.length === 0 &&
       listQuery.pricePresence === "any" &&
       senderRoleFilter === null &&
       !sourceMessageId;
+    // Wave 1: independent top-level reads (counts, page rows, filtered total,
+    // and one grouped scan of jobs instead of 4 sequential queries).
+    const [countRows, suggestions, filteredTotalRows, jobStatusRows] =
+      await Promise.all([
+        db
+          .select({
+            classification: productExtractionSuggestions.classification,
+            status: productExtractionSuggestions.status,
+            hasPrice: hasPriceExpr(),
+            total: sql<number>`count(*)::int`,
+          })
+          .from(productExtractionSuggestions)
+          .where(notDismissed)
+          .groupBy(
+            productExtractionSuggestions.classification,
+            productExtractionSuggestions.status,
+            hasPriceExpr(),
+          ),
+        db
+          .select()
+          .from(productExtractionSuggestions)
+          .where(filteredWhere)
+          .orderBy(desc(productExtractionSuggestions.createdAt), desc(productExtractionSuggestions.id))
+          .limit(listQuery.limit)
+          .offset(listQuery.offset),
+        unfiltered
+          ? Promise.resolve(null)
+          : db
+              .select({ total: sql<number>`count(*)::int` })
+              .from(productExtractionSuggestions)
+              .where(filteredWhere),
+        db
+          .select({
+            status: whatsappProductExtractionJobs.status,
+            total: sql<number>`count(*)::int`,
+            quotaPaused: sql<number>`count(*) filter (where ${and(
+              eq(whatsappProductExtractionJobs.status, "pending"),
+              or(
+                eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
+                eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
+              ),
+            )})::int`,
+            noText: sql<number>`count(*) filter (where ${and(
+              eq(whatsappProductExtractionJobs.status, "complete"),
+              eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED"),
+            )})::int`,
+            alreadyCovered: sql<number>`count(*) filter (where ${and(
+              eq(whatsappProductExtractionJobs.status, "complete"),
+              eq(
+                whatsappProductExtractionJobs.reasonCode,
+                "SKIPPED_ALREADY_COVERED",
+              ),
+            )})::int`,
+          })
+          .from(whatsappProductExtractionJobs)
+          .where(eq(whatsappProductExtractionJobs.workspaceId, workspaceId))
+          .groupBy(whatsappProductExtractionJobs.status),
+      ]);
+    const suggestionCounts = summarizeProductExtractionSuggestions(countRows);
     const total = unfiltered
       ? suggestionCounts.total - suggestionCounts.superseded
-      : ((
-          await db
-            .select({ total: sql<number>`count(*)::int` })
-            .from(productExtractionSuggestions)
-            .where(filteredWhere)
-        )[0]?.total ?? 0);
+      : (filteredTotalRows?.[0]?.total ?? 0);
     const pagination = buildProductExtractionPagination({
       total,
       limit: listQuery.limit,
@@ -355,21 +391,130 @@ router.get(
     const possibleDuplicateSuggestions = suggestions.filter(
       (suggestion) => suggestion.status === "possible_duplicate",
     );
-    const workspaceProducts = possibleDuplicateSuggestions.length
-      ? await db
-          .select({
-            id: products.id,
-            name: products.name,
-            sku: products.sku,
-            status: products.status,
-            description: products.description,
-            price: products.price,
-            currency: products.currency,
-            availability: products.availability,
-          })
-          .from(products)
-          .where(eq(products.workspaceId, workspaceId))
-      : [];
+    const suggestionIds = suggestions.map(({ id }) => id);
+    const pageProductIds = [
+      ...new Set(
+        suggestions.flatMap((suggestion) => {
+          const created = createdProductIds(suggestion.extractedData);
+          return [suggestion.productId, ...created].filter((id): id is string =>
+            Boolean(id),
+          );
+        }),
+      ),
+    ];
+    // Wave 2: page-scoped reads that depend only on `suggestions`.
+    const [workspaceProductsRes, matchCandidateRowsRes, supplierOfferRowsRes, sourceRowsRes] = await Promise.all([
+      possibleDuplicateSuggestions.length
+        ? db
+            .select({
+              id: products.id,
+              name: products.name,
+              sku: products.sku,
+              status: products.status,
+              description: products.description,
+              price: products.price,
+              currency: products.currency,
+              availability: products.availability,
+            })
+            .from(products)
+            .where(eq(products.workspaceId, workspaceId))
+        : null,
+      suggestionIds.length
+        ? db
+            .select()
+            .from(menaProductMatchCandidates)
+            .where(
+              and(
+                eq(menaProductMatchCandidates.workspaceId, workspaceId),
+                inArray(menaProductMatchCandidates.suggestionId, suggestionIds),
+              ),
+            )
+            .orderBy(
+              desc(menaProductMatchCandidates.score),
+              asc(menaProductMatchCandidates.createdAt),
+              asc(menaProductMatchCandidates.id),
+            )
+        : null,
+      suggestionIds.length
+        ? db
+            .select()
+            .from(menaProductSupplierOffers)
+            .where(
+              and(
+                eq(menaProductSupplierOffers.workspaceId, workspaceId),
+                or(
+                  inArray(menaProductSupplierOffers.suggestionId, suggestionIds),
+                  ...(pageProductIds.length
+                    ? [
+                        inArray(
+                          menaProductSupplierOffers.productId,
+                          pageProductIds,
+                        ),
+                      ]
+                    : []),
+                ),
+              ),
+            )
+            .orderBy(
+              desc(menaProductSupplierOffers.observedAt),
+              asc(menaProductSupplierOffers.id),
+            )
+        : null,
+      suggestionIds.length
+        ? db
+            .select({
+              suggestionId: productExtractionSources.suggestionId,
+              messageId: menaWhatsAppMessages.id,
+              cover: sql<
+                string | null
+              >`(select o.cover_media_id from mena_whatsapp_bundle_member_overrides o
+                where o.workspace_id=${workspaceId} and o.message_id=${menaWhatsAppMessages.id} and o.included and o.cover_media_id is not null
+                and exists(select 1 from mena_whatsapp_content_associations a where a.workspace_id=o.workspace_id and a.decision='accepted' and a.content_bundle_id=o.bundle_id)
+                order by o.updated_at desc limit 1)`,
+              textBody: menaWhatsAppMessages.textBody,
+              caption: menaWhatsAppMessages.caption,
+              senderName: menaWhatsAppMessages.senderName,
+              senderId: menaWhatsAppMessages.senderId,
+              groupId: menaWhatsAppMessages.groupId,
+              instanceName: menaWhatsAppMessages.instanceName,
+              messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+              groupName: menaWhatsAppGroups.name,
+            })
+            .from(productExtractionSources)
+            .innerJoin(
+              menaWhatsAppMessages,
+              and(
+                eq(menaWhatsAppMessages.id, productExtractionSources.messageId),
+                eq(menaWhatsAppMessages.workspaceId, workspaceId),
+              ),
+            )
+            .leftJoin(
+              menaWhatsAppGroups,
+              and(
+                eq(menaWhatsAppGroups.id, menaWhatsAppMessages.groupId),
+                eq(menaWhatsAppGroups.workspaceId, workspaceId),
+              ),
+            )
+            .where(
+              and(
+                eq(productExtractionSources.workspaceId, workspaceId),
+                inArray(productExtractionSources.suggestionId, suggestionIds),
+              ),
+            )
+            // Stable order: the preview list is assembled from album members that
+            // often share a timestamp, and a reshuffled list reads as a different
+            // bundle to anyone comparing two reviews.
+            .orderBy(
+              asc(menaWhatsAppMessages.messageTimestamp),
+              asc(menaWhatsAppMessages.mediaGroupIndex),
+              asc(menaWhatsAppMessages.id),
+            )
+        : null,
+    ]);
+    const workspaceProducts = workspaceProductsRes ?? [];
+    const matchCandidateRows = matchCandidateRowsRes ?? [];
+    const supplierOfferRows = supplierOfferRowsRes ?? [];
+    const sourceRows = sourceRowsRes ?? [];
     const duplicateProductsBySuggestionId = new Map(
       possibleDuplicateSuggestions.map((suggestion) => {
         const extracted = suggestion.extractedData as {
@@ -416,27 +561,6 @@ router.get(
         ];
       }),
     );
-    const suggestionIds = suggestions.map(({ id }) => id);
-    // Ranked match candidates with their signals, the supplier offers behind
-    // each suggestion, and the workspace supplier summary. Fetched once for
-    // the page so a card can show why several catalog rows are nearby and
-    // which supplier price was observed, without a query per card.
-    const matchCandidateRows = suggestionIds.length
-      ? await db
-          .select()
-          .from(menaProductMatchCandidates)
-          .where(
-            and(
-              eq(menaProductMatchCandidates.workspaceId, workspaceId),
-              inArray(menaProductMatchCandidates.suggestionId, suggestionIds),
-            ),
-          )
-          .orderBy(
-            desc(menaProductMatchCandidates.score),
-            asc(menaProductMatchCandidates.createdAt),
-            asc(menaProductMatchCandidates.id),
-          )
-      : [];
     const candidateProductIds = [
       ...new Set(
         matchCandidateRows
@@ -444,28 +568,102 @@ router.get(
           .filter((id) => id && id !== "unmatched"),
       ),
     ];
-    const candidateProducts = candidateProductIds.length
-      ? await db
-          .select({
-            id: products.id,
-            name: products.name,
-            sku: products.sku,
-            status: products.status,
-            description: products.description,
-            price: products.price,
-            currency: products.currency,
-            availability: products.availability,
-            category: products.category,
-            supplierId: products.supplierId,
-          })
-          .from(products)
-          .where(
-            and(
-              eq(products.workspaceId, workspaceId),
-              inArray(products.id, candidateProductIds),
-            ),
-          )
-      : [];
+    const supplierIds = [
+      ...new Set(
+        [
+          ...suggestions.map((suggestion) => suggestion.supplierId),
+          ...supplierOfferRows.map((offer) => offer.supplierId),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const sourceMessageIds = [
+      ...new Set(sourceRows.map(({ messageId }) => messageId)),
+    ];
+    const firstSourceByGroupKey = new Map<string, string>();
+    const firstSourceIdBySuggestionId = new Map<string, string>();
+    for (const source of sourceRows) {
+      if (
+        source.suggestionId &&
+        !firstSourceIdBySuggestionId.has(source.suggestionId)
+      ) {
+        firstSourceIdBySuggestionId.set(source.suggestionId, source.messageId);
+      }
+    }
+    for (const suggestion of suggestions) {
+      const groupKey = suggestion.groupKey;
+      if (!groupKey || firstSourceByGroupKey.has(groupKey)) continue;
+      const firstSourceId = firstSourceIdBySuggestionId.get(suggestion.id) ?? null;
+      if (firstSourceId) firstSourceByGroupKey.set(groupKey, firstSourceId);
+    }
+    // Wave 3: dependent enrichment reads + batched bundle resolution in parallel.
+    const [candidateProductsRes, supplierRowsRes, sourceMediaRowsRes, resolvedBundles] = await Promise.all([
+      candidateProductIds.length
+        ? db
+            .select({
+              id: products.id,
+              name: products.name,
+              sku: products.sku,
+              status: products.status,
+              description: products.description,
+              price: products.price,
+              currency: products.currency,
+              availability: products.availability,
+              category: products.category,
+              supplierId: products.supplierId,
+            })
+            .from(products)
+            .where(and(eq(products.workspaceId, workspaceId), inArray(products.id, candidateProductIds)))
+        : null,
+      supplierIds.length
+        ? db
+            .select({
+              id: menaProductSuppliers.id,
+              displayName: menaProductSuppliers.displayName,
+              preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
+              role: menaProductSuppliers.role,
+              trust: menaProductSuppliers.trust,
+              productMessageCount: menaProductSuppliers.productMessageCount,
+              lastSeenAt: menaProductSuppliers.lastSeenAt,
+            })
+            .from(menaProductSuppliers)
+            .where(and(eq(menaProductSuppliers.workspaceId, workspaceId), inArray(menaProductSuppliers.id, supplierIds)))
+        : null,
+      sourceMessageIds.length
+        ? db
+            .select({
+              messageId: menaWhatsAppMessageMedia.messageId,
+              id: menaWhatsAppMessageMedia.id,
+              mediaType: menaWhatsAppMessageMedia.mediaType,
+            })
+            .from(menaWhatsAppMessageMedia)
+            .innerJoin(
+              menaWhatsAppMessages,
+              and(
+                eq(menaWhatsAppMessages.id, menaWhatsAppMessageMedia.messageId),
+                eq(menaWhatsAppMessages.workspaceId, menaWhatsAppMessageMedia.workspaceId),
+                eq(menaWhatsAppMessages.instanceName, menaWhatsAppMessageMedia.instanceName),
+                eq(menaWhatsAppMessages.groupId, menaWhatsAppMessageMedia.groupId),
+                eq(menaWhatsAppMessages.groupJid, menaWhatsAppMessageMedia.groupJid),
+              ),
+            )
+            .where(
+              and(
+                eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+                isNotNull(menaWhatsAppMessages.groupId),
+                sql`${menaWhatsAppMessages.groupJid} like ${"%@g.us"}`,
+                inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
+              ),
+            )
+            .orderBy(asc(menaWhatsAppMessageMedia.mediaIndex), asc(menaWhatsAppMessageMedia.createdAt))
+        : null,
+      firstSourceByGroupKey.size > 0
+        ? resolveProductGroups(workspaceId, [...firstSourceByGroupKey.values()]).catch(() => null)
+        : null,
+    ]);
+    const candidateProducts = candidateProductsRes ?? [];
+    const supplierRows = supplierRowsRes ?? [];
+    const sourceMediaRows = sourceMediaRowsRes ?? [];
     const candidateProductById = new Map(
       candidateProducts.map((product) => [product.id, product]),
     );
@@ -485,68 +683,6 @@ router.get(
       });
       matchCandidatesBySuggestionId.set(row.suggestionId, current);
     }
-    const pageProductIds = [
-      ...new Set(
-        suggestions.flatMap((suggestion) => {
-          const created = createdProductIds(suggestion.extractedData);
-          return [suggestion.productId, ...created].filter((id): id is string =>
-            Boolean(id),
-          );
-        }),
-      ),
-    ];
-    const supplierOfferRows = suggestionIds.length
-      ? await db
-          .select()
-          .from(menaProductSupplierOffers)
-          .where(
-            and(
-              eq(menaProductSupplierOffers.workspaceId, workspaceId),
-              or(
-                inArray(menaProductSupplierOffers.suggestionId, suggestionIds),
-                ...(pageProductIds.length
-                  ? [
-                      inArray(
-                        menaProductSupplierOffers.productId,
-                        pageProductIds,
-                      ),
-                    ]
-                  : []),
-              ),
-            ),
-          )
-          .orderBy(
-            desc(menaProductSupplierOffers.observedAt),
-            asc(menaProductSupplierOffers.id),
-          )
-      : [];
-    const supplierIds = [
-      ...new Set(
-        [
-          ...suggestions.map((suggestion) => suggestion.supplierId),
-          ...supplierOfferRows.map((offer) => offer.supplierId),
-        ].filter((id): id is string => Boolean(id)),
-      ),
-    ];
-    const supplierRows = supplierIds.length
-      ? await db
-          .select({
-            id: menaProductSuppliers.id,
-            displayName: menaProductSuppliers.displayName,
-            preferredPriceLabel: menaProductSuppliers.preferredPriceLabel,
-            role: menaProductSuppliers.role,
-            trust: menaProductSuppliers.trust,
-            productMessageCount: menaProductSuppliers.productMessageCount,
-            lastSeenAt: menaProductSuppliers.lastSeenAt,
-          })
-          .from(menaProductSuppliers)
-          .where(
-            and(
-              eq(menaProductSuppliers.workspaceId, workspaceId),
-              inArray(menaProductSuppliers.id, supplierIds),
-            ),
-          )
-      : [];
     const supplierById = new Map(supplierRows.map((row) => [row.id, row]));
     const productToSuggestionIds = new Map<string, string[]>();
     for (const suggestion of suggestions) {
@@ -591,174 +727,27 @@ router.get(
         offersBySuggestionId.set(suggestionId, current);
       }
     }
-    const sourceRows = suggestionIds.length
-      ? await db
-          .select({
-            suggestionId: productExtractionSources.suggestionId,
-            messageId: menaWhatsAppMessages.id,
-            cover: sql<
-              string | null
-            >`(select o.cover_media_id from mena_whatsapp_bundle_member_overrides o
-              where o.workspace_id=${workspaceId} and o.message_id=${menaWhatsAppMessages.id} and o.included and o.cover_media_id is not null
-              and exists(select 1 from mena_whatsapp_content_associations a where a.workspace_id=o.workspace_id and a.decision='accepted' and a.content_bundle_id=o.bundle_id)
-              order by o.updated_at desc limit 1)`,
-            textBody: menaWhatsAppMessages.textBody,
-            caption: menaWhatsAppMessages.caption,
-            senderName: menaWhatsAppMessages.senderName,
-            senderId: menaWhatsAppMessages.senderId,
-            groupId: menaWhatsAppMessages.groupId,
-            instanceName: menaWhatsAppMessages.instanceName,
-            messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-            groupName: menaWhatsAppGroups.name,
-          })
-          .from(productExtractionSources)
-          .innerJoin(
-            menaWhatsAppMessages,
-            and(
-              eq(menaWhatsAppMessages.id, productExtractionSources.messageId),
-              eq(menaWhatsAppMessages.workspaceId, workspaceId),
-            ),
-          )
-          .leftJoin(
-            menaWhatsAppGroups,
-            and(
-              eq(menaWhatsAppGroups.id, menaWhatsAppMessages.groupId),
-              eq(menaWhatsAppGroups.workspaceId, workspaceId),
-            ),
-          )
-          .where(
-            and(
-              eq(productExtractionSources.workspaceId, workspaceId),
-              inArray(productExtractionSources.suggestionId, suggestionIds),
-            ),
-          )
-          // Stable order: the preview list is assembled from album members that
-          // often share a timestamp, and a reshuffled list reads as a different
-          // bundle to anyone comparing two reviews.
-          .orderBy(
-            asc(menaWhatsAppMessages.messageTimestamp),
-            asc(menaWhatsAppMessages.mediaGroupIndex),
-            asc(menaWhatsAppMessages.id),
-          )
-      : [];
-    const sourceMediaRows = sourceRows.length
-      ? await db
-          .select({
-            messageId: menaWhatsAppMessageMedia.messageId,
-            id: menaWhatsAppMessageMedia.id,
-            mediaType: menaWhatsAppMessageMedia.mediaType,
-          })
-          .from(menaWhatsAppMessageMedia)
-          .innerJoin(
-            menaWhatsAppMessages,
-            and(
-            eq(menaWhatsAppMessages.id, menaWhatsAppMessageMedia.messageId),
-              eq(
-                menaWhatsAppMessages.workspaceId,
-                menaWhatsAppMessageMedia.workspaceId,
-              ),
-              eq(
-                menaWhatsAppMessages.instanceName,
-                menaWhatsAppMessageMedia.instanceName,
-              ),
-              eq(
-                menaWhatsAppMessages.groupId,
-                menaWhatsAppMessageMedia.groupId,
-              ),
-              eq(
-                menaWhatsAppMessages.groupJid,
-                menaWhatsAppMessageMedia.groupJid,
-              ),
-            ),
-          )
-          .where(
-            and(
-              eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-              eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-              isNotNull(menaWhatsAppMessages.groupId),
-              sql`${menaWhatsAppMessages.groupJid} like ${"%@g.us"}`,
-              inArray(menaWhatsAppMessageMedia.messageId, [
-                ...new Set(sourceRows.map(({ messageId }) => messageId)),
-              ]),
-            ),
-          )
-          .orderBy(
-            asc(menaWhatsAppMessageMedia.mediaIndex),
-            asc(menaWhatsAppMessageMedia.createdAt),
-          )
-      : [];
-    // Jobs that are waiting on something the merchant must do (approve an
-    // association, wait for a download) or that failed, so the catalog can say
-    // why nothing new appeared instead of looking idle.
-    const jobStatusRows = await db
-      .select({
-        status: whatsappProductExtractionJobs.status,
-        total: sql<number>`count(*)::int`,
-      })
-      .from(whatsappProductExtractionJobs)
-      .where(eq(whatsappProductExtractionJobs.workspaceId, workspaceId))
-      .groupBy(whatsappProductExtractionJobs.status);
     const jobCounts = Object.fromEntries(
       jobStatusRows.map((row) => [row.status, row.total]),
     ) as Record<string, number>;
-    // Pending jobs held back by an exhausted AI quota. They look like an idle
-    // queue from the outside, so the catalog says why nothing is progressing
-    // and that it resumes on its own.
-    const [quotaPausedRow] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(whatsappProductExtractionJobs)
-      .where(
-        and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "pending"),
-        or(
-          eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
-          eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
-          sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
-        ),
-        ),
-      );
-    // Messages that were read and held nothing readable: a photo with no
-    // caption, a sticker, a voice note. Their jobs are `complete`, so they are
-    // not a failure and not waiting on anything — which is exactly why they were
-    // invisible until now. Six such messages sat on the live workspace with no
-    // suggestion row, no error and nothing on screen to say where they went.
-    const [noTextRow] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(whatsappProductExtractionJobs)
-      .where(
-        and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "complete"),
-        eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED"),
-        ),
-      );
-    // Jobs that ended `complete` because the group had already been read at this
-    // ruleset version. Not a failure and not a wait — but the answer to «I
-    // pressed reprocess and nothing happened», which used to require reading the
-    // queue by hand.
-    const [alreadyCoveredRow] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(whatsappProductExtractionJobs)
-      .where(
-        and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "complete"),
-          eq(
-            whatsappProductExtractionJobs.reasonCode,
-            "SKIPPED_ALREADY_COVERED",
-          ),
-        ),
-      );
     const pendingJobs = {
       pending: jobCounts.pending ?? 0,
       processing: jobCounts.processing ?? 0,
       waitingMedia: jobCounts.waiting_media ?? 0,
       waitingAssociation: jobCounts.waiting_association ?? 0,
       failed: jobCounts.failed ?? 0,
-      quotaPaused: quotaPausedRow?.total ?? 0,
-      noText: noTextRow?.total ?? 0,
-      alreadyCovered: alreadyCoveredRow?.total ?? 0,
+      quotaPaused: jobStatusRows.reduce(
+        (sum, row) => sum + Number(row.quotaPaused ?? 0),
+        0,
+      ),
+      noText: jobStatusRows.reduce(
+        (sum, row) => sum + Number(row.noText ?? 0),
+        0,
+      ),
+      alreadyCovered: jobStatusRows.reduce(
+        (sum, row) => sum + Number(row.alreadyCovered ?? 0),
+        0,
+      ),
     };
     const requestOrigin = mediaRequestOrigin(req);
     const sourceMediaByMessageId = new Map<string, ProductMediaPreview[]>();
@@ -818,36 +807,18 @@ router.get(
       });
       sourcesBySuggestionId.set(source.suggestionId, current);
     }
-    // Accepted-bundle identity per extraction group on this page, resolved
-    // once per distinct `groupKey` through the single grouping authority.
-    // The review card's split action needs the bundle the merchant is
-    // actually looking at; a group nobody accepted has no bundle to split,
-    // and a failed resolution degrades to «no split» rather than failing
-    // the whole page.
     const bundleByGroupKey = new Map<
       string,
       { bundleId: string; memberIds: string[] } | null
     >();
-    for (const suggestion of suggestions) {
-      const groupKey = suggestion.groupKey;
-      if (!groupKey || bundleByGroupKey.has(groupKey)) continue;
-      const firstSourceId =
-        sourcesBySuggestionId.get(suggestion.id)?.[0]?.id ?? null;
-      if (!firstSourceId) {
-        bundleByGroupKey.set(groupKey, null);
-        continue;
-      }
-      try {
-        const group = await resolveProductGroup(workspaceId, firstSourceId);
-        bundleByGroupKey.set(
-          groupKey,
-          group && !group.conflict && group.bundleId && group.memberIds.length > 1
-            ? { bundleId: group.bundleId, memberIds: group.memberIds }
-            : null,
-        );
-      } catch {
-        bundleByGroupKey.set(groupKey, null);
-      }
+    for (const [groupKey, firstSourceId] of firstSourceByGroupKey) {
+      const group = resolvedBundles?.get(firstSourceId);
+      bundleByGroupKey.set(
+        groupKey,
+        group && !group.conflict && group.bundleId && group.memberIds.length > 1
+          ? { bundleId: group.bundleId, memberIds: group.memberIds }
+          : null,
+      );
     }
     const bundleForSuggestion = (suggestion: {
       groupKey: string | null;
@@ -2197,6 +2168,15 @@ router.post(
       .limit(1);
     if (!suggestion) {
       res.status(404).json({ error: "لم يتم العثور على الاقتراح." });
+      return;
+    }
+    if (
+      suggestion.status !== "review" &&
+      suggestion.status !== "possible_duplicate"
+    ) {
+      res.status(409).json({
+        error: "لا يمكن اقتراح تحديث لهذا الاقتراح في حالته الحالية.",
+      });
       return;
     }
     const productId =

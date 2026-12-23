@@ -1,9 +1,13 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
+import { useAuth } from "@clerk/expo";
 import { useQuery } from "@tanstack/react-query";
+import { useIsFocused } from "expo-router";
 
 import { CairoText as Text } from "@/components/CairoTypography";
 import { Panel } from "@/components/Ui";
+import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import { getProductExtractionMetrics } from "@/lib/product-catalog-api";
 import { productQualityRows } from "@/lib/product-quality-summary";
@@ -16,12 +20,31 @@ import { productQualityRows } from "@/lib/product-quality-summary";
  * while loading or on error — it is a glance, not a blocker.
  */
 export function ProductQualityPanel() {
+  if (isLocalAuthDisabled) return <ProductQualityPanelContent userId={null} />;
+  return <AuthenticatedProductQualityPanel />;
+}
+
+function AuthenticatedProductQualityPanel() {
+  const { userId } = useAuth();
+  return <ProductQualityPanelContent userId={userId ?? null} />;
+}
+
+function ProductQualityPanelContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const isFocused = useIsFocused();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const query = useQuery({
-    queryKey: ["product-extraction-metrics"],
+    queryKey: [
+      "product-extraction-metrics",
+      userId ?? "local",
+      activeWorkspaceId,
+    ],
     queryFn: getProductExtractionMetrics,
+    enabled:
+      isFocused && scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   if (!query.data) return null;
   const rows = productQualityRows(query.data);

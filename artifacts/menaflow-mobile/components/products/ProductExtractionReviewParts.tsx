@@ -825,7 +825,7 @@ export function ProductExtractionCard({
 
       {combinedMedia.length > 0 && suggestion.status === "review" ? (
         <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
-          الصور الجديدة لا تُضاف تلقائياً بعد حفظ المسودة؛ يمكنك إضافتها من محرر المنتج.
+          تُرفق الصور المحفوظة تلقائياً عند إنشاء المسودة، ويمكنك تعديلها أو حذفها من محرر المنتج.
         </Text>
       ) : null}
 
@@ -1525,10 +1525,11 @@ export function ProductExtractionCard({
         )
       ) : null}
 
-      {suggestion.status !== "dismissed" && suggestion.matchedProductId &&
+      {(suggestion.status === "review" ||
+        suggestion.status === "possible_duplicate") &&
+      suggestion.matchedProductId &&
       !suggestion.possibleDuplicateProducts?.some((item) => item.id === suggestion.matchedProductId) &&
-      suggestion.classification === "product" &&
-      suggestion.status !== "accepted_update" ? (
+      suggestion.classification === "product" ? (
         <>
           <ActionButton
             label="اقتراح تحديث المنتج المطابق"
