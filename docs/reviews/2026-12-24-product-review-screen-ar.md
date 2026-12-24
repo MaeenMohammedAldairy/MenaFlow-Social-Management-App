@@ -44,6 +44,7 @@
 | سحب للتحديث انتقل من الصفحة إلى القائمة نفسها، مع `removeClippedSubviews` خارج الويب على غرار تبويب الكتالوج | `ProductCatalogScreen.tsx` | ١٠ |
 | **أحداث المراجعة**: `review_card_opened`، `review_approved`، `review_dismissed`، `review_editor_opened` (السبب: `blocked` / `manual` / `existing_draft`) | `lib/analytics.ts` + `lib/analytics-client.ts` + `ProductCatalogScreen.tsx` | ١٤ |
 | الأحداث لا تحمل نص البطاقة: التبويب والسبب والعدد فقط، من قوائم مغلقة، وأي قيمة خارجها تُسقَط قبل الإرسال | `lib/analytics.ts` | ١٤ |
+| **عودة من المحرّر إلى الطابور**: فتح منتج موجود من البطاقة يمرّر `from=review`، والحفظ يعيد التاجر إلى القائمة بدل تركه في صفحة المنتج وبطاقته تنتظره | `ProductDetailScreen.tsx` + `ProductCatalogScreen.tsx` | ٣ |
 
 **ما زال مؤجَّلًا بقرار صريح:**
 - **تشغيل على جهاز**: تحويل القائمة إلى `FlatList` نُفِّذ كاملًا، لكن هذه البيئة لا تُقلع التطبيق؛ ارتفاع الصفحة، سلوك لوحة المفاتيح داخل رأس القائمة، وسحب التحديث على قائمة شبه فارغة كلها تحتاج جلسة على جهاز/محاكي قبل الاعتماد النهائي.

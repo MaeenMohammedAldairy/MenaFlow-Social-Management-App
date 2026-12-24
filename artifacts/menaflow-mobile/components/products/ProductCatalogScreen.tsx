@@ -560,6 +560,9 @@ function ProductCatalogContent({
         id: productId,
         ...(mayWriteProducts ? { edit: "1" } : {}),
         ...(mayWriteProducts && field ? { field } : {}),
+        // Tell the workspace it was opened from the queue, so saving returns
+        // to the card that asked for the edit instead of the catalog.
+        ...(reviewScreen ? { from: "review" } : {}),
       },
     });
   };

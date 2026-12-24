@@ -191,6 +191,8 @@ export function ProductDetailScreen({
     edit?: string;
     field?: string;
     seed?: string;
+    /** Set when the review queue sent the merchant here to finish a product. */
+    from?: string;
   }>();
   const routeProductId = (params.id ?? "").trim();
   const productId = mode === "existing" ? routeProductId : "";
@@ -407,8 +409,16 @@ export function ProductDetailScreen({
           : "تحدّثت بيانات المنتج في هذه الشاشة وفي الكتالوج.",
         tone: "success",
       });
+      /*
+       * The queue sent the merchant here to finish one card. Saving is the end
+       * of that errand, so hand them back to the queue instead of leaving them
+       * in a product page with a card still waiting behind it.
+       */
+      if (params.from === "review") {
+        router.back();
+      }
     },
-    [mode],
+    [mode, params.from],
   );
 
   const workflow = useProductEditorWorkflow({
