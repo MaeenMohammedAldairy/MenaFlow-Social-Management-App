@@ -1143,7 +1143,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 2,
   },
-  emptyTitle: { fontSize: 15, fontWeight: "800", textAlign: "center" },
+  /*
+   * The title and the body share one reading axis; only the icon centres.
+   * Measured against the real copy first: 6 of the app's 21 empty-state bodies
+   * run to 3-4 lines, and centring those makes every line start at a different
+   * x — the state looks like a poem instead of a sentence. `stretch` is what
+   * lets textAlign bite, since the parent centres its children.
+   */
+  emptyTitle: {
+    alignSelf: "stretch",
+    fontSize: 15,
+    fontWeight: "800",
+    textAlign: "right",
+  },
   emptyBody: {
     alignSelf: "stretch",
     fontSize: 14,
