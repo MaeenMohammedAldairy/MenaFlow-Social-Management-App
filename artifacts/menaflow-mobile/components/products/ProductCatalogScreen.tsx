@@ -2143,6 +2143,19 @@ function ProductCatalogContent({
     : reviewVisibleSuggestions;
   // Cells are memoized by the list, so anything they read besides the item has
   // to travel through `extraData` — otherwise an expanded card stays collapsed.
+  /*
+   * Scroll-to-load for a queue that runs to hundreds of rows.
+   *
+   * The button at the end of the list stays — it is the honest fallback when the
+   * fetch fails, and the only path on a very short list — but paging six times by
+   * hand was why nobody reached the end of the queue in one sitting. The guards
+   * matter: FlatList also fires `onEndReached` on a list it has not measured yet.
+   */
+  const loadMoreReviewPage = () => {
+    if (reviewListLoading || reviewListData.length === 0) return;
+    if (extractions.isFetchingNextPage || !extractions.hasNextPage) return;
+    void extractions.fetchNextPage();
+  };
   const reviewListExtraData = [
     expandedReviewId ?? "",
     reviewSelectionMode ? "select" : "",
@@ -2303,6 +2316,8 @@ function ProductCatalogContent({
            * optimistic scroll from becoming a crash.
            */
           onScrollToIndexFailed={() => undefined}
+          onEndReached={loadMoreReviewPage}
+          onEndReachedThreshold={0.4}
           ListHeaderComponent={
             <>
               {pageHeader}

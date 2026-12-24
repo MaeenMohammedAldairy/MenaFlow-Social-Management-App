@@ -777,3 +777,18 @@ test("the queue can be walked from the bottom of the screen", () => {
   // The card itself stays clean: no stepper between its title and the evidence.
   assert.doesNotMatch(mobileReviewParts, /positionLabel/);
 });
+
+test("the queue pages itself as it scrolls, without demanding a tap per page", () => {
+  assert.match(mobileScreen, /onEndReached=\{loadMoreReviewPage\}/);
+  // FlatList fires onEndReached on a list it has not measured yet.
+  assert.match(
+    mobileScreen,
+    /if \(reviewListLoading \|\| reviewListData\.length === 0\) return;/,
+  );
+  assert.match(
+    mobileScreen,
+    /if \(extractions\.isFetchingNextPage \|\| !extractions\.hasNextPage\) return;/,
+  );
+  // The button stays: it is the fallback after a failed page.
+  assert.match(mobileScreen, /تحميل المزيد من الاقتراحات/);
+});
