@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+/*
+ * Contrast is a property of the palette, not of a screenshot.
+ *
+ * The review screen was audited by eye first (there is no device here), but an
+ * eye cannot re-run on the next token change. These checks read the palette
+ * source itself, so a hex edited for looks has to answer for readability: text
+ * pairs at 4.5:1, the outlines that make a control look pressable at 3:1.
+ */
+
+const COLORS_TS = readFileSync(
+  new URL("../constants/colors.ts", import.meta.url),
+  "utf8",
+);
+
+/** Pull `key: "#RRGGBB"` pairs out of one theme block. */
+function palette(theme) {
+  const start = COLORS_TS.indexOf(`${theme}: {`);
+  assert.ok(start > 0, `no ${theme} palette in constants/colors.ts`);
+  let depth = 0;
+  let end = start;
+  for (let i = COLORS_TS.indexOf("{", start); i < COLORS_TS.length; i += 1) {
+    if (COLORS_TS[i] === "{") depth += 1;
+    if (COLORS_TS[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  const block = COLORS_TS.slice(start, end);
+  const entries = {};
+  for (const [, key, hex] of block.matchAll(
+    /^\s*([A-Za-z][\w]*):\s*"(#[0-9A-Fa-f]{6})",?$/gm,
+  )) {
+    entries[key] = hex.toUpperCase();
+  }
+  return entries;
+}
+
+function channel(value) {
+  const v = value / 255;
+  return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+function luminance(hex) {
+  const h = hex.replace("#", "");
+  const [r, g, b] = [0, 2, 4].map((i) => channel(parseInt(h.slice(i, i + 2), 16)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function ratio(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/*
+ * Every pair the review queue puts on screen: the summary card, its readiness
+ * pill, the chip row, the bottom bar and the search field.
+ */
+const TEXT_PAIRS = [
+  ["product name", "foreground", "card"],
+  ["meta line", "mutedForeground", "card"],
+  ["warning note", "warning", "card"],
+  ["present price", "foreground", "card"],
+  ["missing price", "mutedForeground", "card"],
+  ["decision line", "foreground", "card"],
+  ["details strip", "primary", "card"],
+  ["bottom bar caption", "mutedForeground", "card"],
+  ["empty state copy", "mutedForeground", "background"],
+  ["chip label", "foreground", "card"],
+  ["active chip label", "green", "greenSoft"],
+  ["selection chip", "primary", "card"],
+  ["selection chip filled", "primaryForeground", "primary"],
+  ["pill green", "accentForeground", "accent"],
+  ["pill amber", "warning", "warningSoft"],
+  ["pill grey", "secondaryForeground", "secondary"],
+  ["error line", "destructive", "card"],
+  ["search placeholder", "mutedForeground", "card"],
+];
+
+/* Outlines are not text: 3:1 is the bar (WCAG 1.4.11). */
+const OUTLINE_PAIRS = [
+  ["chip outline", "controlBorder", "card"],
+  ["chip outline on page", "controlBorder", "background"],
+  ["search field outline", "controlBorder", "card"],
+];
+
+for (const theme of ["light", "dark"]) {
+  test(`the ${theme} review palette is readable`, () => {
+    const colors = palette(theme);
+    const missing = [];
+    const failures = [];
+    for (const [label, fg, bg] of TEXT_PAIRS) {
+      if (!colors[fg] || !colors[bg]) {
+        missing.push(`${label} (${fg} on ${bg})`);
+        continue;
+      }
+      const value = ratio(colors[fg], colors[bg]);
+      if (value < 4.5) {
+        failures.push(`${label}: ${value.toFixed(2)}:1 (${colors[fg]} on ${colors[bg]})`);
+      }
+    }
+    for (const [label, fg, bg] of OUTLINE_PAIRS) {
+      if (!colors[fg] || !colors[bg]) {
+        missing.push(`${label} (${fg} on ${bg})`);
+        continue;
+      }
+      const value = ratio(colors[fg], colors[bg]);
+      if (value < 3) {
+        failures.push(`${label}: ${value.toFixed(2)}:1 (${colors[fg]} on ${bg})`);
+      }
+    }
+    assert.deepEqual(missing, [], `palette has no token for: ${missing.join(", ")}`);
+    assert.deepEqual(failures, [], `below the contrast floor —\n${failures.join("\n")}`);
+  });
+}
+
+test("a chip outline is not the card hairline", () => {
+  /*
+   * The chip row shipped with `border` once: 1.24:1 against the page, which is
+   * a hairline between two surfaces, not an edge a thumb can find. Keeping the
+   * two tokens distinct is the whole fix, so assert the distinction and not
+   * just the number.
+   */
+  const light = palette("light");
+  assert.notEqual(light.controlBorder, light.border);
+  assert.ok(
+    ratio(light.controlBorder, light.background) > ratio(light.border, light.background) * 2,
+    "controlBorder must stay clearly darker than border",
+  );
+});
