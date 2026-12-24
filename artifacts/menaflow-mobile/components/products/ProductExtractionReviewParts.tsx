@@ -992,6 +992,25 @@ export function ProductExtractionCard({
         </View>
       ) : null}
 
+      {/*
+        * Nothing left to ask: the merchant only opened the card to double-check.
+        * The same tap lives at the bottom, after photos, evidence and quote — a
+        * screen or two away on a photo-heavy row.
+        */}
+      {onQuickApprove &&
+      canWrite &&
+      approval.canApprove &&
+      !hasSizes &&
+      blockingReasons.length === 0 ? (
+        <ActionButton
+          label="اعتماد سريع كمسودة"
+          icon="check"
+          compact
+          disabled={actionPending}
+          onPress={() => onQuickApprove(answerPayload())}
+        />
+      ) : null}
+
       {visionLine ? (
         <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
           {visionLine}
