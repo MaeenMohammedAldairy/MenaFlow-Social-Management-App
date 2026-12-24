@@ -733,12 +733,16 @@ export function ActionButton({
 }) {
   const colors = useColors();
   const destructive = tone === "destructive" && !disabled;
+  /*
+   * Same soft red the media gallery's «إزالة» chip uses: one destructive
+   * treatment in the product screens, not two.
+   */
   const backgroundColor = disabled
     ? colors.disabled
-    : secondary
-      ? colors.card
-      : destructive
-        ? colors.destructive
+    : destructive
+      ? colors.destructiveSoft
+      : secondary
+        ? colors.card
         : colors.primary;
   const borderColor = disabled
     ? colors.border
