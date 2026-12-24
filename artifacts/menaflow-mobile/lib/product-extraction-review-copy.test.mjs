@@ -660,9 +660,14 @@ test("deep queues stop with an explanation rather than repeating a page", () => 
  * was read. Each assertion below names one of those.
  */
 test("the review list owns its scrolling, refreshing and place-keeping", () => {
+  assert.match(mobileScreen, /<Page\s+scroll=\{false\}\s+bottomPadding=\{0\}/);
+  /*
+   * The bottom of the screen is a place for two things: a selection being acted
+   * on, and walking the queue. Selection wins — it carries the destructive one.
+   */
   assert.match(
     mobileScreen,
-    /<Page\s+scroll=\{false\}\s+bottomPadding=\{0\}\s+stickyFooter=\{selectionFooter\}/,
+    /stickyFooter=\{selectionFooter \|\| reviewProgressFooter\}/,
   );
   // A queue of cards is not a dashboard: the reading column stays narrow.
   assert.match(mobileScreen, /contentMaxWidth=\{reviewScreen \? 880 : undefined\}/);
@@ -717,7 +722,7 @@ test("a collapsed card states its own next step, and an open one can be walked p
   assert.match(mobileReviewParts, /يحتاج المحرّر/);
   // Stepping is a request for the next card, not a decision on this one.
   assert.match(mobileScreen, /const stepReview = \(index: number\) => \{/);
-  assert.match(mobileScreen, /stepReview\(reviewIndex \+ 1\)/);
+  assert.match(mobileScreen, /stepReview\(expandedReviewIndex \+ 1\)/);
   assert.match(mobileScreen, /scrollToIndex\(\{/);
   // Variable row heights: an optimistic jump must be allowed to miss.
   assert.match(mobileScreen, /onScrollToIndexFailed=\{\(\) => undefined\}/);
@@ -739,6 +744,9 @@ test("a whole page can be selected for one bulk action, within a cap", () => {
 });
 
 test("the arrow keys walk the queue on web, and stop at the edges", () => {
+  // A dialog owns the keyboard; a handler that used the key wins.
+  assert.match(mobileScreen, /if \(event\.defaultPrevented\) return;/);
+  assert.match(mobileScreen, /target\?\.closest\?\.\('\[role="dialog"\]'\)\) return;/);
   assert.match(
     mobileScreen,
     /if \(Platform\.OS !== "web" \|\| !reviewScreen \|\| activeTab !== "extractions"\) \{/,
@@ -750,4 +758,16 @@ test("the arrow keys walk the queue on web, and stop at the edges", () => {
     /event\.key === "ArrowLeft" \? index \+ 1 : index - 1/,
   );
   assert.match(mobileScreen, /window\.removeEventListener\("keydown", handleKey\)/);
+});
+
+test("the queue can be walked from the bottom of the screen", () => {
+  assert.match(mobileScreen, /const reviewProgressFooter =/);
+  assert.match(mobileScreen, /const reviewPositionLabel = \(index: number\) =>/);
+  // Never claim a 50-row queue while 285 wait on the server.
+  assert.match(
+    mobileScreen,
+    /extractionPagination\.nextOffset !== null \? " محمّلة" : ""/,
+  );
+  // The card itself stays clean: no stepper between its title and the evidence.
+  assert.doesNotMatch(mobileReviewParts, /positionLabel/);
 });

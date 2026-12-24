@@ -1774,9 +1774,6 @@ function ProductCatalogContent({
     selectable = true,
     onCollapse?: () => void,
   ) => {
-    const reviewIndex = reviewVisibleSuggestions.findIndex(
-      (item) => item.id === suggestion.id,
-    );
     const sender = suggestion.sources[0]?.supplierKey;
     const legacySupplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
       suggestion.sources.every(source => source.supplierKey === sender)
@@ -1793,25 +1790,6 @@ function ProductCatalogContent({
       key={suggestion.id}
       suggestion={suggestion}
       onCollapse={onCollapse}
-      positionLabel={
-        reviewIndex >= 0 && reviewVisibleSuggestions.length > 1
-          ? /*
-             * «من ٥٠» would claim the queue is 50 long when 285 are waiting on
-             * the server, so the word stays whenever a page is still unloaded.
-             */
-            `${formatArabicNumber(reviewIndex + 1)} من ${formatArabicNumber(reviewVisibleSuggestions.length)}${
-              extractionPagination.nextOffset !== null ? " محمّلة" : ""
-            }`
-          : undefined
-      }
-      onPreviousSuggestion={
-        reviewIndex > 0 ? () => stepReview(reviewIndex - 1) : undefined
-      }
-      onNextSuggestion={
-        reviewIndex >= 0 && reviewIndex < reviewVisibleSuggestions.length - 1
-          ? () => stepReview(reviewIndex + 1)
-          : undefined
-      }
       product={
         suggestion.productId
           ? (catalog.data?.find((item) => item.id === suggestion.productId) ??
@@ -2049,11 +2027,15 @@ function ProductCatalogContent({
     }
     const handleKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // Another handler already used this key (a dialog, a carousel).
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || target?.isContentEditable) {
         return;
       }
+      // A modal owns the keyboard while it is open.
+      if (target?.closest?.('[role="dialog"]')) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       const index = reviewVisibleSuggestions.findIndex(
         (item) => item.id === expandedReviewId,
@@ -2070,6 +2052,83 @@ function ProductCatalogContent({
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [reviewScreen, activeTab, expandedReviewId, reviewVisibleSuggestions]);
+  /*
+   * Where this card sits, and the two ways out of it that are not a decision.
+   *
+   * «٤٧ من ٥٠» would claim the queue is fifty long while 285 wait on the server,
+   * so the word «محمّلة» stays whenever a page is still unloaded.
+   */
+  const reviewPositionLabel = (index: number) =>
+    `${formatArabicNumber(index + 1)} من ${formatArabicNumber(
+      reviewVisibleSuggestions.length,
+    )}${extractionPagination.nextOffset !== null ? " محمّلة" : ""}`;
+  const expandedReviewIndex = reviewVisibleSuggestions.findIndex(
+    (item) => item.id === expandedReviewId,
+  );
+  /*
+   * The bar lives at the bottom of the screen, not inside the card: the card is
+   * several screens tall on a photo-heavy row, and the control that walks the
+   * queue should not need scrolling to find. It yields to the selection bar,
+   * because that one carries a destructive action.
+   */
+  const reviewProgressFooter =
+    expandedReviewIndex >= 0 ? (
+      <View style={styles.reviewProgressBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="الاقتراح السابق"
+          accessibilityState={{ disabled: expandedReviewIndex <= 0 }}
+          disabled={expandedReviewIndex <= 0}
+          hitSlop={8}
+          onPress={() => stepReview(expandedReviewIndex - 1)}
+        >
+          <Text
+            style={[
+              styles.link,
+              {
+                color:
+                  expandedReviewIndex > 0
+                    ? colors.primary
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            السابق
+          </Text>
+        </Pressable>
+        <Text
+          accessibilityRole="text"
+          style={[styles.helper, { color: colors.foreground }]}
+        >
+          {reviewPositionLabel(expandedReviewIndex)}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="الاقتراح التالي"
+          accessibilityState={{
+            disabled:
+              expandedReviewIndex >= reviewVisibleSuggestions.length - 1,
+          }}
+          disabled={expandedReviewIndex >= reviewVisibleSuggestions.length - 1}
+          hitSlop={8}
+          onPress={() => stepReview(expandedReviewIndex + 1)}
+        >
+          <Text
+            style={[
+              styles.link,
+              {
+                color:
+                  expandedReviewIndex < reviewVisibleSuggestions.length - 1
+                    ? colors.primary
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            التالي
+          </Text>
+        </Pressable>
+      </View>
+    ) : null;
   const reviewListLoading =
     extractions.isPending ||
     (extractions.isError && extractions.data === undefined);
@@ -2204,7 +2263,7 @@ function ProductCatalogContent({
       <Page
         scroll={false}
         bottomPadding={0}
-        stickyFooter={selectionFooter}
+        stickyFooter={selectionFooter || reviewProgressFooter}
         contentMaxWidth={reviewScreen ? 880 : undefined}
       >
         <FlatList

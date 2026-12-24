@@ -614,9 +614,6 @@ export function ProductExtractionCard({
   selected,
   onToggleSelected,
   onCollapse,
-  onPreviousSuggestion,
-  onNextSuggestion,
-  positionLabel,
   onQuickApprove,
   currencies = [],
   onCreateDraft,
@@ -648,15 +645,6 @@ export function ProductExtractionCard({
   selected: boolean;
   onToggleSelected?: () => void;
   onCollapse?: () => void;
-  /**
-   * Walking the queue without deciding. A merchant often needs to read the next
-   * card before acting on this one; before this the only way out of an open card
-   * was to decide it or to scroll and hunt for the next one.
-   */
-  onPreviousSuggestion?: () => void;
-  onNextSuggestion?: () => void;
-  /** «٤٧ من ٥٠» — where this card sits among the loaded ones. */
-  positionLabel?: string;
   /** Creates the draft, carrying whatever the merchant answered on the card. */
   onQuickApprove?: (answers?: ExtractionQuickAnswers) => void;
   /** The currencies the server can write a price in, for the currency question. */
@@ -967,70 +955,6 @@ export function ProductExtractionCard({
           </Pressable>
         ) : null}
       </View>
-
-      {onPreviousSuggestion || onNextSuggestion || positionLabel ? (
-        <View style={styles.reviewStepRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="الاقتراح السابق"
-            accessibilityState={{ disabled: !onPreviousSuggestion }}
-            disabled={!onPreviousSuggestion}
-            hitSlop={8}
-            onPress={onPreviousSuggestion}
-          >
-            <Icon
-              name="chevron-right"
-              size={18}
-              color={
-                onPreviousSuggestion ? colors.primary : colors.mutedForeground
-              }
-            />
-          </Pressable>
-          {positionLabel ? (
-            <Text
-              accessibilityRole="text"
-              style={[styles.helper, { color: colors.mutedForeground }]}
-            >
-              {positionLabel}
-            </Text>
-          ) : (
-            <View />
-          )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="الاقتراح التالي"
-            accessibilityState={{ disabled: !onNextSuggestion }}
-            disabled={!onNextSuggestion}
-            hitSlop={8}
-            onPress={onNextSuggestion}
-          >
-            <Icon
-              name="chevron-left"
-              size={18}
-              color={onNextSuggestion ? colors.primary : colors.mutedForeground}
-            />
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/*
-        * Nothing left to ask: the merchant only opened the card to double-check.
-        * The same tap lives at the bottom, after photos, evidence and quote — a
-        * screen or two away on a photo-heavy row.
-        */}
-      {onQuickApprove &&
-      canWrite &&
-      approval.canApprove &&
-      !hasSizes &&
-      blockingReasons.length === 0 ? (
-        <ActionButton
-          label="اعتماد سريع كمسودة"
-          icon="check"
-          compact
-          disabled={actionPending}
-          onPress={() => onQuickApprove(answerPayload())}
-        />
-      ) : null}
 
       {visionLine ? (
         <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
