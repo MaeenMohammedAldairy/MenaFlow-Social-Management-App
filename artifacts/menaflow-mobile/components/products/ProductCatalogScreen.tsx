@@ -14,6 +14,7 @@ import {
   type ExtractionQuickAnswers,
 } from "@/components/products/ProductExtractionReviewParts";
 import { ProductExtractionQueueStrip } from "@/components/products/ProductExtractionQueueStrip";
+import { ProductCatalogToolbar } from "@/components/products/ProductCatalogToolbar";
 import { ProductQualityPanel } from "@/components/products/ProductQualityPanel";
 import { DropdownField, Field } from "@/components/products/ProductFormFields";
 import {
@@ -3388,268 +3389,31 @@ function ProductCatalogContent({
           <View style={styles.section}>
             {pageHeader}
             <Panel style={styles.catalogToolbar}>
-              <View
-                style={[
-                  styles.productSearchRow,
-                  {
-                    backgroundColor: colors.background,
-                    borderColor: colors.controlBorder,
-                  },
-                ]}
-              >
-                <Icon name="search" size={18} color={colors.mutedForeground} />
-                <CairoTextInput
-                  accessibilityLabel="البحث في المنتجات"
-                  value={productSearch}
-                  onChangeText={setProductSearch}
-                  placeholder="ابحث بالاسم أو الرمز أو الوصف"
-                  placeholderTextColor={colors.mutedForeground}
-                  style={[
-                    styles.productSearchInput,
-                    { color: colors.foreground },
-                  ]}
-                  returnKeyType="search"
-                />
-                {productSearch ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="مسح البحث"
-                    onPress={() => setProductSearch("")}
-                    hitSlop={8}
-                  >
-                    <Icon name="x" size={17} color={colors.mutedForeground} />
-                  </Pressable>
-                ) : null}
-              </View>
-              <View style={styles.catalogActions}>
-                {mayWriteProducts ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إضافة منتج"
-                    testID="product-add"
-                    onPress={openManualProductCreate}
-                    style={({ pressed }) => [
-                      styles.addButton,
-                      {
-                        backgroundColor: colors.primary,
-                        opacity: pressed ? 0.84 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name="plus"
-                      size={16}
-                      color={colors.primaryForeground}
-                    />
-                    <Text
-                      style={[
-                        styles.addButtonText,
-                        { color: colors.primaryForeground },
-                      ]}
-                    >
-                      إضافة منتج
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {activeTab === "all" || activeTab === "active" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      productSelectionMode
-                        ? "إخفاء أدوات التحديد"
-                        : selectedProductIds.size > 0
-                          ? "متابعة تحديد المنتجات"
-                          : "تحديد منتجات للنشر"
-                    }
-                    accessibilityState={{ selected: productSelectionMode }}
-                    onPress={() => {
-                      setProductSelectionMode((mode) => !mode);
-                      setError("");
-                    }}
-                    style={({ pressed }) => [
-                      styles.catalogSecondaryAction,
-                      {
-                        backgroundColor: productSelectionMode
-                          ? colors.accent
-                          : colors.background,
-                        borderColor: productSelectionMode
-                          ? colors.primary
-                          : colors.border,
-                        opacity: pressed ? 0.78 : 1,
-                      },
-                    ]}
-                  >
-                    {/* Selection mode fills this chip with `accent`, so the
-                        label uses the token that clears AA on it. */}
-                    <Icon
-                      name={productSelectionMode ? "x" : "check-circle"}
-                      size={15}
-                      color={
-                        productSelectionMode
-                          ? colors.accentForeground
-                          : colors.primary
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.catalogSecondaryActionText,
-                        {
-                          color: productSelectionMode
-                            ? colors.accentForeground
-                            : colors.primary,
-                        },
-                      ]}
-                    >
-                      {productSelectionMode
-                        ? "إخفاء التحديد"
-                        : selectedProductIds.size > 0
-                          ? "متابعة التحديد"
-                          : "تحديد للنشر"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    reviewBadge.isError
-                      ? "مراجعة المنتجات، تعذر تحديث العدد"
-                      : badgeCount !== null && badgeCount > 0
-                        ? `مراجعة المنتجات، ${formatArabicNumber(badgeCount)} بانتظار القرار`
-                        : reviewBadge.isPending
-                          ? "مراجعة المنتجات، جارٍ التحقق من العدد"
-                          : "مراجعة المنتجات"
-                  }
-                  onPress={() => router.push("/product-review")}
-                  style={({ pressed }) => [
-                    styles.catalogSecondaryAction,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                      opacity: pressed ? 0.78 : 1,
-                    },
-                  ]}
-                >
-                  <Icon name="check-circle" size={15} color={colors.primary} />
-                  <Text
-                    style={[
-                      styles.catalogSecondaryActionText,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    مراجعة المنتجات
-                  </Text>
-                  {reviewBadge.isError ? (
-                    <Icon
-                      name="alert-circle"
-                      size={14}
-                      color={colors.warning}
-                    />
-                  ) : badgeCount !== null && badgeCount > 0 ? (
-                    <View
-                      style={{
-                        backgroundColor: colors.secondary,
-                        minWidth: 22,
-                        minHeight: 22,
-                        borderRadius: 11,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        paddingHorizontal: 5,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: colors.foreground,
-                          fontWeight: "800",
-                          fontSize: 12,
-                        }}
-                      >
-                        {formatArabicNumber(badgeCount)}
-                      </Text>
-                    </View>
-                  ) : reviewBadge.isPending && scopeReady ? (
-                    <Text style={{ color: colors.mutedForeground }}>…</Text>
-                  ) : null}
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="المزيد من خيارات الكتالوج"
-                  accessibilityState={{ expanded: catalogToolsOpen }}
-                  onPress={() => setCatalogToolsOpen((open) => !open)}
-                  style={({ pressed }) => [
-                    styles.catalogSecondaryAction,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                      opacity: pressed ? 0.78 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.catalogSecondaryActionText,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    المزيد
-                  </Text>
-                  <Icon
-                    name={catalogToolsOpen ? "chevron-up" : "chevron-down"}
-                    size={15}
-                    color={colors.mutedForeground}
-                  />
-                </Pressable>
-              </View>
-              {catalogToolsOpen ? (
-                <View style={styles.catalogToolsMenu}>
-                  <ActionButton
-                    label="استيراد المنتجات من ملف CSV"
-                    icon="file-text"
-                    secondary
-                    compact
-                    onPress={() => {
-                      setCatalogToolsOpen(false);
-                      setCsvImportVisible(true);
-                    }}
-                  />
-                  {visibleProducts.length > 0 ? (
-                    <ActionButton
-                      label={`تصدير الكتالوج CSV (${formatArabicNumber(visibleProducts.length)})`}
-                      icon="download"
-                      secondary
-                      compact
-                      onPress={() => {
-                        setCatalogToolsOpen(false);
-                        const csv = buildProductsCsv(visibleProducts);
-                        const stamp = new Date().toISOString().slice(0, 10);
-                        void deliverCsvExport(
-                          `menaflow-products-${stamp}.csv`,
-                          csv,
-                          "تصدير كتالوج المنتجات",
-                        )
-                          .then((outcome) => {
-                            if (outcome === "downloaded") {
-                              showAppNotice({
-                                title: "تم تصدير الكتالوج",
-                                message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(visibleProducts.length)} منتج.`,
-                                tone: "success",
-                              });
-                            }
-                          })
-                          .catch((exportError) => {
-                            showAppNotice({
-                              title: "تعذر التصدير",
-                              message: formatUserErrorMessage(
-                                exportError,
-                                "تعذّر تصدير ملف المنتجات حاليًا.",
-                              ),
-                              tone: "error",
-                            });
-                          });
-                      }}
-                    />
-                  ) : null}
-                </View>
-              ) : null}
+            <ProductCatalogToolbar
+              productSearch={productSearch}
+              onProductSearchChange={setProductSearch}
+              activeTab={activeTab}
+              mayWriteProducts={mayWriteProducts}
+              onAddProduct={openManualProductCreate}
+              selectionMode={productSelectionMode}
+              onToggleSelectionMode={() => {
+                setProductSelectionMode((mode) => !mode);
+                setError("");
+              }}
+              selectedCount={selectedProductIds.size}
+              reviewFailed={reviewBadge.isError}
+              reviewPending={reviewBadge.isPending}
+              reviewCount={badgeCount}
+              scopeReady={scopeReady}
+              onOpenReview={() => router.push("/product-review")}
+              toolsOpen={catalogToolsOpen}
+              onToggleTools={() => setCatalogToolsOpen((open) => !open)}
+              onImportCsv={() => {
+                setCatalogToolsOpen(false);
+                setCsvImportVisible(true);
+              }}
+              products={visibleProducts}
+            />
               <CatalogTabs
                 activeTab={activeTab}
                 counts={tabCounts}
