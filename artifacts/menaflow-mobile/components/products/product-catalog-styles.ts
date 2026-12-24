@@ -145,9 +145,16 @@ export const styles = StyleSheet.create({
   reviewListContent: { gap: 10, paddingBottom: 24 },
   /* The one-word verdict on a collapsed review card, under its meta line. */
   reviewReadinessPill: { alignSelf: "flex-start", marginTop: 2 },
-  /* «السابق ‹ ٤٧ من ٥٠ › التالي» inside an open review card. */
+  /*
+   * «السابق ‹ ٤٧ من ٥٠ › التالي» inside an open review card.
+   *
+   * `row`, not `row-reverse`: the app forces RTL (`I18nManager.forceRTL`, and
+   * `dir="rtl"` on web), so row already runs right-to-left and the first child
+   * — «السابق» with a right-pointing chevron — sits on the right, like
+   * `productHeading` above it.
+   */
   reviewStepRow: {
-    flexDirection: "row-reverse",
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
