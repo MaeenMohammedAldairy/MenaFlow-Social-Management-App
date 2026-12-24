@@ -1769,8 +1769,14 @@ function ProductCatalogContent({
       suggestion={suggestion}
       onCollapse={onCollapse}
       positionLabel={
-        reviewIndex >= 0
-          ? `${formatArabicNumber(reviewIndex + 1)} من ${formatArabicNumber(reviewVisibleSuggestions.length)}`
+        reviewIndex >= 0 && reviewVisibleSuggestions.length > 1
+          ? /*
+             * «من ٥٠» would claim the queue is 50 long when 285 are waiting on
+             * the server, so the word stays whenever a page is still unloaded.
+             */
+            `${formatArabicNumber(reviewIndex + 1)} من ${formatArabicNumber(reviewVisibleSuggestions.length)}${
+              extractionPagination.nextOffset !== null ? " محمّلة" : ""
+            }`
           : undefined
       }
       onPreviousSuggestion={
