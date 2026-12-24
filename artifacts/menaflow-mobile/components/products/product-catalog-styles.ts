@@ -178,9 +178,11 @@ export const styles = StyleSheet.create({
    */
   reviewFilterRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
+    alignItems: "center",
     gap: 8,
   },
+  /* Shrink-wrapped so a lone row of chips does not stretch to the screen. */
+  reviewFilterScroll: { flexGrow: 0 },
   reviewFilterChip: {
     minHeight: 44,
     flexDirection: "row",

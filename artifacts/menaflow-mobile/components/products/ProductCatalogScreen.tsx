@@ -59,6 +59,7 @@ import {
   Pressable,
   Platform,
   RefreshControl,
+  ScrollView,
   View,
 } from "react-native";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
@@ -2597,21 +2598,32 @@ function ProductCatalogContent({
               </View>
             ) : null}
             {/*
-              * One row of chips.
+              * One row of chips, scrolling sideways like the tab strip above.
               *
               * The old row stacked five text links that all looked alike — a
               * filter, two disclosures, a count and a mode that changes what a
-              * tap on a card means. Chips carry their own state, and selection
-              * is a chip too, because it is the only control here that can lead
-              * to deleting something.
+              * tap on a card means. Chips carry their own state now, and the row
+              * scrolls instead of wrapping: the four chips measure 474pt at
+              * 13px, so they used to spill onto a second row and push the list
+              * down by another 44pt. The three that matter most come first, so
+              * they are on screen without a scroll; «أدوات المراجعة» peeks.
+              *
+              * Their outline is `controlBorder`, not `border`: 3.15:1 against
+              * the page instead of 1.24:1, which is the difference between a
+              * chip and a word.
               */}
-            <View style={styles.reviewFilterRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.reviewFilterScroll}
+              contentContainerStyle={styles.reviewFilterRow}
+            >
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: senderFiltersOpen }}
                 style={[
                   styles.reviewFilterChip,
-                  { borderColor: colors.border, backgroundColor: colors.card },
+                  { borderColor: colors.controlBorder, backgroundColor: colors.card },
                 ]}
                 onPress={() => setSenderFiltersOpen((open) => !open)}
               >
@@ -2667,29 +2679,6 @@ function ProductCatalogContent({
                   </Text>
                 </Pressable>
               ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: reviewToolsOpen }}
-                style={[
-                  styles.reviewFilterChip,
-                  { borderColor: colors.border, backgroundColor: colors.card },
-                ]}
-                onPress={() => setReviewToolsOpen((open) => !open)}
-              >
-                <Icon
-                  name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
-                  size={14}
-                  color={colors.primary}
-                />
-                <Text
-                  style={[
-                    styles.reviewFilterChipText,
-                    { color: colors.foreground },
-                  ]}
-                >
-                  أدوات المراجعة
-                </Text>
-              </Pressable>
               {mayWriteProducts &&
               extractionSuggestions.length > 0 &&
               extractionFilter !== "updates" &&
@@ -2708,7 +2697,7 @@ function ProductCatalogContent({
                         ? { backgroundColor: colors.primary }
                         : {
                             backgroundColor: colors.card,
-                            borderColor: colors.border,
+                            borderColor: colors.controlBorder,
                           },
                     ]}
                     onPress={() => {
@@ -2750,7 +2739,7 @@ function ProductCatalogContent({
                         styles.reviewSelectButton,
                         {
                           backgroundColor: colors.card,
-                          borderColor: colors.border,
+                          borderColor: colors.controlBorder,
                         },
                       ]}
                       onPress={toggleVisibleReviewSelection}
@@ -2771,7 +2760,30 @@ function ProductCatalogContent({
                   ) : null}
                 </>
               ) : null}
-            </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: reviewToolsOpen }}
+                style={[
+                  styles.reviewFilterChip,
+                  { borderColor: colors.controlBorder, backgroundColor: colors.card },
+                ]}
+                onPress={() => setReviewToolsOpen((open) => !open)}
+              >
+                <Icon
+                  name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
+                  size={14}
+                  color={colors.primary}
+                />
+                <Text
+                  style={[
+                    styles.reviewFilterChipText,
+                    { color: colors.foreground },
+                  ]}
+                >
+                  أدوات المراجعة
+                </Text>
+              </Pressable>
+            </ScrollView>
             <Panel style={styles.section}>
               <Pressable
                 accessibilityRole="button"
