@@ -493,6 +493,11 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
    * exactly like a blocked one until the merchant tapped it.
    */
   const readiness = reviewCardReadiness(suggestion);
+  // Read from the row, not from the sentence: the copy may be reworded, the
+  // absence may not.
+  const priceMissing =
+    !suggestion.extractedData.price?.trim() &&
+    (suggestion.extractedData.variants?.length ?? 0) <= 1;
   const readinessPill =
     readiness === "approve"
       ? { label: "جاهز للاعتماد", tone: "green" as const }
@@ -568,7 +573,23 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
               : "لا يوجد نص في الرسائل المصدر؛ راجع المصدر وأدخل الاسم."}
         </Text>
       ) : null}
-      {summary.price ? <Text style={[styles.description, { color: colors.foreground }]}>{summary.price}</Text> : null}
+      {summary.price ? (
+        /*
+         * A missing price is an absence, not a fact: it used to be printed in the
+         * same weight as «٢٥٠ ريال يمني», so a row without a price read as a row
+         * with one until you actually read it.
+         */
+        <Text
+          style={[
+            styles.description,
+            {
+              color: priceMissing ? colors.mutedForeground : colors.foreground,
+            },
+          ]}
+        >
+          {summary.price}
+        </Text>
+      ) : null}
       {summary.decision ? (
         <Text style={[styles.helper, { color: colors.mutedForeground }]}>
           يحتاج قرارك: {summary.decision}
