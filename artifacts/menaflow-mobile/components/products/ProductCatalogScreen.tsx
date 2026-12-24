@@ -2018,6 +2018,41 @@ function ProductCatalogContent({
         : "",
     );
   };
+  /*
+   * Desktop walks the queue with the arrow keys — right is «السابق» because the
+   * cards run right to left. Typing in the search box or a field is never
+   * intercepted, and a card has to be open: an arrow that silently opens a row
+   * would be a surprise, not a shortcut.
+   */
+  const stepReviewRef = useRef(stepReview);
+  stepReviewRef.current = stepReview;
+  useEffect(() => {
+    if (Platform.OS !== "web" || !reviewScreen || activeTab !== "extractions") {
+      return;
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || target?.isContentEditable) {
+        return;
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const index = reviewVisibleSuggestions.findIndex(
+        (item) => item.id === expandedReviewId,
+      );
+      if (index < 0) return;
+      const targetIndex =
+        event.key === "ArrowLeft" ? index + 1 : index - 1;
+      if (targetIndex < 0 || targetIndex >= reviewVisibleSuggestions.length) {
+        return;
+      }
+      event.preventDefault();
+      stepReviewRef.current(targetIndex);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [reviewScreen, activeTab, expandedReviewId, reviewVisibleSuggestions]);
   const reviewListLoading =
     extractions.isPending ||
     (extractions.isError && extractions.data === undefined);
@@ -2144,7 +2179,17 @@ function ProductCatalogContent({
   return (
     <View style={styles.screen}>
       {activeTab === "extractions" ? (
-      <Page scroll={false} bottomPadding={0} stickyFooter={selectionFooter}>
+      /*
+       * The queue is a column of cards, not a dashboard: past ~880px a row's
+       * photo strip and its reasons are far enough apart to lose the thread.
+       * Same ceiling as the product and post detail screens.
+       */
+      <Page
+        scroll={false}
+        bottomPadding={0}
+        stickyFooter={selectionFooter}
+        contentMaxWidth={reviewScreen ? 880 : undefined}
+      >
         <FlatList
           ref={reviewListRef}
           style={{ flex: 1 }}

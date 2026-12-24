@@ -662,8 +662,10 @@ test("deep queues stop with an explanation rather than repeating a page", () => 
 test("the review list owns its scrolling, refreshing and place-keeping", () => {
   assert.match(
     mobileScreen,
-    /<Page scroll=\{false\} bottomPadding=\{0\} stickyFooter=\{selectionFooter\}>/,
+    /<Page\s+scroll=\{false\}\s+bottomPadding=\{0\}\s+stickyFooter=\{selectionFooter\}/,
   );
+  // A queue of cards is not a dashboard: the reading column stays narrow.
+  assert.match(mobileScreen, /contentMaxWidth=\{reviewScreen \? 880 : undefined\}/);
   // Pull-to-refresh belongs to the list now; Page ignores it when scroll=false.
   assert.doesNotMatch(mobileScreen, /<Page[^>]*refreshControl/);
   assert.match(mobileScreen, /refreshControl=\{catalogRefreshControl\}/);
@@ -734,4 +736,18 @@ test("a whole page can be selected for one bulk action, within a cap", () => {
   );
   assert.match(mobileScreen, /إلغاء تحديد الظاهر/);
   assert.match(mobileScreen, /تحديد الظاهر \(/);
+});
+
+test("the arrow keys walk the queue on web, and stop at the edges", () => {
+  assert.match(
+    mobileScreen,
+    /if \(Platform\.OS !== "web" \|\| !reviewScreen \|\| activeTab !== "extractions"\) \{/,
+  );
+  // Typing must never be intercepted, and no card has to be open to ignore a key.
+  assert.match(mobileScreen, /tag === "input" \|\| tag === "textarea" \|\| target\?\.isContentEditable/);
+  assert.match(
+    mobileScreen,
+    /event\.key === "ArrowLeft" \? index \+ 1 : index - 1/,
+  );
+  assert.match(mobileScreen, /window\.removeEventListener\("keydown", handleKey\)/);
 });
