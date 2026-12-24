@@ -746,7 +746,8 @@ test("a whole page can be selected for one bulk action, within a cap", () => {
     /reviewVisibleSuggestions\.map\(\(item\) => item\.id\),\s*allVisibleReviewSelected,\s*REVIEW_SELECTION_LIMIT,/,
   );
   assert.match(mobileScreen, /إلغاء تحديد الظاهر/);
-  assert.match(mobileScreen, /تحديد الظاهر \(/);
+  // «تحديد الظاهر · ٢٥»: no parentheses, which mirror badly in RTL text.
+  assert.match(mobileScreen, /تحديد الظاهر · \$\{/);
 });
 
 test("the arrow keys walk the queue on web, and stop at the edges", () => {

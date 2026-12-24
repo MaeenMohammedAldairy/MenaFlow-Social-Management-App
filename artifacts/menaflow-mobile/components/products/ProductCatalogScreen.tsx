@@ -2104,7 +2104,7 @@ function ProductCatalogContent({
         </Pressable>
         <Text
           accessibilityRole="text"
-          style={[styles.helper, { color: colors.foreground }]}
+          style={[styles.reviewPositionText, { color: colors.mutedForeground }]}
         >
           {reviewPositionLabel(expandedReviewIndex)}
         </Text>
@@ -2596,44 +2596,56 @@ function ProductCatalogContent({
                 </Pressable>
               </View>
             ) : null}
-            <View style={styles.reviewToolsRow}>
+            {/*
+              * One row of chips.
+              *
+              * The old row stacked five text links that all looked alike — a
+              * filter, two disclosures, a count and a mode that changes what a
+              * tap on a card means. Chips carry their own state, and selection
+              * is a chip too, because it is the only control here that can lead
+              * to deleting something.
+              */}
+            <View style={styles.reviewFilterRow}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: senderFiltersOpen }}
-                style={styles.disclosureAction}
+                style={[
+                  styles.reviewFilterChip,
+                  { borderColor: colors.border, backgroundColor: colors.card },
+                ]}
                 onPress={() => setSenderFiltersOpen((open) => !open)}
               >
-                <Text style={[styles.link, { color: colors.primary }]}>
-                  {senderRoleFilter === "all"
-                    ? "تصفية حسب المرسل"
-                    : `المرسل: ${senderRoleLabels[senderRoleFilter]}`}
-                </Text>
                 <Icon
                   name={senderFiltersOpen ? "chevron-up" : "chevron-down"}
-                  size={16}
+                  size={14}
                   color={colors.primary}
                 />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: reviewToolsOpen }}
-                style={styles.disclosureAction}
-                onPress={() => setReviewToolsOpen((open) => !open)}
-              >
-                <Text style={[styles.link, { color: colors.primary }]}>
-                  أدوات المراجعة
+                <Text
+                  style={[
+                    styles.reviewFilterChipText,
+                    { color: colors.foreground },
+                  ]}
+                >
+                  {senderRoleFilter === "all"
+                    ? "كل المرسلين"
+                    : senderRoleLabels[senderRoleFilter]}
                 </Text>
-                <Icon
-                  name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
-                  size={16}
-                  color={colors.primary}
-                />
               </Pressable>
               {missingPriceCount > 0 || missingPriceOnly ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: missingPriceOnly }}
-                  style={styles.disclosureAction}
+                  style={[
+                    styles.reviewFilterChip,
+                    {
+                      borderColor: missingPriceOnly
+                        ? colors.green
+                        : colors.border,
+                      backgroundColor: missingPriceOnly
+                        ? colors.greenSoft
+                        : colors.card,
+                    },
+                  ]}
                   onPress={() => {
                     setMissingPriceOnly((on) => !on);
                     setSelectedSuggestionIds(new Set());
@@ -2641,66 +2653,123 @@ function ProductCatalogContent({
                 >
                   <Text
                     style={[
-                      styles.link,
+                      styles.reviewFilterChipText,
                       {
                         color: missingPriceOnly
-                          ? colors.primary
+                          ? colors.green
                           : colors.foreground,
                       },
                     ]}
                   >
-                    بلا سعر
-                    {missingPriceCount > 0 ? ` (${missingPriceCount})` : ""}
+                    {missingPriceCount > 0
+                      ? `بلا سعر · ${formatArabicNumber(missingPriceCount)}`
+                      : "بلا سعر"}
                   </Text>
                 </Pressable>
               ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: reviewToolsOpen }}
+                style={[
+                  styles.reviewFilterChip,
+                  { borderColor: colors.border, backgroundColor: colors.card },
+                ]}
+                onPress={() => setReviewToolsOpen((open) => !open)}
+              >
+                <Icon
+                  name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
+                  size={14}
+                  color={colors.primary}
+                />
+                <Text
+                  style={[
+                    styles.reviewFilterChipText,
+                    { color: colors.foreground },
+                  ]}
+                >
+                  أدوات المراجعة
+                </Text>
+              </Pressable>
               {mayWriteProducts &&
               extractionSuggestions.length > 0 &&
               extractionFilter !== "updates" &&
               extractionFilter !== "dismissed" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: reviewSelectionMode }}
-                  style={styles.disclosureAction}
-                  onPress={() => {
-                    setReviewSelectionMode((open) => !open);
-                    setSelectedSuggestionIds(new Set());
-                  }}
-                >
-                  <Text style={[styles.link, { color: colors.primary }]}>
-                    {reviewSelectionMode ? "إنهاء التحديد" : "تحديد"}
-                  </Text>
-                  <Icon
-                    name={reviewSelectionMode ? "x" : "check-circle"}
-                    size={16}
-                    color={colors.primary}
-                  />
-                </Pressable>
-              ) : null}
-              {/*
-                * Belt and braces: selection mode is only offered to writers, and
-                * this control is the fastest way to select a page for a
-                * destructive action — it must not outlive that permission.
-                */}
-              {mayWriteProducts &&
-              reviewSelectionMode &&
-              reviewVisibleSuggestions.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    allVisibleReviewSelected
-                      ? "إلغاء تحديد الاقتراحات الظاهرة"
-                      : "تحديد الاقتراحات الظاهرة"
-                  }
-                  style={styles.disclosureAction}
-                  onPress={toggleVisibleReviewSelection}
-                >
-                  <Text style={[styles.link, { color: colors.primary }]}>
-                    {allVisibleReviewSelected
-                      ? "إلغاء تحديد الظاهر"
-                      : `تحديد الظاهر (${formatArabicNumber(reviewVisibleSuggestions.length)})`}
-                  </Text>
-                </Pressable>
+                /*
+                 * Same row, same grammar: selection is a chip that fills in
+                 * when it is on, and «تحديد الظاهر» exists only inside it.
+                 */
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: reviewSelectionMode }}
+                    style={[
+                      styles.reviewSelectButton,
+                      reviewSelectionMode
+                        ? { backgroundColor: colors.primary }
+                        : {
+                            backgroundColor: colors.card,
+                            borderColor: colors.border,
+                          },
+                    ]}
+                    onPress={() => {
+                      setReviewSelectionMode((open) => !open);
+                      setSelectedSuggestionIds(new Set());
+                    }}
+                  >
+                    <Icon
+                      name={reviewSelectionMode ? "x" : "check-circle"}
+                      size={15}
+                      color={
+                        reviewSelectionMode
+                          ? colors.primaryForeground
+                          : colors.primary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.reviewSelectButtonText,
+                        {
+                          color: reviewSelectionMode
+                            ? colors.primaryForeground
+                            : colors.primary,
+                        },
+                      ]}
+                    >
+                      {reviewSelectionMode ? "إنهاء التحديد" : "تحديد"}
+                    </Text>
+                  </Pressable>
+                  {reviewSelectionMode && reviewVisibleSuggestions.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        allVisibleReviewSelected
+                          ? "إلغاء تحديد الاقتراحات الظاهرة"
+                          : "تحديد الاقتراحات الظاهرة"
+                      }
+                      style={[
+                        styles.reviewSelectButton,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                      onPress={toggleVisibleReviewSelection}
+                    >
+                      <Text
+                        style={[
+                          styles.reviewSelectButtonText,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        {allVisibleReviewSelected
+                          ? "إلغاء تحديد الظاهر"
+                          : `تحديد الظاهر · ${formatArabicNumber(
+                              reviewVisibleSuggestions.length,
+                            )}`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : null}
             </View>
             <Panel style={styles.section}>

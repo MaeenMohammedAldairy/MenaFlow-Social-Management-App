@@ -502,12 +502,12 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
     suggestion.classification === "product"
       ? (suggestion.extractedData as { unknownSender?: boolean }).unknownSender
         ? {
-            text: "المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط",
+            text: "المرسل غير معروف — تحقّق من الصور",
             tone: "warning",
           }
         : (suggestion.extractedData as { photoOnly?: boolean }).photoOnly
           ? {
-              text: "منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة",
+              text: "منتج من الصور — أكمل الاسم والسعر",
               tone: "warning",
             }
           : !suggestion.extractedData.description?.trim()
@@ -547,6 +547,12 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
             */}
           {summaryNote ? (
             <Text
+              /*
+               * Two lines at most: a long sender warning used to push the price
+               * and the decision below the fold of a card meant to be scanned,
+               * not read.
+               */
+              numberOfLines={2}
               style={[
                 styles.helper,
                 {
@@ -606,7 +612,7 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
          */
         <Text
           style={[
-            styles.description,
+            priceMissing ? styles.description : styles.reviewPrice,
             {
               color: priceMissing ? colors.mutedForeground : colors.foreground,
             },
@@ -961,10 +967,10 @@ export function ProductExtractionCard({
             <Text style={[styles.helper, { color: colors.mutedForeground }]}>الوصف غير متوفر — أضفه من المحرّر</Text>
           ) : null}
           {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
+            <Text style={[styles.helper, { color: colors.warning }]}>منتج من الصور — أكمل الاسم والسعر</Text>
           ) : null}
           {(suggestion.extractedData as { unknownSender?: boolean }).unknownSender ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط</Text>
+            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — تحقّق من الصور</Text>
           ) : null}
           {headerMeta ? (
             <Text style={[styles.helper, { color: colors.mutedForeground }]}>

@@ -172,6 +172,46 @@ export const styles = StyleSheet.create({
     gap: 10,
     minHeight: 44,
   },
+  /*
+   * Chips, not links: a filter that is on must look different from one that is
+   * off, and «بلا سعر · ٩٣» has to read as a switch the user can press.
+   */
+  reviewFilterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  reviewFilterChip: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  reviewFilterChipText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
+  },
+  reviewSelectButton: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  reviewSelectButtonText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "700",
+  },
   reviewToolsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -509,6 +549,23 @@ export const styles = StyleSheet.create({
   },
   /* Card meta at a step below the title, so the name keeps the weight. */
   reviewMeta: { fontSize: 13, lineHeight: 19, textAlign: "right" },
+  /*
+   * The queue position is a caption, not a control: at the buttons' own weight
+   * it competed with «السابق» and «التالي» on either side of it.
+   */
+  reviewPositionText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  /* The price the merchant came to check: one step above the body text. */
+  reviewPrice: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: "700",
+    textAlign: "right",
+  },
   /* «يحتاج قرارك: …» — the one sentence that asks for the tap. */
   reviewDecision: {
     fontSize: 14,
