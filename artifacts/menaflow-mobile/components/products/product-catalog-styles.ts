@@ -555,6 +555,18 @@ export const styles = StyleSheet.create({
    * The queue position is a caption, not a control: at the buttons' own weight
    * it competed with «السابق» and «التالي» on either side of it.
    */
+  /*
+   * 44pt, not the height of a word: «السابق» and «التالي» were 21pt of text
+   * with 8pt of hitSlop around it, which is a target for a stylus.
+   */
+  reviewStepButton: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 2,
+  },
+  reviewStepLabel: { fontSize: 14, fontWeight: "600" },
   reviewPositionText: {
     fontSize: 13,
     lineHeight: 19,

@@ -2086,12 +2086,19 @@ function ProductCatalogContent({
           accessibilityLabel="الاقتراح السابق"
           accessibilityState={{ disabled: expandedReviewIndex <= 0 }}
           disabled={expandedReviewIndex <= 0}
-          hitSlop={8}
+          style={styles.reviewStepButton}
           onPress={() => stepReview(expandedReviewIndex - 1)}
         >
+          <Icon
+            name="chevron-right"
+            size={16}
+            color={
+              expandedReviewIndex > 0 ? colors.primary : colors.mutedForeground
+            }
+          />
           <Text
             style={[
-              styles.link,
+              styles.reviewStepLabel,
               {
                 color:
                   expandedReviewIndex > 0
@@ -2117,12 +2124,12 @@ function ProductCatalogContent({
               expandedReviewIndex >= reviewVisibleSuggestions.length - 1,
           }}
           disabled={expandedReviewIndex >= reviewVisibleSuggestions.length - 1}
-          hitSlop={8}
+          style={styles.reviewStepButton}
           onPress={() => stepReview(expandedReviewIndex + 1)}
         >
           <Text
             style={[
-              styles.link,
+              styles.reviewStepLabel,
               {
                 color:
                   expandedReviewIndex < reviewVisibleSuggestions.length - 1
@@ -2133,6 +2140,15 @@ function ProductCatalogContent({
           >
             التالي
           </Text>
+          <Icon
+            name="chevron-left"
+            size={16}
+            color={
+              expandedReviewIndex < reviewVisibleSuggestions.length - 1
+                ? colors.primary
+                : colors.mutedForeground
+            }
+          />
         </Pressable>
       </View>
     ) : null;
