@@ -605,6 +605,23 @@ function ProductCatalogContent({
       },
     });
   };
+  /**
+   * A failure below the fold used to be silent.
+   *
+   * Errors were written to the banner at the top of the page, but a merchant
+   * deciding on row 40 is a screen or two of scroll away from it — the tap did
+   * nothing, as far as they could see. The notice arrives wherever they are; the
+   * banner stays in sync for whoever scrolls back up.
+   */
+  const reportActionError = (cause: unknown, fallback: string) => {
+    const message = formatUserErrorMessage(cause, fallback);
+    setError(message);
+    showAppNotice({
+      title: "تعذر إتمام العملية",
+      message,
+      tone: "error",
+    });
+  };
   const scanConnectedPosts = useMutation({
     mutationFn: (platform: AccountPlatform) =>
       getSocialAccountDetails(platform),
@@ -687,9 +704,7 @@ function ProductCatalogContent({
       });
     },
     onError: (cause) =>
-      setError(
-        formatUserErrorMessage(cause, "تعذّر حفظ المسودة الآن. حاول مرة أخرى."),
-      ),
+      reportActionError(cause, "تعذّر حفظ المسودة الآن. حاول مرة أخرى."),
   });
   const allProducts = useMemo(() => catalog.data ?? [], [catalog.data]);
   /**
@@ -1076,13 +1091,13 @@ function ProductCatalogContent({
       );
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر استبعاد اقتراح المنتج.")),
+      reportActionError(cause, "تعذر استبعاد اقتراح المنتج."),
   });
   const reviewExtraction = useMutation({
     mutationFn: reviewProductExtraction,
     onSuccess: refresh,
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر حفظ تقييم الاقتراح.")),
+      reportActionError(cause, "تعذر حفظ تقييم الاقتراح."),
   });
   const proposeUpdate = useMutation({
     mutationFn: (input: { suggestionId: string; productId?: string }) =>
@@ -1096,7 +1111,7 @@ function ProductCatalogContent({
       await refresh();
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر إنشاء مقترح التحديث.")),
+      reportActionError(cause, "تعذر إنشاء مقترح التحديث."),
   });
   // One-tap fill-only merge (strict plan Phase 5): the server writes only
   // what the matched product lacks and attaches the suggestion's media.
@@ -1115,7 +1130,7 @@ function ProductCatalogContent({
       await refresh();
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر دمج الاقتراح في المنتج.")),
+      reportActionError(cause, "تعذر دمج الاقتراح في المنتج."),
   });
   const reprocessIsActive = (cause: unknown) =>
     cause instanceof ApiError &&
@@ -1148,7 +1163,7 @@ function ProductCatalogContent({
     mutationFn: restoreProductExtraction,
     onSuccess: refresh,
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذرت إعادة الاقتراح للمراجعة.")),
+      reportActionError(cause, "تعذرت إعادة الاقتراح للمراجعة."),
   });
   // Detaching photos from the accepted bundle behind a card. The server
   // re-extracts both halves (the same reopen the sources workspace relies
@@ -1554,7 +1569,7 @@ function ProductCatalogContent({
       openProductWorkspace(product.id);
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر استيراد المنشور كمسودة.")),
+      reportActionError(cause, "تعذر استيراد المنشور كمسودة."),
   });
   const extractScannedPost = useMutation({
     mutationFn: ({
@@ -1616,9 +1631,7 @@ function ProductCatalogContent({
       });
     },
     onError: (cause) =>
-      setError(
-        formatUserErrorMessage(cause, "تعذر استخراج بيانات المنتج من المنشور."),
-      ),
+      reportActionError(cause, "تعذر استخراج بيانات المنتج من المنشور."),
   });
 
   const openExtractionEditor = (
@@ -1655,7 +1668,10 @@ function ProductCatalogContent({
       userId,
     );
     if (suggestion.sourceMediaPreviewsComplete !== true) {
-      setError(
+      // Tapped from a card several screens down: the banner would be out of
+      // sight, so the refusal has to travel to where the tap happened.
+      reportActionError(
+        null,
         "تعذّر تجهيز معاينات وسائط المصادر؛ حدّث الصفحة وحاول مجددًا قبل تعديل الاقتراح.",
       );
       return;
@@ -1900,7 +1916,8 @@ function ProductCatalogContent({
                       ) ?? null)
                     : null;
                 if (suggestion.status === "draft_created" && !linkedProduct) {
-                  setError(
+                  reportActionError(
+                    null,
                     "تعذر العثور على المسودة المرتبطة. حدّث قائمة المنتجات ثم أعد المحاولة.",
                   );
                   return;
