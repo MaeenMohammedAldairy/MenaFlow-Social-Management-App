@@ -48,7 +48,14 @@ export const styles = StyleSheet.create({
   },
   bulkApproveCopy: { flex: 1, minWidth: 190, gap: 2 },
   bulkApproveTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
-  reviewSkeleton: { gap: 9, padding: 14 },
+  /* A card-shaped placeholder: same rhythm as the real card it replaces. */
+  reviewCardSkeleton: { gap: 10 },
+  reviewSkeletonRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  reviewSkeletonCopy: { flex: 1, gap: 8 },
   cardSelect: {
     width: 44,
     height: 44,
@@ -492,7 +499,21 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
   },
   productSku: { flexShrink: 1, fontSize: 12 },
-  productName: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  productName: {
+    fontSize: 16,
+    lineHeight: 23,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  /* Card meta at a step below the title, so the name keeps the weight. */
+  reviewMeta: { fontSize: 13, lineHeight: 19, textAlign: "right" },
+  /* «يحتاج قرارك: …» — the one sentence that asks for the tap. */
+  reviewDecision: {
+    fontSize: 14,
+    lineHeight: 21,
+    fontWeight: "600",
+    textAlign: "right",
+  },
   badge: {
     overflow: "hidden",
     borderRadius: 10,
@@ -507,7 +528,18 @@ export const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
   },
-  extractionCard: { gap: 9 },
+  extractionCard: { gap: 10 },
+  /* Full-width «عرض التفاصيل» strip: 44pt tall, a hairline away from the facts. */
+  reviewCardFooter: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: 2,
+    paddingTop: 6,
+  },
   reviewSummarySelect: {
     width: 44,
     height: 44,

@@ -3037,13 +3037,29 @@ function ProductCatalogContent({
                 />
               </View>
             ) : extractions.isPending ? (
+              /*
+               * The shape of what is coming, not three anonymous bars: a
+               * thumbnail, a name, a price, a footer. A merchant waiting two
+               * seconds should recognise the card they are about to get.
+               */
               <View
                 accessibilityRole="progressbar"
-                style={styles.reviewSkeleton}
+                accessibilityLabel="جارٍ تحميل الاقتراحات"
+                style={styles.section}
               >
-                <Skeleton width="100%" height={18} />
-                <Skeleton width="72%" height={16} />
-                <Skeleton width="90%" height={56} />
+                {[0, 1].map((index) => (
+                  <Panel key={index} style={styles.reviewCardSkeleton}>
+                    <View style={styles.reviewSkeletonRow}>
+                      <Skeleton width={56} height={56} radius={12} />
+                      <View style={styles.reviewSkeletonCopy}>
+                        <Skeleton width="85%" height={18} />
+                        <Skeleton width="60%" height={13} />
+                      </View>
+                    </View>
+                    <Skeleton width="40%" height={16} />
+                    <Skeleton width="100%" height={36} radius={12} />
+                  </Panel>
+                ))}
               </View>
             ) : null}
               </View>

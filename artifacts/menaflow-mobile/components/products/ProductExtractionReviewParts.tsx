@@ -496,6 +496,24 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
    * exactly like a blocked one until the merchant tapped it.
    */
   const readinessPill = REVIEW_READINESS_BADGES[reviewCardReadiness(suggestion)];
+  // Priority, not order of discovery: an unknown sender can put photos on the
+  // wrong product, a photo-only row is missing facts, a description is polish.
+  const summaryNote: { text: string; tone: "warning" | "muted" } | null =
+    suggestion.classification === "product"
+      ? (suggestion.extractedData as { unknownSender?: boolean }).unknownSender
+        ? {
+            text: "المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط",
+            tone: "warning",
+          }
+        : (suggestion.extractedData as { photoOnly?: boolean }).photoOnly
+          ? {
+              text: "منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة",
+              tone: "warning",
+            }
+          : !suggestion.extractedData.description?.trim()
+            ? { text: "الوصف غير متوفر — أضفه من المحرّر", tone: "muted" }
+            : null
+      : null;
   // Read from the row, not from the sentence: the copy may be reworded, the
   // absence may not.
   const priceMissing =
@@ -521,19 +539,31 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
           >
             {summary.title}
           </Text>
-          {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
-            <Text style={[styles.helper, { color: colors.mutedForeground }]}>الوصف غير متوفر — أضفه من المحرّر</Text>
-          ) : null}
-          {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
-          ) : null}
-          {(suggestion.extractedData as { unknownSender?: boolean }).unknownSender ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط</Text>
+          {/*
+            * One note, not three: a collapsed card that stacks a warning for the
+            * description, another for the photos and a third for the sender is a
+            * wall of text to a merchant scanning 285 rows. The highest-stakes
+            * note wins, and the expanded card still carries all of them.
+            */}
+          {summaryNote ? (
+            <Text
+              style={[
+                styles.helper,
+                {
+                  color:
+                    summaryNote.tone === "warning"
+                      ? colors.warning
+                      : colors.mutedForeground,
+                },
+              ]}
+            >
+              {summaryNote.text}
+            </Text>
           ) : null}
           {headerMeta ? (
             <Text
               numberOfLines={2}
-              style={[styles.helper, { color: colors.mutedForeground }]}
+              style={[styles.reviewMeta, { color: colors.mutedForeground }]}
             >
               {headerMeta}
             </Text>
@@ -586,16 +616,34 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
         </Text>
       ) : null}
       {summary.decision ? (
-        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+        <Text style={[styles.reviewDecision, { color: colors.foreground }]}>
           يحتاج قرارك: {summary.decision}
           {additionalReasons > 0 ? ` وهناك ${formatArabicNumber(additionalReasons)} من نقاط المراجعة الأخرى.` : ""}
         </Text>
       ) : null}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+      {/*
+        * The whole width of the card is the target, not a line of text: opening a
+        * row used to require hitting a ~14pt link at the bottom of it.
+        */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
         accessibilityLabel={`${expanded ? "إخفاء تفاصيل" : summary.action} — ${summary.title}`}
-        style={styles.disclosureAction} onPress={onToggleDetails}>
-        <Text style={[styles.link, { color: colors.primary }]}>{expanded ? "إخفاء التفاصيل" : summary.action}</Text>
-        <Icon name={expanded ? "chevron-up" : "chevron-down"} size={16} color={colors.primary} />
+        style={({ pressed }) => [
+          styles.reviewCardFooter,
+          { borderTopColor: colors.border },
+          pressed ? { opacity: 0.6 } : null,
+        ]}
+        onPress={onToggleDetails}
+      >
+        <Text style={[styles.link, { color: colors.primary }]}>
+          {expanded ? "إخفاء التفاصيل" : summary.action}
+        </Text>
+        <Icon
+          name={expanded ? "chevron-up" : "chevron-down"}
+          size={16}
+          color={colors.primary}
+        />
       </Pressable>
     </Panel>
   );
