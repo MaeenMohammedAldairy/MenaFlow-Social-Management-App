@@ -91,11 +91,15 @@ const TEXT_PAIRS = [
   ["blocker row (informational)", "mutedForeground", "secondary"],
 ];
 
-/* Outlines are not text: 3:1 is the bar (WCAG 1.4.11). */
+/* Outlines and bars are not text: 3:1 is the bar (WCAG 1.4.11). */
 const OUTLINE_PAIRS = [
   ["chip outline", "controlBorder", "card"],
   ["chip outline on page", "controlBorder", "background"],
   ["search field outline", "controlBorder", "card"],
+  /* Publish progress: the fill has to be visible against its own track. */
+  ["progress fill (complete)", "accentForeground", "secondary"],
+  ["progress fill (running)", "warning", "secondary"],
+  ["progress fill (incomplete)", "destructive", "secondary"],
 ];
 
 for (const theme of ["light", "dark"]) {

@@ -308,23 +308,58 @@ function PublishProgress({
     <View style={styles.progressList}>
       <View
         style={[
-          styles.banner,
+          styles.progressBanner,
           {
             backgroundColor: bannerColors.bg,
             borderColor: bannerColors.border,
           },
         ]}
       >
-        <Icon name={bannerColors.icon} size={16} color={bannerColors.fg} />
-        <Text style={[styles.bannerText, { color: bannerColors.fg }]}>
-          {progress?.state === "empty"
-            ? "لم تُسجَّل أي عملية لهذه الدفعة."
-            : progress?.state === "complete"
-              ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
-              : progress?.state === "incomplete"
-                ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
-                : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
-        </Text>
+        <View style={styles.progressBannerLine}>
+          <Icon name={bannerColors.icon} size={16} color={bannerColors.fg} />
+          <Text style={[styles.bannerText, { color: bannerColors.fg }]}>
+            {progress?.state === "empty"
+              ? "لم تُسجَّل أي عملية لهذه الدفعة."
+              : progress?.state === "complete"
+                ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
+                : progress?.state === "incomplete"
+                  ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
+                  : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
+          </Text>
+        </View>
+        {/*
+         * The count is the fact, the bar is the feeling: during a publish the
+         * merchant watches this sheet, and «٢ من ٥» in a sentence does not say
+         * how far along the batch is at a glance.
+         */}
+        {progress && progress.total > 0 ? (
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel="تقدّم النشر"
+            accessibilityValue={{
+              min: 0,
+              max: progress.total,
+              now: Math.min(progress.settled ?? 0, progress.total),
+            }}
+            style={[styles.progressTrack, { backgroundColor: colors.secondary }]}
+          >
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  backgroundColor: bannerColors.fg,
+                  width: `${
+                    progress.state === "complete"
+                      ? 100
+                      : Math.round(
+                          ((progress.settled ?? 0) / progress.total) * 100,
+                        )
+                  }%`,
+                },
+              ]}
+            />
+          </View>
+        ) : null}
       </View>
       {snapshot.jobs.map((job) => {
         const settledElsewhere =
@@ -2046,6 +2081,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
+  progressBanner: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+  },
+  progressBannerLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  /*
+   * 6pt: a level, not a hero. The fill carries the state colour, and every
+   * fill/track pair measures at least 4.85:1 (primary 4.38 is not used here).
+   */
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  progressFill: { height: 6, borderRadius: 3 },
   bannerColumn: {
     flexDirection: "column",
     alignItems: "flex-start",
