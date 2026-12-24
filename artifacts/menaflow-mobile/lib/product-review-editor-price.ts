@@ -76,12 +76,80 @@ export const CARD_ANSWERABLE_FIELDS: readonly string[] = [
   "currency",
   "availability",
   "variant",
+  "price",
 ];
+
+/**
+ * Price reasons a single box can answer.
+ *
+ * `variant_unverified` also carries `field: "price"`, but it means the *sizes*
+ * have prices nobody proved — one number typed into one box would overwrite a
+ * per-size price list. Those rows go to the editor, where each size is edited
+ * beside its own quote.
+ */
+const CARD_ANSWERABLE_PRICE_CODES: ReadonlySet<string> = new Set([
+  "missing_price",
+  "price_ambiguous",
+  "price_unquoted",
+]);
+
+function cardCanAnswerField(reason: { code: string; field: string | null }) {
+  if (!reason.field) return false;
+  if (!CARD_ANSWERABLE_FIELDS.includes(reason.field)) return false;
+  if (reason.field === "price") return CARD_ANSWERABLE_PRICE_CODES.has(reason.code);
+  return true;
+}
+
+/**
+ * How far one card is from a saved draft, in one word.
+ *
+ * The collapsed card could say what was missing («يحتاج قرارك: العملة») but
+ * never whether the answer was one tap away or a trip to the editor — so a
+ * merchant scanning 285 rows had to open each one to learn which kind of row it
+ * was. This is the server's own flags read back, not a second opinion:
+ * `canQuickApprove` first, then whether every remaining question is one the
+ * card itself can ask.
+ */
+export type ReviewCardReadiness = "approve" | "answer" | "editor" | "other";
+
+export function reviewCardReadiness(
+  suggestion: ReviewQueueSuggestion,
+): ReviewCardReadiness {
+  // Only an open product row can become a draft from here; an update proposal,
+  // a duplicate or a decided row is some other piece of work.
+  if (suggestion.classification !== "product") return "other";
+  if (suggestion.status !== "review") return "other";
+  if (suggestion.canQuickApprove === true) return "approve";
+  const blocking = (suggestion.reviewReasons ?? []).filter(
+    (reason) => reason.blocking,
+  );
+  if (blocking.length === 0) return "approve";
+  return blocking.every(cardCanAnswerField) ? "answer" : "editor";
+}
+
+/**
+ * The badge a collapsed card wears for each readiness state.
+ *
+ * The words live here rather than in the render so they can be asserted: the
+ * card used to spell them out in JSX, where a copy edit could not be tested and
+ * «other» had to remember to render nothing.
+ */
+export const REVIEW_READINESS_BADGES: Record<
+  ReviewCardReadiness,
+  { label: string; tone: "green" | "amber" | "muted" } | null
+> = {
+  approve: { label: "جاهز للاعتماد", tone: "green" },
+  answer: { label: "يحتاج إجابة", tone: "amber" },
+  editor: { label: "يحتاج المحرّر", tone: "muted" },
+  other: null,
+};
 
 export type CardAnswers = {
   currency?: string;
   availability?: string;
   variant?: string;
+  /** A price the merchant typed or confirmed on the card, normalized. */
+  price?: string;
 };
 
 export type CardApprovalState = {
@@ -90,6 +158,8 @@ export type CardApprovalState = {
   needsCurrency: boolean;
   needsAvailability: boolean;
   needsVariant: boolean;
+  /** The price itself is the open question, and one box can answer it. */
+  needsPrice: boolean;
   /** A question the card asked is still unanswered. */
   unanswered: boolean;
   /** A reason is open that only the editor can answer. */
@@ -118,13 +188,16 @@ export function cardApprovalState(
   const needsCurrency = fields.has("currency");
   const needsAvailability = fields.has("availability");
   const needsVariant = fields.has("variant");
-  const needsEditor = reasons.some(
-    (reason) => !reason.field || !CARD_ANSWERABLE_FIELDS.includes(reason.field),
+  // Price is asked only when a box can answer it; a per-size price is not.
+  const needsPrice = reasons.some(
+    (reason) => reason.field === "price" && cardCanAnswerField(reason),
   );
+  const needsEditor = reasons.some((reason) => !cardCanAnswerField(reason));
   const unanswered =
     (needsCurrency && !answers.currency) ||
     (needsAvailability && !answers.availability) ||
-    (needsVariant && !answers.variant);
+    (needsVariant && !answers.variant) ||
+    (needsPrice && !answers.price);
   const open =
     suggestion.classification === "product" && suggestion.status === "review";
   return {
@@ -136,6 +209,7 @@ export function cardApprovalState(
     needsCurrency,
     needsAvailability,
     needsVariant,
+    needsPrice,
     unanswered,
     needsEditor,
   };

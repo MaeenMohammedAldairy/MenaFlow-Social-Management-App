@@ -377,7 +377,7 @@ function BrandHeaderContent({
                 styles.compactBackButton,
                 {
                   backgroundColor: pressed ? colors.secondary : colors.accent,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             >
@@ -394,7 +394,7 @@ function BrandHeaderContent({
                 styles.compactBackButton,
                 {
                   backgroundColor: pressed ? colors.secondary : colors.card,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             >
@@ -713,6 +713,7 @@ export function ActionButton({
   disabled = false,
   busy = false,
   compact = false,
+  tone = "default",
   style,
 }: {
   label: string;
@@ -722,23 +723,42 @@ export function ActionButton({
   disabled?: boolean;
   busy?: boolean;
   compact?: boolean;
+  /**
+   * «استبعاد» is a secondary button that deletes work. Sitting beside «فتح
+   * المحرّر» in the same outline, it read as one more way to continue; the
+   * destructive tone is the difference between leaving and undoing.
+   */
+  tone?: "default" | "destructive";
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
+  const destructive = tone === "destructive" && !disabled;
+  /*
+   * Same soft red the media gallery's «إزالة» chip uses: one destructive
+   * treatment in the product screens, not two.
+   */
   const backgroundColor = disabled
     ? colors.disabled
-    : secondary
-      ? colors.card
-      : colors.primary;
+    : destructive
+      ? colors.destructiveSoft
+      : secondary
+        ? colors.card
+        : colors.primary;
   const borderColor = disabled
     ? colors.border
     : secondary
-      ? colors.controlBorder
-      : colors.primary;
+      ? destructive
+        ? colors.destructive
+        : colors.controlBorder
+      : destructive
+        ? colors.destructive
+        : colors.primary;
   const foregroundColor = disabled
     ? colors.disabledForeground
     : secondary
-      ? colors.primary
+      ? destructive
+        ? colors.destructive
+        : colors.primary
       : colors.primaryForeground;
   return (
     <Pressable
@@ -1123,7 +1143,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 2,
   },
-  emptyTitle: { fontSize: 15, fontWeight: "800", textAlign: "center" },
+  /*
+   * The title and the body share one reading axis; only the icon centres.
+   * Measured against the real copy first: 6 of the app's 21 empty-state bodies
+   * run to 3-4 lines, and centring those makes every line start at a different
+   * x — the state looks like a poem instead of a sentence. `stretch` is what
+   * lets textAlign bite, since the parent centres its children.
+   */
+  emptyTitle: {
+    alignSelf: "stretch",
+    fontSize: 15,
+    fontWeight: "800",
+    textAlign: "right",
+  },
   emptyBody: {
     alignSelf: "stretch",
     fontSize: 14,

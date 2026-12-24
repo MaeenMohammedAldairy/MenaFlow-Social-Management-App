@@ -308,23 +308,58 @@ function PublishProgress({
     <View style={styles.progressList}>
       <View
         style={[
-          styles.banner,
+          styles.progressBanner,
           {
             backgroundColor: bannerColors.bg,
             borderColor: bannerColors.border,
           },
         ]}
       >
-        <Icon name={bannerColors.icon} size={16} color={bannerColors.fg} />
-        <Text style={[styles.bannerText, { color: bannerColors.fg }]}>
-          {progress?.state === "empty"
-            ? "لم تُسجَّل أي عملية لهذه الدفعة."
-            : progress?.state === "complete"
-              ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
-              : progress?.state === "incomplete"
-                ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
-                : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
-        </Text>
+        <View style={styles.progressBannerLine}>
+          <Icon name={bannerColors.icon} size={16} color={bannerColors.fg} />
+          <Text style={[styles.bannerText, { color: bannerColors.fg }]}>
+            {progress?.state === "empty"
+              ? "لم تُسجَّل أي عملية لهذه الدفعة."
+              : progress?.state === "complete"
+                ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
+                : progress?.state === "incomplete"
+                  ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
+                  : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
+          </Text>
+        </View>
+        {/*
+         * The count is the fact, the bar is the feeling: during a publish the
+         * merchant watches this sheet, and «٢ من ٥» in a sentence does not say
+         * how far along the batch is at a glance.
+         */}
+        {progress && progress.total > 0 ? (
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel="تقدّم النشر"
+            accessibilityValue={{
+              min: 0,
+              max: progress.total,
+              now: Math.min(progress.settled ?? 0, progress.total),
+            }}
+            style={[styles.progressTrack, { backgroundColor: colors.secondary }]}
+          >
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  backgroundColor: bannerColors.fg,
+                  width: `${
+                    progress.state === "complete"
+                      ? 100
+                      : Math.round(
+                          ((progress.settled ?? 0) / progress.total) * 100,
+                        )
+                  }%`,
+                },
+              ]}
+            />
+          </View>
+        ) : null}
       </View>
       {snapshot.jobs.map((job) => {
         const settledElsewhere =
@@ -546,7 +581,14 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
         : blockedNotice
           ? `«${blockedNotice.name}»: ${blockedNotice.messages.join(" · ") || "بيانات ناقصة"} — أكمل بيانات المنتج قبل النشر.${
               blockedNotice.others > 0
-                ? ` و${formatArabicNumber(blockedNotice.others)} منتجات أخرى كذلك.`
+                ? ` و${
+                    arabicCountPhrase(blockedNotice.others, {
+                      one: "منتج آخر",
+                      two: "منتجان آخران",
+                      few: "منتجات أخرى",
+                      many: "منتجًا آخر",
+                    })
+                  } كذلك.`
                 : ""
             }`
           : null;
@@ -1085,7 +1127,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                       styles.resetActionChip,
                                       {
                                         backgroundColor: colors.secondary,
-                                        borderColor: colors.border,
+                                        borderColor: colors.controlBorder,
                                         opacity:
                                           isPending || textActionsPending
                                             ? 0.55
@@ -1175,7 +1217,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                       styles.confirmPill,
                                       {
                                         backgroundColor: colors.card,
-                                        borderColor: colors.border,
+                                        borderColor: colors.controlBorder,
                                         opacity: pressed ? 0.8 : 1,
                                       },
                                     ]}
@@ -1256,7 +1298,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                   <Pressable
                                     accessibilityRole="link"
                                     accessibilityLabel="فتح المنشور السابق"
-                                    hitSlop={10}
+                                    style={styles.linkTarget}
                                     onPress={() => {
                                       const permalink =
                                         previous.latest?.permalink;
@@ -1352,7 +1394,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                         </Text>
                         <Pressable
                           accessibilityRole="button"
-                          hitSlop={8}
+                          style={styles.linkTarget}
                           disabled={accountsLoading}
                           onPress={onRetryAccounts}
                         >
@@ -1784,8 +1826,13 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   closeButton: {
-    width: 38,
-    height: 38,
+    /*
+     * 44, the size of every other icon button in the app: this one closes a
+     * modal that may hold half-written text, so it should not be the smallest
+     * target on it.
+     */
+    width: 44,
+    height: 44,
     borderRadius: radius.pill,
     alignItems: "center",
     justifyContent: "center",
@@ -1804,10 +1851,17 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   inlineLinkButton: {
+    // 44pt: this link sits inside a progress row the thumb is already touching.
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
     gap: 6,
+  },
+  /** A bare text link that still has to be a 44pt target. */
+  linkTarget: {
+    minHeight: 44,
+    justifyContent: "center",
   },
   productBlock: {
     borderWidth: 1,
@@ -1897,7 +1951,7 @@ const styles = StyleSheet.create({
     bottom: 4,
     left: 4,
     minWidth: 20,
-    height: 20,
+    minHeight: 20,
     borderRadius: radius.pill,
     paddingHorizontal: 6,
     alignItems: "center",
@@ -1958,7 +2012,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   toneChip: {
-    minHeight: 34,
+    // 44pt: the tone row is a row of choices, not a row of labels.
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: radius.pill,
     paddingHorizontal: 12,
@@ -2016,7 +2071,8 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   confirmPill: {
-    minHeight: 36,
+    // 44pt, and the destructive one stays red on soft red (4.92:1).
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: radius.sm,
     paddingHorizontal: 12,
@@ -2032,6 +2088,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
+  progressBanner: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+  },
+  progressBannerLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  /*
+   * 6pt: a level, not a hero. The fill carries the state colour, and every
+   * fill/track pair measures at least 4.85:1 (primary 4.38 is not used here).
+   */
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  progressFill: { height: 6, borderRadius: 3 },
   bannerColumn: {
     flexDirection: "column",
     alignItems: "flex-start",

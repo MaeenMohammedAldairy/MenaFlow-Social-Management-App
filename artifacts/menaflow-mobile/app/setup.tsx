@@ -1532,9 +1532,16 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   secondaryButtonText: { fontSize: 15, fontWeight: "800" },
+  /*
+   * 10pt of padding around a 14pt label is ~40pt of touch, which is under the
+   * 44pt bar. One of the two back rows in this screen carried hitSlop={6} that
+   * made up the difference; the other did not. The style carries the height, so
+   * both are fine and neither depends on remembering.
+   */
   backRow: {
     flexDirection: "row",
     alignItems: "center",
+    minHeight: 44,
     gap: 6,
     paddingVertical: 10,
     paddingHorizontal: 14,

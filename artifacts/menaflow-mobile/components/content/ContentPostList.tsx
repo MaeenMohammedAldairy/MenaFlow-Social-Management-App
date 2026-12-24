@@ -274,7 +274,6 @@ const PostCard = memo(function PostCard({
       ]}
     >
       <View style={styles.postHeader}>
-        <StatusPill label={displayedStatus.label} tone={displayedStatus.tone} />
         <View style={styles.postTitleWrap}>
           {hasOwnTitle ? (
             <Text
@@ -284,14 +283,26 @@ const PostCard = memo(function PostCard({
               {displayTitle}
             </Text>
           ) : null}
-          <View style={styles.dateChip}>
-            <Icon name="clock" size={12} color={colors.mutedForeground} />
-            <Text style={[styles.postDate, { color: colors.mutedForeground }]}>
-              {post.status === "scheduled" && post.scheduledAt
-                ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
-                : (formatArabicDate(post.sourceMessageDate ?? post.createdAt) ??
-                  "غير محدد")}
-            </Text>
+          {/*
+           * The status shares this row with the date instead of the title's row.
+           * Beside the title it cost the most important card the most space: on a
+           * 296pt inner width «بانتظار الاعتماد» left 101pt for the title, so a
+           * 45-character title (365pt of text) was cut at two lines while the
+           * state that needs acting on was fully readable. Here the title keeps
+           * 244pt a line and the pill sits next to the date, where a reader looks
+           * for state anyway.
+           */}
+          <View style={styles.postMetaRow}>
+            <StatusPill label={displayedStatus.label} tone={displayedStatus.tone} />
+            <View style={styles.dateChip}>
+              <Icon name="clock" size={12} color={colors.mutedForeground} />
+              <Text style={[styles.postDate, { color: colors.mutedForeground }]}>
+                {post.status === "scheduled" && post.scheduledAt
+                  ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
+                  : (formatArabicDate(post.sourceMessageDate ?? post.createdAt) ??
+                    "غير محدد")}
+              </Text>
+            </View>
           </View>
         </View>
         <Pressable
@@ -306,7 +317,7 @@ const PostCard = memo(function PostCard({
             styles.postDetailsButton,
             {
               backgroundColor: colors.accent,
-              borderColor: colors.border,
+              borderColor: colors.controlBorder,
               opacity: pressed ? 0.75 : 1,
             },
           ]}
@@ -648,7 +659,7 @@ const PostCard = memo(function PostCard({
             {
               backgroundColor: colors.secondary,
               borderWidth: 1,
-              borderColor: colors.border,
+              borderColor: colors.controlBorder,
               opacity: pressed ? 0.8 : 1,
             },
           ]}
@@ -764,7 +775,7 @@ const PostCard = memo(function PostCard({
               {
                 backgroundColor: colors.accent,
                 borderWidth: 1,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
@@ -793,7 +804,7 @@ const PostCard = memo(function PostCard({
               {
                 backgroundColor: colors.blueSoft,
                 borderWidth: 1,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
@@ -1287,7 +1298,7 @@ export function ContentPostList({
                   style={({ pressed }) => [
                     styles.clearFiltersButton,
                     {
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                       backgroundColor: colors.card,
                       opacity: pressed ? 0.85 : 1,
                     },

@@ -217,7 +217,7 @@ export function WhatsAppGroupSettingsPanel({
           <Text style={[styles.settingsHint,{color:colors.mutedForeground}]}>لتنزيل الوسائط المعطّلة، غيّر إعدادات مزامنة اتصال واتساب.</Text>
         ) : null}
         {processing ? <>
-          <Text style={[styles.settingsTitle, {color:colors.foreground}]}>آخر ٢٤ ساعة · {formatArabicNumber(processing.received)} رسالة</Text>
+          <Text style={[styles.settingsTitle, {color:colors.foreground}]}>آخر 24 ساعة · {formatArabicNumber(processing.received)} رسالة</Text>
           <Text style={[styles.settingsHint,{color:colors.foreground}]}>بصمات الصور: {formatArabicNumber(processing.analyzed)} من {formatArabicNumber(processing.stored)} محفوظة</Text>
           {processing.visionMode ? <Text style={[styles.settingsHint,{color:colors.foreground}]}>وضع التحليل البصري بالخادم: {processing.visionMode === "live" ? "مفعّل" : processing.visionMode === "shadow" ? "محاكاة بالبصمات المحفوظة" : "معطّل"}</Text> : null}
           {processing.automatic != null && processing.conflicts != null ? <Text style={[styles.settingsHint,{color:colors.foreground}]}>روابط تلقائية: {formatArabicNumber(processing.automatic)} · تعارضات معلّقة: {formatArabicNumber(processing.conflicts)}</Text> : null}
@@ -300,8 +300,8 @@ export function WhatsAppGroupSettingsPanel({
           </View>
           {autoUndone24h > 0 || undoPercent !== null ? (
             <Text style={[styles.settingsHint, { color: colors.warning }]}>
-              تراجعات المستخدم (٢٤ س): {formatArabicNumber(autoUndone24h)}
-              {undoPercent !== null ? `\nمن روابط آخر ٢٤ س: ${formatArabicNumber(undoPercent)}٪` : null}
+              تراجعات المستخدم (24 س): {formatArabicNumber(autoUndone24h)}
+              {undoPercent !== null ? `\nمن روابط آخر 24 س: ${formatArabicNumber(undoPercent)}٪` : null}
             </Text>
           ) : null}
         </View>

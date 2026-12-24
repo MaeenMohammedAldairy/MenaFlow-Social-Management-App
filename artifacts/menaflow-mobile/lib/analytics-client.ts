@@ -10,6 +10,8 @@
 import { Platform } from "react-native";
 import {
   buildCapturePayload,
+  buildReviewCapturePayload,
+  type CapturePayload,
   MenaFlowEvent,
   resolvePostHogConfig,
   sanitizeScreenName,
@@ -20,6 +22,26 @@ function currentConfig() {
     key: process.env.EXPO_PUBLIC_POSTHOG_KEY,
     host: process.env.EXPO_PUBLIC_POSTHOG_HOST,
   });
+}
+
+/** One POST, with a hard deadline, and no failure that can reach the UI. */
+async function capture(
+  host: string,
+  payload: CapturePayload,
+): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    await fetch(`${host}/capture/`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+      referrerPolicy: "no-referrer",
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function trackScreenView(
@@ -37,21 +59,48 @@ export async function trackScreenView(
       platform: Platform.OS,
     });
     if (!payload) return;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5_000);
-    try {
-      await fetch(`${config.host}/capture/`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-        referrerPolicy: "no-referrer",
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    await capture(config.host, payload);
   } catch {
     // Best effort by contract: analytics must never break the app.
+  }
+}
+
+/**
+ * A decision taken in the review queue.
+ *
+ * Same contract as the screen view: no key, no call; every failure swallowed.
+ * Callers fire and forget — nothing in the queue waits on this.
+ */
+export async function trackReviewEvent(
+  input: {
+    event:
+      | typeof MenaFlowEvent.REVIEW_CARD_OPENED
+      | typeof MenaFlowEvent.REVIEW_APPROVED
+      | typeof MenaFlowEvent.REVIEW_DISMISSED
+      | typeof MenaFlowEvent.REVIEW_EDITOR_OPENED;
+    screen?: string;
+    tab?: string | null;
+    reason?: string | null;
+    count?: number | null;
+  },
+  distinctId: string | null | undefined,
+): Promise<void> {
+  try {
+    const config = currentConfig();
+    if (!config.enabled) return;
+    const payload = buildReviewCapturePayload({
+      config,
+      event: input.event,
+      distinctId,
+      screen: input.screen ?? "/product-review",
+      platform: Platform.OS,
+      tab: input.tab ?? null,
+      reason: input.reason ?? null,
+      count: input.count ?? null,
+    });
+    if (!payload) return;
+    await capture(config.host, payload);
+  } catch {
+    // Best effort by contract.
   }
 }

@@ -132,7 +132,7 @@ export const styles = StyleSheet.create({
   },
   autoPublishChip: {
     maxWidth: 210,
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
@@ -208,7 +208,7 @@ export const styles = StyleSheet.create({
   listHeaderStack: { gap: spacing.md },
   statusTabsRow: { gap: spacing.sm, paddingVertical: 2 },
   statusTab: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -287,9 +287,15 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   postTitleWrap: { flex: 1, alignItems: "flex-start", gap: 3 },
+  postMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+  },
   postDetailsButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
@@ -444,7 +450,7 @@ export const styles = StyleSheet.create({
   },
   expandContentButton: {
     alignSelf: "flex-start",
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
@@ -488,8 +494,8 @@ export const styles = StyleSheet.create({
   },
   modalTitle: { flex: 1, fontSize: 17, fontWeight: "800", textAlign: "right" },
   modalCloseButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
@@ -577,7 +583,7 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   editAddMediaButton: {
-    minHeight: 42,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -632,7 +638,7 @@ export const styles = StyleSheet.create({
     top: 6,
     right: 6,
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
@@ -654,8 +660,8 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   editMediaIconButton: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
@@ -705,10 +711,16 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   publishChannelStatus: { fontSize: 12, fontWeight: "700" },
+  /*
+   * The link to the published post is the action people reach for right after a
+   * publish, and it inherited metaChip's 28pt height — the smallest target in
+   * the results list. This row carries its own floor.
+   */
   publishLinkRow: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
+    minHeight: 44,
     gap: spacing.sm,
   },
   publishUrl: {
@@ -795,7 +807,7 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    minHeight: 36,
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm + 2,
@@ -1027,7 +1039,7 @@ export const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     fontWeight: "600",
-    textAlign: "left",
+    textAlign: "right",
   },
   detailsChannelRow: {
     gap: spacing.sm,

@@ -191,6 +191,8 @@ export function ProductDetailScreen({
     edit?: string;
     field?: string;
     seed?: string;
+    /** Set when the review queue sent the merchant here to finish a product. */
+    from?: string;
   }>();
   const routeProductId = (params.id ?? "").trim();
   const productId = mode === "existing" ? routeProductId : "";
@@ -407,8 +409,16 @@ export function ProductDetailScreen({
           : "تحدّثت بيانات المنتج في هذه الشاشة وفي الكتالوج.",
         tone: "success",
       });
+      /*
+       * The queue sent the merchant here to finish one card. Saving is the end
+       * of that errand, so hand them back to the queue instead of leaving them
+       * in a product page with a card still waiting behind it.
+       */
+      if (params.from === "review") {
+        router.back();
+      }
     },
-    [mode],
+    [mode, params.from],
   );
 
   const workflow = useProductEditorWorkflow({
@@ -934,7 +944,7 @@ export function ProductDetailScreen({
                 accessibilityRole="button"
                 accessibilityLabel="الانتقال إلى الحقل الذي يحتاج تصحيحًا"
                 onPress={() => scrollToField(issueField)}
-                hitSlop={6}
+                style={styles.saveBarLinkTarget}
               >
                 <Text style={[styles.saveBarLink, { color: colors.primary }]}>
                   الانتقال للحقل
@@ -1214,19 +1224,30 @@ const styles = StyleSheet.create({
   },
   saveBarErrorRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    // The error and its jump-link are one sentence with a door in it; centring
+    // the pair stops the 44pt target from pressing the text against the edge.
+    alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
+  /*
+   * 13/19, not 12/17: this bar carries the only text that says why saving is
+   * blocked, and it was the smallest text on the screen.
+   */
   saveBarError: {
     flex: 1,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
     fontWeight: "700",
     textAlign: "right",
   },
-  saveBarLink: { fontSize: 12, fontWeight: "800", paddingVertical: 2 },
-  saveBarHint: { fontSize: 12, lineHeight: 17, textAlign: "right" },
+  saveBarLink: { fontSize: 13, fontWeight: "800", paddingVertical: 2 },
+  saveBarHint: { fontSize: 13, lineHeight: 19, textAlign: "right" },
+  /* 44pt: the jump-link lives in the sticky bar, under a thumb. */
+  saveBarLinkTarget: {
+    minHeight: 44,
+    justifyContent: "center",
+  },
   saveBarActions: { flexDirection: "row", gap: 8, alignItems: "center" },
   saveBarPrimary: { flex: 1 },
 });

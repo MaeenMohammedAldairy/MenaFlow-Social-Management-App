@@ -205,8 +205,26 @@ export function productReviewReasons(
     );
   }
 
+  /*
+   * Advisory, not blocking (owner decision 2026-12-24).
+   *
+   * It used to gate the one-tap save, and 72% of a real queue (205 of 285 rows)
+   * carried it — so the card's whole promise, "answer a question or two and the
+   * draft is saved", was unreachable for most rows, every time. The step it
+   * gates creates a *draft*: nothing publishes before the merchant verifies the
+   * product (`verifiedAt` gates publication, not this), and the photos travel
+   * with the draft into the editor. The sentence still says what happened and
+   * what to check; it no longer claims the merchant must leave the card for it.
+   */
   if (input.visionUsed) {
-    reasons.push(reason("vision_unverified", "نص الصور قراءة آلية غير مؤكدة — افتح المحرر وراجع الصور والبيانات قبل الحفظ.", "source", true));
+    reasons.push(
+      reason(
+        "vision_unverified",
+        "قُرئت الصور آليًا — راجع الصور والبيانات في المسودة قبل تفعيلها.",
+        "source",
+        false,
+      ),
+    );
   }
 
   if (input.sourceMediaPreviewsComplete !== true) {

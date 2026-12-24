@@ -481,7 +481,9 @@ const styles = StyleSheet.create({
   },
   message: { fontSize: 14.5, lineHeight: 23, textAlign: "right" },
   replyRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
-  replyCharacterCount: { fontSize: 11, textAlign: "left" },
+  // Arabic counter: CairoText already forces right in RTL, so say so here
+  // rather than declaring an alignment the renderer overrides.
+  replyCharacterCount: { fontSize: 11, textAlign: "right" },
   input: {
     flex: 1,
     minHeight: 44,

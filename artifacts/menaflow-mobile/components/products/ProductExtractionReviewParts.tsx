@@ -6,17 +6,24 @@
 import React, { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { Image } from "expo-image";
-import { CairoText as Text } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { Skeleton } from "@/components/Skeleton";
-import { ActionButton, Panel } from "@/components/Ui";
+import { ActionButton, Panel, StatusPill } from "@/components/Ui";
 import { AppAlert as Alert } from "@/components/AppFeedback";
 import { useColors } from "@/hooks/useColors";
 import { styles } from "@/components/products/product-catalog-styles";
 import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs";
 import {
+  formatArabicCurrency,
   formatArabicDateTime,
+  arabicCountPhrase,
   formatArabicNumber,
+  formatArabicRelativeTime,
+  normalizeArabicDigits,
 } from "@/lib/formatting";
 import {
   productExtractionConfidenceReasons,
@@ -32,6 +39,11 @@ import {
   productComparisonLabel,
   productComparisonValue,
 } from "@/lib/product-comparison";
+import { isPreferenceWorthyPriceLabel } from "@/lib/product-review-price-labels";
+import {
+  REVIEW_READINESS_BADGES,
+  reviewCardReadiness,
+} from "@/lib/product-review-editor-price";
 import {
   cardApprovalState,
   productReviewSummary,
@@ -50,6 +62,8 @@ export type ExtractionQuickAnswers = {
   variants?: string[];
   currency?: string;
   availability?: "in_stock" | "out_of_stock" | "preorder";
+  /** The price the merchant typed and confirmed on the card. */
+  price?: string;
 };
 
 const AVAILABILITY_CHOICES: ReadonlyArray<
@@ -462,12 +476,61 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
     : 0;
   const mediaCountLabel =
     suggestion.classification === "product" && uniqueMediaCount > 1
-      ? `${formatArabicNumber(uniqueMediaCount)} صور`
+      ? arabicCountPhrase(uniqueMediaCount, {
+          one: "صورة واحدة",
+          two: "صورتان",
+          few: "صور",
+          many: "صورة",
+        })
       : null;
+  /*
+   * The row's triage facts, on the collapsed card. A queue of 285 rows is read
+   * by scanning: who wrote it (a customer's message is a question, not a fact
+   * about the product) and how old it is decide whether the row is opened at
+   * all. Both lived only inside the expanded card before.
+   */
+  const senderMeta =
+    suggestion.senderRole === "merchant"
+      ? "من التاجر"
+      : suggestion.senderRole === "customer"
+        ? "من عميل"
+        : null;
+  const ageLabel = formatArabicRelativeTime(suggestion.createdAt);
+  /*
+   * The row's own verdict, before it is opened: three states, three next steps.
+   * Without it the summary only listed what was missing, and a ready row looked
+   * exactly like a blocked one until the merchant tapped it.
+   */
+  const readinessPill = REVIEW_READINESS_BADGES[reviewCardReadiness(suggestion)];
+  // Priority, not order of discovery: an unknown sender can put photos on the
+  // wrong product, a photo-only row is missing facts, a description is polish.
+  const summaryNote: { text: string; tone: "warning" | "muted" } | null =
+    suggestion.classification === "product"
+      ? (suggestion.extractedData as { unknownSender?: boolean }).unknownSender
+        ? {
+            text: "المرسل غير معروف — تحقّق من الصور",
+            tone: "warning",
+          }
+        : (suggestion.extractedData as { photoOnly?: boolean }).photoOnly
+          ? {
+              text: "منتج من الصور — أكمل الاسم والسعر",
+              tone: "warning",
+            }
+          : !suggestion.extractedData.description?.trim()
+            ? { text: "الوصف غير متوفر — أضفه من المحرّر", tone: "muted" }
+            : null
+      : null;
+  // Read from the row, not from the sentence: the copy may be reworded, the
+  // absence may not.
+  const priceMissing =
+    !suggestion.extractedData.price?.trim() &&
+    (suggestion.extractedData.variants?.length ?? 0) <= 1;
   const headerMeta = [
     showStatus ? extractionStatusLabel(suggestion) : null,
+    senderMeta,
     group,
     mediaCountLabel,
+    ageLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -482,22 +545,47 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
           >
             {summary.title}
           </Text>
-          {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>الوصف غير متوفر — أكمله قبل النشر</Text>
-          ) : null}
-          {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
-          ) : null}
-          {(suggestion.extractedData as { unknownSender?: boolean }).unknownSender ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط</Text>
+          {/*
+            * One note, not three: a collapsed card that stacks a warning for the
+            * description, another for the photos and a third for the sender is a
+            * wall of text to a merchant scanning 285 rows. The highest-stakes
+            * note wins, and the expanded card still carries all of them.
+            */}
+          {summaryNote ? (
+            <Text
+              /*
+               * Two lines at most: a long sender warning used to push the price
+               * and the decision below the fold of a card meant to be scanned,
+               * not read.
+               */
+              numberOfLines={2}
+              style={[
+                styles.helper,
+                {
+                  color:
+                    summaryNote.tone === "warning"
+                      ? colors.warning
+                      : colors.mutedForeground,
+                },
+              ]}
+            >
+              {summaryNote.text}
+            </Text>
           ) : null}
           {headerMeta ? (
             <Text
-              numberOfLines={1}
-              style={[styles.helper, { color: colors.mutedForeground }]}
+              numberOfLines={2}
+              style={[styles.reviewMeta, { color: colors.mutedForeground }]}
             >
               {headerMeta}
             </Text>
+          ) : null}
+          {readinessPill ? (
+            <StatusPill
+              label={readinessPill.label}
+              tone={readinessPill.tone}
+              style={styles.reviewReadinessPill}
+            />
           ) : null}
         </View>
         {onToggleSelected ? (
@@ -522,18 +610,52 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
               : "لا يوجد نص في الرسائل المصدر؛ راجع المصدر وأدخل الاسم."}
         </Text>
       ) : null}
-      {summary.price ? <Text style={[styles.description, { color: colors.foreground }]}>{summary.price}</Text> : null}
+      {summary.price ? (
+        /*
+         * A missing price is an absence, not a fact: it used to be printed in the
+         * same weight as «٢٥٠ ريال يمني», so a row without a price read as a row
+         * with one until you actually read it.
+         */
+        <Text
+          style={[
+            priceMissing ? styles.description : styles.reviewPrice,
+            {
+              color: priceMissing ? colors.mutedForeground : colors.foreground,
+            },
+          ]}
+        >
+          {summary.price}
+        </Text>
+      ) : null}
       {summary.decision ? (
-        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+        <Text style={[styles.reviewDecision, { color: colors.foreground }]}>
           يحتاج قرارك: {summary.decision}
           {additionalReasons > 0 ? ` وهناك ${formatArabicNumber(additionalReasons)} من نقاط المراجعة الأخرى.` : ""}
         </Text>
       ) : null}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+      {/*
+        * The whole width of the card is the target, not a line of text: opening a
+        * row used to require hitting a ~14pt link at the bottom of it.
+        */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
         accessibilityLabel={`${expanded ? "إخفاء تفاصيل" : summary.action} — ${summary.title}`}
-        style={styles.disclosureAction} onPress={onToggleDetails}>
-        <Text style={[styles.link, { color: colors.primary }]}>{expanded ? "إخفاء التفاصيل" : summary.action}</Text>
-        <Icon name={expanded ? "chevron-up" : "chevron-down"} size={16} color={colors.primary} />
+        style={({ pressed }) => [
+          styles.reviewCardFooter,
+          { borderTopColor: colors.border },
+          pressed ? { opacity: 0.6 } : null,
+        ]}
+        onPress={onToggleDetails}
+      >
+        <Text style={[styles.link, { color: colors.primary }]}>
+          {expanded ? "إخفاء التفاصيل" : summary.action}
+        </Text>
+        <Icon
+          name={expanded ? "chevron-up" : "chevron-down"}
+          size={16}
+          color={colors.primary}
+        />
       </Pressable>
     </Panel>
   );
@@ -542,7 +664,8 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
 export function ProductExtractionCard({
   suggestion,
   product,
-  actionPending,
+  actionPending: actionPendingProp,
+  canWrite = true,
   selected,
   onToggleSelected,
   onCollapse,
@@ -568,6 +691,12 @@ export function ProductExtractionCard({
   suggestion: ProductExtractionSuggestion;
   product: CatalogProduct | null;
   actionPending: boolean;
+  /**
+   * Whether this member may act on the queue at all. A viewer sees the same
+   * cards with the same reasons; the controls are disabled rather than answering
+   * 403 after a tap.
+   */
+  canWrite?: boolean;
   selected: boolean;
   onToggleSelected?: () => void;
   onCollapse?: () => void;
@@ -598,11 +727,24 @@ export function ProductExtractionCard({
   onEditProduct: (product: CatalogProduct) => void;
 }) {
   const colors = useColors();
+  /*
+   * Every mutating control in this card already gates on `actionPending`, so a
+   * read-only member goes through the same switch instead of twelve buttons each
+   * deciding for itself — which is how a viewer used to get live buttons whose
+   * only outcome was a 403.
+   */
+  const actionPending = actionPendingProp || !canWrite;
   const [openEvidenceField, setOpenEvidenceField] = useState<ProductExtractionReviewInputField | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(
     suggestion.classification === "not_product",
   );
   const [factsExpanded, setFactsExpanded] = useState(false);
+  /*
+   * Which price label to show first is a preference for the *next* card, not a
+   * decision on this one. It used to sit, open, inside the price box: two long
+   * sentences of 44pt each, above the very rows the merchant came to choose.
+   */
+  const [pricePreferenceOpen, setPricePreferenceOpen] = useState(false);
   const [originalTextOpen, setOriginalTextOpen] = useState(false);
   // The answers the merchant gives on this card. Nothing is pre-selected: a
   // currency the country guessed is a question, not an answer.
@@ -610,7 +752,18 @@ export function ProductExtractionCard({
     currency?: string;
     availability?: string;
     variant?: string;
+    price?: string;
   }>({});
+  /*
+   * The price box starts from the number the message already had. Rewriting a
+   * number is easier than retyping it, and the merchant still has to press
+   * «تأكيد السعر»: a prefilled value that counted as an answer would make the
+   * one-tap save approve a price nobody looked at.
+   */
+  const [priceDraft, setPriceDraft] = useState(
+    suggestion.extractedData.price ?? "",
+  );
+  const [priceError, setPriceError] = useState("");
   const [expandedSourceIds, setExpandedSourceIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -646,7 +799,54 @@ export function ProductExtractionCard({
   const canAskQuestions =
     suggestion.classification === "product" &&
     suggestion.status === "review" &&
-    (approval.needsVariant || approval.needsCurrency || approval.needsAvailability);
+    (approval.needsVariant ||
+      approval.needsCurrency ||
+      approval.needsAvailability ||
+      approval.needsPrice);
+  /**
+   * Reads the typed price, keeping the digits the merchant meant.
+   *
+   * Arabic-Indic digits, thousands separators and the currency word that often
+   * travels with the number all arrive from WhatsApp text; the product table
+   * wants one decimal string. Rejecting is better than silently saving "٢٥٠
+   * ريال" as a price the catalog cannot parse.
+   */
+  const confirmPrice = () => {
+    const normalized = normalizeArabicDigits(priceDraft)
+      .replace(/[\u066B]/g, ".")
+      .replace(/[\u066C,\s]/g, "")
+      .replace(/[^\d.]/g, "");
+    const valid = /^\d+(\.\d{1,2})?$/.test(normalized) && Number(normalized) > 0;
+    if (!valid) {
+      setPriceError("اكتب السعر بالأرقام فقط، مثل 250 أو 129.50");
+      return;
+    }
+    setPriceError("");
+    setAnswers((current) => ({ ...current, price: normalized }));
+  };
+  /**
+   * What the merchant answered, in the shape both buttons accept. One function
+   * so a new question cannot be answered on the approve button and forgotten on
+   * «حفظ كل الأحجام» — which is exactly how a chosen currency used to be lost
+   * when saving every size.
+   */
+  const answerPayload = (extra?: {
+    variants?: string[];
+  }): ExtractionQuickAnswers => ({
+    ...(extra?.variants
+      ? { variants: extra.variants }
+      : hasSizes && answers.variant
+        ? { variants: [answers.variant] }
+        : {}),
+    ...(answers.price ? { price: answers.price } : {}),
+    ...(answers.currency ? { currency: answers.currency } : {}),
+    ...(answers.availability
+      ? {
+          availability:
+            answers.availability as ExtractionQuickAnswers["availability"],
+        }
+      : {}),
+  });
   const originalName =
     suggestion.extractedData.originalName &&
     suggestion.extractedData.originalName !== suggestion.extractedData.name
@@ -746,7 +946,14 @@ export function ProductExtractionCard({
   const headerMeta = [
     senderLabel,
     primaryGroupName,
-    combinedMedia.length > 0 ? `${formatArabicNumber(combinedMedia.length)} صور` : null,
+    combinedMedia.length > 0
+      ? arabicCountPhrase(combinedMedia.length, {
+          one: "صورة واحدة",
+          two: "صورتان",
+          few: "صور",
+          many: "صورة",
+        })
+      : null,
     suggestion.version > 1 ? `النسخة ${formatArabicNumber(suggestion.version)}` : null,
   ].filter(Boolean).join(" · ");
   return (
@@ -776,13 +983,13 @@ export function ProductExtractionCard({
               : (suggestion.extractedData.name ?? "اقتراح بدون اسم واضح")}
           </Text>
           {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>الوصف غير متوفر — أكمله قبل النشر</Text>
+            <Text style={[styles.helper, { color: colors.mutedForeground }]}>الوصف غير متوفر — أضفه من المحرّر</Text>
           ) : null}
           {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
+            <Text style={[styles.helper, { color: colors.warning }]}>منتج من الصور — أكمل الاسم والسعر</Text>
           ) : null}
           {(suggestion.extractedData as { unknownSender?: boolean }).unknownSender ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط</Text>
+            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — تحقّق من الصور</Text>
           ) : null}
           {headerMeta ? (
             <Text style={[styles.helper, { color: colors.mutedForeground }]}>
@@ -938,7 +1145,8 @@ export function ProductExtractionCard({
               disabled={
                 detachedBundleIds.size === 0 ||
                 detachedBundleIds.size >= bundleMemberSources.length ||
-                splitBundlePending
+                splitBundlePending ||
+                actionPending
               }
               onPress={() =>
                 onSplitBundle?.([...detachedBundleIds])
@@ -958,6 +1166,15 @@ export function ProductExtractionCard({
             </Pressable>
           </View>
         </View>
+      ) : null}
+
+      {!canWrite ? (
+        <Text
+          accessibilityRole="status"
+          style={[styles.helper, { color: colors.mutedForeground }]}
+        >
+          العرض فقط — الاعتماد والتعديل متاحان لمالك مساحة العمل والمشرفين.
+        </Text>
       ) : null}
 
       {blockingReasons.length ? (
@@ -1118,6 +1335,106 @@ export function ProductExtractionCard({
           <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
             أكمل هذه البيانات قبل الحفظ:
           </Text>
+          {approval.needsPrice ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                {suggestion.extractedData.price
+                  ? "السعر المستخرج — أكّده أو صحّحه"
+                  : "السعر غير مستخرج — اكتبه"}
+              </Text>
+              {answers.price ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.priceOptionBadge,
+                      { backgroundColor: colors.accent },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.priceOptionBadgeText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
+                      {formatArabicCurrency(
+                        answers.price,
+                        answers.currency ??
+                          suggestion.extractedData.currency ??
+                          null,
+                      ) ?? answers.price}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="تغيير السعر المعتمد"
+                    hitSlop={8}
+                    onPress={() =>
+                      setAnswers((current) => ({
+                        ...current,
+                        price: undefined,
+                      }))
+                    }
+                  >
+                    <Text style={[styles.link, { color: colors.primary }]}>
+                      تغيير السعر
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <CairoTextInput
+                    accessibilityLabel="سعر المنتج"
+                    value={priceDraft}
+                    onChangeText={(text) => {
+                      setPriceDraft(text);
+                      if (priceError) setPriceError("");
+                    }}
+                    placeholder="مثال: 250"
+                    keyboardType="decimal-pad"
+                    returnKeyType="done"
+                    onSubmitEditing={confirmPrice}
+                    placeholderTextColor={colors.mutedForeground}
+                    style={[
+                      styles.reviewChoice,
+                      {
+                        color: colors.foreground,
+                        backgroundColor: colors.card,
+                        borderColor: priceError
+                          ? colors.destructive
+                          : colors.controlBorder,
+                      },
+                    ]}
+                  />
+                  {priceError ? (
+                    <Text
+                      accessibilityRole="alert"
+                      style={[styles.helper, { color: colors.destructive }]}
+                    >
+                      {priceError}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={confirmPrice}
+                    style={({ pressed }) => [
+                      { opacity: pressed ? 0.7 : 1, alignSelf: "flex-start" },
+                    ]}
+                  >
+                    <Text style={[styles.link, { color: colors.primary }]}>
+                      تأكيد السعر
+                    </Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          ) : null}
           {approval.needsVariant ? (
             <View style={{ gap: 6 }}>
               <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
@@ -1272,24 +1589,61 @@ export function ProductExtractionCard({
           <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
             ذُكر أكثر من سعر — اختر السعر المعتمد:
           </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: pricePreferenceOpen }}
+            style={styles.pricePreferenceToggle}
+            onPress={() => setPricePreferenceOpen((open) => !open)}
+          >
+            {/* Text then chevron: every other disclosure in this screen ends
+                with the chevron at the trailing edge, so the eye can find it. */}
+            <Text style={[styles.link, { color: colors.accentForeground }]}>
+              {pricePreferenceOpen ? "إخفاء ترتيب عرض الأسعار" : "ترتيب عرض الأسعار"}
+            </Text>
+            <Icon
+              name={pricePreferenceOpen ? "chevron-up" : "chevron-down"}
+              size={14}
+              color={colors.accentForeground}
+            />
+          </Pressable>
+          {pricePreferenceOpen ? (
+          <View style={styles.pricePreferenceRow}>
           {[...new Set(priceOptions.map(o => o.label))].map(label => {
-            if (!label || !/شمال|جنوب|قديم|جديد|سعودي|جمل[ةه]|قطاعي|تجزئ[ةه]/.test(label)) return null;
+            // Which labels earn the link is a rule, not a regex in a render.
+            if (!label || !isPreferenceWorthyPriceLabel(label)) return null;
             return ([
-              ["المتجر", preferredPriceLabel, onPreferPriceLabel],
-              ["المورّد في المجموعة", supplierPriceLabel, onPreferSupplierPrice],
+              ["في المتجر", preferredPriceLabel, onPreferPriceLabel],
+              ["عند المورّد", supplierPriceLabel, onPreferSupplierPrice],
             ] as const).map(([scope, preference, setPreference]) => {
               if (!setPreference) return null;
               const selected = preference === label;
               return (
                 <Pressable key={`${scope}:${label}`} accessibilityRole="button" accessibilityState={{ selected }}
-                  hitSlop={4} onPress={() => setPreference(selected ? "" : label)}>
-                  <Text style={[styles.link, { color: colors.primary, paddingVertical: 8 }]}>
-                    {selected ? `إلغاء تفضيل «${label}» لهذا ${scope}` : `عرض «${label}» أولًا لهذا ${scope} مؤقتًا`}
+                  style={[
+                    styles.pricePreferenceChip,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: selected ? colors.primary : colors.controlBorder,
+                    },
+                  ]}
+                  onPress={() => setPreference(selected ? "" : label)}>
+                  <Text numberOfLines={1} style={[styles.pricePreferenceChipText, { color: colors.accentForeground }]}>
+                    {/*
+                      * No «مؤقتًا»: the store-level choice is kept on the
+                      * device now, and the supplier-level one already travels
+                      * with the supplier.
+                      *
+                      * `accentForeground`, not `primary`: these chips sit on
+                      * the accent surface, where primary measures 4.26:1.
+                      */}
+                    {selected ? `إلغاء تفضيل «${label}»` : `تفضيل «${label}» ${scope}`}
                   </Text>
                 </Pressable>
               );
             });
           })}
+          </View>
+          ) : null}
           {[...priceOptions].sort((a, b) =>
             (supplierPriceLabel ? Number(b.label === supplierPriceLabel) - Number(a.label === supplierPriceLabel) : 0) ||
             (preferredPriceLabel ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0) ||
@@ -1298,23 +1652,39 @@ export function ProductExtractionCard({
             const formattedOptionPrice = Number.isFinite(Number(option.price))
               ? formatArabicNumber(Number(option.price))
               : option.price;
+            /*
+             * One way to write an amount. The row used to mix Arabic-Indic
+             * digits with a raw ISO code («٢٥٠ SAR») while the summary box above
+             * it said «٢٥٠ ريال سعودي» — two formats for the same number on one
+             * card.
+             */
+            const optionAmount = option.currency
+              ? (formatArabicCurrency(option.price, option.currency) ??
+                `${formattedOptionPrice} ${option.currency}`)
+              : `${formattedOptionPrice} · تحقق من العملة`;
             return (
               <Pressable
                 key={`${option.price}-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={`اختيار ${option.label ?? "السعر"} ${formattedOptionPrice} ${option.currency ?? "تحقق من العملة"}${option.preferred ? " (الأرجح)" : ""}`}
+                accessibilityLabel={`اختيار ${option.label ?? "السعر"} ${optionAmount}${option.preferred ? " (الأرجح)" : ""}`}
                 disabled={actionPending}
                 onPress={() => onSelectPriceOption(option.price, option.currency ?? null)}
                 style={[
                   styles.priceOptionRow,
-                  { backgroundColor: colors.card, borderColor: colors.border },
+                  /*
+                   * `primary`, not `controlBorder`: this row sits on the accent
+                   * surface, where controlBorder measures 2.92:1 — under the 3:1
+                   * a boundary needs. primary on accent is 4.26:1, and it matches
+                   * the «اختيار» badge: the row and its label say the same thing.
+                   */
+                  { backgroundColor: colors.card, borderColor: colors.primary },
                   actionPending ? { opacity: 0.5 } : null,
                 ]}
               >
                 <View style={styles.priceOptionCopy}>
                   <Text style={[styles.priceOptionAmount, { color: colors.foreground }]}>
-                    {option.label ? `${option.label} · ` : ""}{formattedOptionPrice}
-                    {option.currency ? ` ${option.currency}` : " · تحقق من العملة"}
+                    {option.label ? `${option.label} · ` : ""}
+                    {optionAmount}
                     {option.preferred ? " · الأرجح" : ""}
                   </Text>
                   {option.context ? (
@@ -1327,8 +1697,18 @@ export function ProductExtractionCard({
                     </Text>
                   ) : null}
                 </View>
-                <View style={[styles.priceOptionBadge, { backgroundColor: colors.primary }]}>
-                  <Text style={[styles.priceOptionBadgeText, { color: colors.primaryForeground }]}>
+                {/*
+                  * Outlined, not filled: a solid primary pill on every row
+                  * competed with the one filled action that matters —
+                  * «اعتماد» at the bottom of the card.
+                  */}
+                <View
+                  style={[
+                    styles.priceOptionBadge,
+                    { borderColor: colors.primary, backgroundColor: colors.card },
+                  ]}
+                >
+                  <Text style={[styles.priceOptionBadgeText, { color: colors.primary }]}>
                     اختيار
                   </Text>
                 </View>
@@ -1414,7 +1794,7 @@ export function ProductExtractionCard({
         <ActionButton label="إعادة إلى المراجعة" icon="refresh-cw" disabled={actionPending} onPress={onRestore} />
       ) : product ? (
         <ActionButton
-          label="مراجعة مسودة المنتج"
+          label="راجع المسودة في المحرّر"
           icon="edit-3"
           onPress={() => onEditProduct(product)}
         />
@@ -1441,86 +1821,55 @@ export function ProductExtractionCard({
               }
               icon="check"
               disabled={actionPending}
-              onPress={() =>
-                onQuickApprove({
-                  ...(hasSizes && answers.variant
-                    ? { variants: [answers.variant] }
-                    : {}),
-                  ...(answers.currency ? { currency: answers.currency } : {}),
-                  ...(answers.availability
-                    ? {
-                        availability:
-                          answers.availability as ExtractionQuickAnswers["availability"],
-                      }
-                    : {}),
-                })
-              }
+              onPress={() => onQuickApprove(answerPayload())}
             />
-            {hasSizes ? (
-              <ActionButton
-                label={`حفظ كل الأحجام (${formatArabicNumber(variants.length)}) كمسودات`}
-                icon="check"
-                secondary
-                compact
-                disabled={actionPending || approval.unanswered}
-                onPress={() =>
-                  onQuickApprove({
-                    variants: variants.map((variant) => variant.label),
-                    ...(answers.currency ? { currency: answers.currency } : {}),
-                    ...(answers.availability
-                      ? {
-                          availability:
-                            answers.availability as ExtractionQuickAnswers["availability"],
-                        }
-                      : {}),
-                  })
-                }
-              />
-            ) : null}
-            <ActionButton
-              label="تعديل كمسودة"
-              icon="edit-3"
-              secondary
-              compact
-              disabled={actionPending}
-              onPress={() =>
-                onCreateDraft({
-                  ...(hasSizes && answers.variant
-                    ? { variants: [answers.variant] }
-                    : {}),
-                  ...(answers.currency ? { currency: answers.currency } : {}),
-                  ...(answers.availability
-                    ? {
-                        availability:
-                          answers.availability as ExtractionQuickAnswers["availability"],
-                      }
-                    : {}),
-                })
-              }
-            />
+            {/*
+              * Two secondary actions side by side, not two more full-width bars:
+              * the primary above is the answer, these are the two ways to leave
+              * without giving it. Measured at 13px, «حفظ كل الأحجام (٣)» is
+              * 118pt of a 129pt slot — it keeps the count and drops «كمسودات»,
+              * which the primary button already says.
+              */}
+            <View style={styles.secondaryActionsRow}>
+              {hasSizes ? (
+                <View style={styles.secondaryActionSlot}>
+                  <ActionButton
+                    label={`حفظ كل الأحجام (${formatArabicNumber(variants.length)})`}
+                    icon="check"
+                    secondary
+                    compact
+                    disabled={actionPending || approval.unanswered}
+                    onPress={() =>
+                      onQuickApprove(
+                        answerPayload({
+                          variants: variants.map((variant) => variant.label),
+                        }),
+                      )
+                    }
+                  />
+                </View>
+              ) : null}
+              <View style={styles.secondaryActionSlot}>
+                <ActionButton
+                  label="فتح المحرّر"
+                  icon="edit-3"
+                  secondary
+                  compact
+                  disabled={actionPending}
+                  onPress={() => onCreateDraft(answerPayload())}
+                />
+              </View>
+            </View>
           </View>
         ) : (
           <ActionButton
             label={suggestion.status === "possible_duplicate"
-              ? "إنشاء مسودة لمنتج مختلف"
-              : "مراجعة وتعديل المسودة"}
+              ? "فتح محرّر لمنتج مختلف"
+              : "استكمال البيانات في المحرّر"}
             icon="file-plus"
             secondary={suggestion.status === "possible_duplicate"}
             disabled={actionPending}
-            onPress={() =>
-              onCreateDraft({
-                ...(hasSizes && answers.variant
-                  ? { variants: [answers.variant] }
-                  : {}),
-                ...(answers.currency ? { currency: answers.currency } : {}),
-                ...(answers.availability
-                  ? {
-                      availability:
-                        answers.availability as ExtractionQuickAnswers["availability"],
-                    }
-                  : {}),
-              })
-            }
+            onPress={() => onCreateDraft(answerPayload())}
           />
         )
       ) : null}
@@ -1572,6 +1921,7 @@ export function ProductExtractionCard({
               icon="x"
               secondary
               compact
+              tone="destructive"
               disabled={actionPending}
               onPress={onDismiss}
             />

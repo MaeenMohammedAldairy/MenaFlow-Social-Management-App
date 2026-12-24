@@ -273,7 +273,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             style={[
               styles.secondaryButton,
               {
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 backgroundColor: colors.card,
                 opacity: connectionsLoading || connectionsUnavailable ? 0.5 : 1,
               },
@@ -296,7 +296,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
               }
               style={[
                 styles.secondaryButton,
-                { borderColor: colors.border, backgroundColor: colors.card },
+                { borderColor: colors.controlBorder, backgroundColor: colors.card },
               ]}
             >
               <Text style={[styles.secondaryLabel, { color: colors.primary }]}>
@@ -334,7 +334,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             onPress={() => open("/publishing-settings")}
             style={[
               styles.secondaryButton,
-              { borderColor: colors.border, backgroundColor: colors.card },
+              { borderColor: colors.controlBorder, backgroundColor: colors.card },
             ]}
           >
             <Text style={[styles.secondaryLabel, { color: colors.primary }]}>
@@ -402,7 +402,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             onPress={() => open("/inbox/reply-settings")}
             style={[
               styles.secondaryButton,
-              { borderColor: colors.border, backgroundColor: colors.card },
+              { borderColor: colors.controlBorder, backgroundColor: colors.card },
             ]}
           >
             <Text style={[styles.secondaryLabel, { color: colors.primary }]}>

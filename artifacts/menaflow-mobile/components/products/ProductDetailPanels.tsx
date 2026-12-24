@@ -337,7 +337,7 @@ export function ProductReadinessPanel({
                 styles.blockerChip,
                 {
                   backgroundColor: colors.warningSoft,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   opacity: pressed ? 0.75 : 1,
                 },
               ]}

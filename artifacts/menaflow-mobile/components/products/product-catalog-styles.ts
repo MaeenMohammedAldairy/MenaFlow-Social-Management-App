@@ -12,7 +12,7 @@ export const styles = StyleSheet.create({
     gap: 7,
   },
   senderFilterChip: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: 11,
     borderWidth: 1,
@@ -29,6 +29,14 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     padding: 11,
+  },
+  /*
+   * The sticky selection bar is where a thumb lands without aiming; its actions
+   * were 20pt of text in an 11pt-padded row.
+   */
+  bulkBarAction: {
+    minHeight: 44,
+    justifyContent: "center",
   },
   bulkApproveBar: {
     flexDirection: "row",
@@ -48,7 +56,16 @@ export const styles = StyleSheet.create({
   },
   bulkApproveCopy: { flex: 1, minWidth: 190, gap: 2 },
   bulkApproveTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
+  /* A two-bar placeholder for a panel that is still loading. */
   reviewSkeleton: { gap: 9, padding: 14 },
+  /* A card-shaped placeholder: same rhythm as the real card it replaces. */
+  reviewCardSkeleton: { gap: 10 },
+  reviewSkeletonRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  reviewSkeletonCopy: { flex: 1, gap: 8 },
   cardSelect: {
     width: 44,
     height: 44,
@@ -138,6 +155,73 @@ export const styles = StyleSheet.create({
   },
   catalogSecondaryActionText: { fontSize: 12, fontWeight: "700" },
   section: { gap: 10 },
+  /*
+   * The review queue is a `FlatList` now: rows are its data, everything above
+   * them is its header and everything that explains an empty list is its footer.
+   */
+  reviewListContent: { gap: 10, paddingBottom: 24 },
+  /* The one-word verdict on a collapsed review card, under its meta line. */
+  reviewReadinessPill: {
+    alignSelf: "flex-start",
+    flexShrink: 0,
+    marginTop: 6,
+  },
+  /*
+   * «السابق · ٤٧ من ٥٠ · التالي» in the page's sticky footer.
+   *
+   * `row`, not `row-reverse`: the app forces RTL (`I18nManager.forceRTL`, and
+   * `dir="rtl"` on web), so row already runs right-to-left and «السابق» sits on
+   * the right where a reading eye starts.
+   */
+  reviewProgressBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    minHeight: 44,
+  },
+  /*
+   * Chips, not links: a filter that is on must look different from one that is
+   * off, and «بلا سعر · ٩٣» has to read as a switch the user can press.
+   */
+  reviewFilterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  /* Shrink-wrapped so a lone row of chips does not stretch to the screen. */
+  reviewFilterScroll: { flexGrow: 0 },
+  reviewFilterChip: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  reviewFilterChipText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
+  },
+  reviewSelectButton: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  reviewSelectButtonText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "700",
+  },
   reviewToolsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -467,7 +551,50 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
   },
   productSku: { flexShrink: 1, fontSize: 12 },
-  productName: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  productName: {
+    fontSize: 16,
+    lineHeight: 23,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  /* Card meta at a step below the title, so the name keeps the weight. */
+  reviewMeta: { fontSize: 13, lineHeight: 19, textAlign: "right" },
+  /*
+   * The queue position is a caption, not a control: at the buttons' own weight
+   * it competed with «السابق» and «التالي» on either side of it.
+   */
+  /*
+   * 44pt, not the height of a word: «السابق» and «التالي» were 21pt of text
+   * with 8pt of hitSlop around it, which is a target for a stylus.
+   */
+  reviewStepButton: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 2,
+  },
+  reviewStepLabel: { fontSize: 14, fontWeight: "600" },
+  reviewPositionText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  /* The price the merchant came to check: one step above the body text. */
+  reviewPrice: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  /* «يحتاج قرارك: …» — the one sentence that asks for the tap. */
+  reviewDecision: {
+    fontSize: 14,
+    lineHeight: 21,
+    fontWeight: "600",
+    textAlign: "right",
+  },
   badge: {
     overflow: "hidden",
     borderRadius: 10,
@@ -482,7 +609,18 @@ export const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
   },
-  extractionCard: { gap: 9 },
+  extractionCard: { gap: 10 },
+  /* Full-width «عرض التفاصيل» strip: 44pt tall, a hairline away from the facts. */
+  reviewCardFooter: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: 2,
+    paddingTop: 6,
+  },
   reviewSummarySelect: {
     width: 44,
     height: 44,
@@ -585,7 +723,7 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 40,
+    minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 8,
   },
@@ -619,9 +757,40 @@ export const styles = StyleSheet.create({
     textAlign: "right",
   },
   priceOptionBadge: {
+    borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 5,
+  },
+  /*
+   * Side by side, not stacked: at 44pt of touch each, two preference links used
+   * to spend 88pt of vertical space inside a box whose job is to be answered.
+   */
+  pricePreferenceToggle: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  pricePreferenceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  pricePreferenceChip: {
+    minHeight: 44,
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  pricePreferenceChipText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
   },
   priceOptionBadgeText: {
     fontSize: 12,

@@ -107,8 +107,8 @@ const styles = StyleSheet.create({
   item: { flex: 1, alignItems: "center", gap: 4 },
   line: { width: 12, height: 2, marginTop: 15 },
   circle: {
-    width: 32,
-    height: 32,
+    minWidth: 32,
+    minHeight: 32,
     borderRadius: 16,
     borderWidth: 1,
     justifyContent: "center",

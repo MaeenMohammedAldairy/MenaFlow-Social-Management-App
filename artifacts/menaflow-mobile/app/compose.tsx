@@ -1285,7 +1285,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
                   [
                     ["بعد ساعة", () => new Date(Date.now() + 60 * 60 * 1000)],
                     [
-                      "اليوم ٨:٠٠ م",
+                      "اليوم 8:00 م",
                       () => {
                         const at = new Date();
                         at.setHours(20, 0, 0, 0);
@@ -1295,7 +1295,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
                       },
                     ],
                     [
-                      "غدًا ٩:٠٠ ص",
+                      "غدًا 9:00 ص",
                       () => {
                         const at = new Date();
                         at.setDate(at.getDate() + 1);

@@ -18,6 +18,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { StatusPill } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import {
+  arabicCountPhrase,
   formatArabicDateTime,
   formatArabicNumber,
   formatArabicRelativeTime,
@@ -1345,9 +1346,12 @@ export function WhatsAppMessageGroupCard({
                       { color: colors.mutedForeground },
                     ]}
                   >
-                    {suggestion.candidateMediaCount === 1
-                      ? "صورة واحدة مقترحة للربط"
-                      : `${formatArabicNumber(suggestion.candidateMediaCount)} صور مقترحة للربط`}
+                    {arabicCountPhrase(suggestion.candidateMediaCount, {
+                      one: "صورة واحدة مقترحة للربط",
+                      two: "صورتان مقترحتان للربط",
+                      few: "صور مقترحة للربط",
+                      many: "صورة مقترحة للربط",
+                    })}
                   </Text>
                 ) : null}
 

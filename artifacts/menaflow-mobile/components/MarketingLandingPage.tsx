@@ -164,7 +164,7 @@ const dashboardActivity: Array<{
   time: string;
 }> = [
   { icon: "message-circle", label: "رسالة واتساب جديدة", time: "الآن" },
-  { icon: "file-text", label: "مسودة منشور جاهزة", time: "قبل ٥ د" },
+  { icon: "file-text", label: "مسودة منشور جاهزة", time: "قبل 5 د" },
 ];
 
 /** Ascending heights: in RTL the first bar sits on the right, so the chart
@@ -424,7 +424,7 @@ export function MarketingLandingPage() {
                       <Text style={styles.phoneCardTitle}>
                         أداء النشاط التجاري
                       </Text>
-                      <Text style={styles.phoneCardHint}>آخر ٨ أسابيع</Text>
+                      <Text style={styles.phoneCardHint}>آخر 8 أسابيع</Text>
                     </View>
                     <Text style={styles.phoneCardBadge}>‎+68%</Text>
                   </View>
@@ -1204,8 +1204,8 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   stepBadge: {
-    width: 28,
-    height: 28,
+    minWidth: 28,
+    minHeight: 28,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: palette.greenSoft,

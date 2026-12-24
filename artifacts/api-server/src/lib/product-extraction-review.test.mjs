@@ -312,15 +312,29 @@ test("review reasons: a message with no product has nothing to answer", () => {
   );
 });
 
-test("model-read images and unverified variants require opening the editor", () => {
-  for (const change of [
-    { visionUsed: true },
-    { extractedData: { ...ready.extractedData, unverifiedVariants: true } },
-  ]) {
-    const input = { ...ready, ...change };
-    assert.equal(canQuickApproveProductSuggestion(input), false);
-    assert.ok(productReviewReasons(input).some((reason) => reason.blocking));
-  }
+test("a size with no proven price still needs the editor; read images only inform", () => {
+  /*
+   * Split deliberately (owner decision 2026-12-24). Model-read images are a
+   * sentence the merchant reads, not a wall between them and a draft: the draft
+   * is not publishable before verification, and the photos go with it. An
+   * unproven per-size price is different — one box cannot hold several prices,
+   * so that row still belongs in the editor.
+   */
+  const vision = { ...ready, visionUsed: true };
+  const visionReason = productReviewReasons(vision).find(
+    (reason) => reason.code === "vision_unverified",
+  );
+  assert.ok(visionReason);
+  assert.equal(visionReason.blocking, false);
+  assert.match(visionReason.message, /الصور/);
+  assert.equal(canQuickApproveProductSuggestion(vision), true);
+
+  const variants = {
+    ...ready,
+    extractedData: { ...ready.extractedData, unverifiedVariants: true },
+  };
+  assert.equal(canQuickApproveProductSuggestion(variants), false);
+  assert.ok(productReviewReasons(variants).some((reason) => reason.blocking));
 });
 
 test("availability evidence rejects negation and mixed or unknown statements", async () => {

@@ -44,6 +44,7 @@ import { isLocalAuthDisabled } from "@/constants/auth";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import {
+  arabicCountPhrase,
   formatArabicCurrency,
   formatArabicDateTime,
   formatArabicNumber,
@@ -556,7 +557,12 @@ function OrderManagementContent({
     const targets = [...draftLoadedOrders];
     Alert.alert(
       "تأكيد جميع المسودات؟",
-      `سيتم تحويل ${formatArabicNumber(targets.length)} طلبات مسودة إلى «مؤكد» دفعة واحدة.`,
+      `سيتم تحويل ${arabicCountPhrase(targets.length, {
+          one: "طلب مسودة واحد",
+          two: "طلبان مسودتان",
+          few: "طلبات مسودة",
+          many: "طلب مسودة",
+        })} إلى «مؤكد» دفعة واحدة.`,
       [
         { text: "إلغاء", style: "cancel" },
         {
@@ -577,7 +583,12 @@ function OrderManagementContent({
                 }
                 showAppNotice({
                   title: "تم تأكيد الطلبات",
-                  message: `تم تأكيد ${formatArabicNumber(confirmed)} طلبات بنجاح.`,
+                  message: `تم تأكيد ${arabicCountPhrase(confirmed, {
+            one: "طلب واحد",
+            two: "طلبان",
+            few: "طلبات",
+            many: "طلبًا",
+          })} بنجاح.`,
                   tone: "success",
                 });
               } catch (cause) {
@@ -2322,7 +2333,7 @@ const styles = StyleSheet.create({
   totalValue: { fontSize: 15, fontWeight: "900" },
   countBadge: {
     minWidth: 27,
-    height: 27,
+    minHeight: 27,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 14,

@@ -2447,7 +2447,7 @@ export function WhatsAppGroupWorkspaceModal({
                   styles.headerIconBtn,
                   {
                     backgroundColor: colors.background,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
@@ -2533,7 +2533,7 @@ export function WhatsAppGroupWorkspaceModal({
                   accessibilityRole="button"
                   accessibilityLabel="إجراءات المجموعة"
                   onPress={() => setTools("actions")}
-                  style={[styles.headerIconBtn, { borderColor: colors.border }]}
+                  style={[styles.headerIconBtn, { borderColor: colors.controlBorder }]}
                 >
                   {refreshing ? (
                     <ActivityIndicator color={colors.primary} />
@@ -3526,7 +3526,7 @@ export function WhatsAppGroupWorkspaceModal({
                       onPress={() => setTools(null)}
                       style={[
                         styles.headerIconBtn,
-                        { borderColor: colors.border },
+                        { borderColor: colors.controlBorder },
                       ]}
                     >
                       <Icon name="x" color={colors.foreground} size={20} />

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -21,6 +22,7 @@ import {
   POLL_LIST_MS,
 } from "@/lib/poll-intervals";
 import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Skeleton } from "@/components/Skeleton";
 import { WhatsAppDirectMedia } from "@/components/inbox/WhatsAppDirectMedia";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
@@ -309,6 +311,17 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
           />
         </View>
       </View>
+      {/*
+       * The page does not scroll (`scroll={false}`), so nothing was moving the
+       * reply box out of the keyboard's way: on iOS the composer and its send
+       * button sat underneath it while typing. The wrapper lifts the dock by the
+       * keyboard height on iOS and stays inert on Android, where the window
+       * already resizes and a second offset would double it.
+       */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={styles.chatBody}
+      >
       <ScrollView
         style={styles.chatScroll}
         contentContainerStyle={styles.chatMessages}
@@ -491,6 +504,7 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
           </Text>
         )}
       </View>
+      </KeyboardAvoidingView>
     </Page>
   );
 }
@@ -617,6 +631,7 @@ function DirectMessageBubble({
 const styles = StyleSheet.create({
   loadError: { gap: 9 },
   chatHeader: { flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 8 },
+  chatBody: { flex: 1 },
   chatScroll: { flex: 1 },
   chatMessages: { gap: 10, paddingVertical: 10 },
   chatDock: { gap: 8, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },

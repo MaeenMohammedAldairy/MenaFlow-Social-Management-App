@@ -28,12 +28,21 @@ export function formatArabicCurrency(
   if (!currency) return formatArabicNumber(amount);
 
   try {
+    /*
+     * Trailing zeros are trimmed to match `formatMoney` in product-margin.ts,
+     * which reads the same price elsewhere on the same card. ISO says SAR has
+     * two minor units, so Intl defaulted to «250.00 ريال سعودي» while YER — no
+     * minor units — printed «1,200 ريال يمني»: the app had no single money
+     * convention, and a merchant switching currency saw the number change
+     * shape. `33.5` is a price a merchant writes; `33.50` is not.
+     */
     return normalizeArabicDigits(
       new Intl.NumberFormat(ARABIC_LOCALE, {
         style: "currency",
         currency: currency.toUpperCase(),
         currencyDisplay: "name",
         maximumFractionDigits: 2,
+        minimumFractionDigits: 0,
       }).format(amount),
     );
   } catch {

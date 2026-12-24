@@ -433,7 +433,7 @@ const styles = StyleSheet.create({
   },
   badge: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     paddingHorizontal: 6,
     alignItems: "center",

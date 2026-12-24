@@ -483,7 +483,7 @@ export function SourcesConnectionsPanel({
             style={({ pressed }) => [
               styles.refreshButton,
               {
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 backgroundColor: isRefreshing
                   ? colors.disabled
                   : onboarding

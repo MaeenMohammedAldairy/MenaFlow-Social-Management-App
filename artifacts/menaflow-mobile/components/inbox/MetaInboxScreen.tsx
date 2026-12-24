@@ -42,6 +42,7 @@ import {
 } from "@/components/FilterBar";
 import {
   formatArabicDateTime,
+  formatArabicRelativeTime,
   formatArabicNumber,
   normalizeArabicDigits,
 } from "@/lib/formatting";
@@ -399,13 +400,23 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
               >
                 {whatsappDirectConversationLabel(conversation)}
               </Text>
+              {/*
+               * Relative, not exact. `formatArabicDateTime` renders ~128pt of
+               * text at 12pt ("١٢ ديسمبر ٢٠٢٦، ٣:٤٥ م") and that text sets its
+               * own width in this row, so the conversation name — the one thing
+               * that identifies the row, capped at one line — was left 60pt
+               * with the platform icon, about seven characters. «منذ ٣ ساعات»
+               * is 72pt and says more: the rest of the app already uses it.
+               */}
               <Text
+                numberOfLines={1}
                 style={[
                   styles.conversationDate,
                   { color: colors.mutedForeground },
                 ]}
               >
-                {formatArabicDateTime(conversation.lastMessageAt) ?? "غير محدد"}
+                {formatArabicRelativeTime(conversation.lastMessageAt) ??
+                  "غير محدد"}
               </Text>
             </View>
             <View style={styles.conversationPreviewRow}>
@@ -474,12 +485,13 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
               {group.title}
             </Text>
             <Text
+              numberOfLines={1}
               style={[
                 styles.conversationDate,
                 { color: colors.mutedForeground },
               ]}
             >
-              {formatArabicDateTime(latestItem.occurredAt) ?? "غير محدد"}
+              {formatArabicRelativeTime(latestItem.occurredAt) ?? "غير محدد"}
             </Text>
           </View>
           <View style={styles.conversationPreviewRow}>

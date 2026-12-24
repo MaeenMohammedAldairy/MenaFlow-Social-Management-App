@@ -46,7 +46,7 @@ export function LegalDocumentScreen({
             styles.backButton,
             {
               backgroundColor: pressed ? colors.secondary : colors.card,
-              borderColor: colors.border,
+              borderColor: colors.controlBorder,
             },
           ]}
         >

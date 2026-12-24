@@ -95,6 +95,8 @@ export const extractionFilterDefinitions: Array<{
     id: "dismissed",
     label: "المستبعدة",
     query: { statuses: ["dismissed"] },
+    // Never rendered: `ExtractionFilterTabs` reads the dismissed page's own
+    // total, which the server's counts deliberately do not include.
     count: () => 0,
     emptyMessage: "لا توجد اقتراحات مستبعدة.",
   },
@@ -287,19 +289,32 @@ export function ExtractionFilterTabs({
   counts,
   loading,
   unavailable,
+  dismissedCount = null,
   onSelect,
 }: {
   activeFilter: ExtractionFilterId;
   counts: ProductExtractionSuggestionCounts;
   loading: boolean;
   unavailable: boolean;
+  /**
+   * How many rows the dismissed tab holds, once that tab has been opened.
+   *
+   * The server's counts deliberately exclude dismissed rows (they are not work
+   * owed), so this is the `total` of the dismissed page itself. `null` means
+   * "not known yet" and the badge stays hidden — the old code printed a made-up
+   * `0`, which read as "nothing was ever dismissed".
+   */
+  dismissedCount?: number | null;
   onSelect: (filter: ExtractionFilterId) => void;
 }) {
   const items: TabStripItem<ExtractionFilterId>[] =
     extractionFilterDefinitions.map((filter) => {
       const selected = activeFilter === filter.id;
-      const count = filter.count(counts);
-      const showCount = !unavailable && filter.id !== "dismissed" && (selected || (!loading && count > 0));
+      const dismissed = filter.id === "dismissed";
+      const known = !dismissed || dismissedCount !== null;
+      const count = dismissed ? (dismissedCount ?? 0) : filter.count(counts);
+      const showCount =
+        !unavailable && known && (selected || (!loading && count > 0));
       return {
         id: filter.id,
         label: filter.label,
@@ -336,7 +351,7 @@ const styles = StyleSheet.create({
   },
   catalogTabCount: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",

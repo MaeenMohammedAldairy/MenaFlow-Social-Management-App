@@ -44,6 +44,9 @@ const mobileScreen = [
   read("../components/products/product-catalog-helpers.ts"),
 ].join("\n");
 const mobileCatalogTabs = read("../components/products/ProductCatalogTabs.tsx");
+const mobileReviewParts = read(
+  "../components/products/ProductExtractionReviewParts.tsx",
+);
 const mobileQueueStrip = read(
   "../components/products/ProductExtractionQueueStrip.tsx",
 );
@@ -458,9 +461,23 @@ test("source-linked results stay in a separate section with explicit review", ()
     mobileScreen,
     /expanded\s*\?\s*renderExtractionCard\(suggestion,\s*false\)\s*:\s*null/,
   );
+  /*
+   * The queue is a virtualized list, not a `.map` inside the page's ScrollView:
+   * search, sort and «وصل اليوم» filter what is already loaded (the server has
+   * no text search), and the list mounts the rows the merchant can see.
+   */
+  assert.match(mobileScreen, /const reviewVisibleSuggestions = useMemo/);
   assert.match(
     mobileScreen,
-    /extractionSuggestions\.map\(\(suggestion\) => \{/,
+    /renderItem=\{\(\{ item \}\) => renderReviewRow\(item\)\}/,
+  );
+  assert.match(mobileScreen, /ListHeaderComponent=/);
+  assert.match(mobileScreen, /ListFooterComponent=/);
+  assert.match(mobileScreen, /data=\{reviewListData\}/);
+  // Cards are rows now; only id lists are still mapped.
+  assert.doesNotMatch(
+    mobileScreen,
+    /reviewVisibleSuggestions\.map\(\(suggestion\)/,
   );
   assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
   assert.doesNotMatch(
@@ -523,10 +540,16 @@ test("editing an extraction opens the product workspace with card answers and wi
   assert.match(mobileScreen, /stageProductEditorSeed/);
   assert.match(mobileScreen, /extractionPossibleDuplicate: possibleDuplicate/);
   assert.doesNotMatch(mobileScreen, /createExtractionDraft\.mutate/);
-  assert.match(
-    read("../components/products/ProductExtractionReviewParts.tsx"),
-    /مراجعة وتعديل المسودة/,
+  /*
+   * The button that opens the editor says so. It used to say "edit the draft"
+   * on a row where no draft existed yet, which is the one thing this test is
+   * about: nothing is created before the merchant saves.
+   */
+  const reviewParts = read(
+    "../components/products/ProductExtractionReviewParts.tsx",
   );
+  assert.match(reviewParts, /استكمال البيانات في المحرّر/);
+  assert.doesNotMatch(reviewParts, /مراجعة وتعديل المسودة/);
 });
 
 test("the catalog routes add/edit to the single product workspace instead of hosting an editor modal", () => {
@@ -587,11 +610,25 @@ test("review filter counts are hidden when the first load fails", () => {
     mobileScreen,
     /unavailable=\{\s*extractions\.data === undefined\s*&&\s*extractions\.isError\s*\}/,
   );
-  assert.match(tabs, /!unavailable &&\s*filter\.id !== "dismissed"/);
+  /*
+   * The dismissed badge is never invented: the server's counts exclude dismissed
+   * rows, so the tab shows a number only after its own page has reported one.
+   */
+  assert.match(tabs, /const known = !dismissed \|\| dismissedCount !== null/);
+  assert.match(tabs, /const count = dismissed \? \(dismissedCount \?\? 0\)/);
+  assert.match(tabs, /!unavailable && known/);
 });
 
 test("review counts explain overlapping tabs and scoped dismissed results", () => {
-  assert.match(mobileScreen, /تحديثات المنتجات جزء من «تمت معالجتها»/);
+  /*
+   * The updates tab says what the rows are for, not how the counts are built:
+   * the old line explained the taxonomy and left the merchant to guess whether
+   * there was anything to do here.
+   */
+  assert.match(
+    mobileScreen,
+    /تعديلات مقترحة على منتجات معتمدة — اعتمدها أو ارفضها من البطاقة\./,
+  );
   assert.match(mobileScreen, /الأعداد في التبويبات تشمل جميع المرسلين/);
   assert.match(mobileScreen, /النتائج المستبعدة/);
   assert.match(
@@ -611,4 +648,163 @@ test("deep queues stop with an explanation rather than repeating a page", () => 
     serverRoute,
     /desc\(productExtractionSuggestions.createdAt\), desc\(productExtractionSuggestions.id\)/,
   );
+});
+
+/**
+ * The queue is where a merchant lives for minutes at a time, and none of what
+ * follows can be caught by a type: a ScrollView that keeps mounting every card,
+ * a refresh control left on the wrong container, a preference written before it
+ * was read. Each assertion below names one of those.
+ */
+test("the review list owns its scrolling, refreshing and place-keeping", () => {
+  assert.match(mobileScreen, /<Page\s+scroll=\{false\}\s+bottomPadding=\{0\}/);
+  /*
+   * The bottom of the screen is a place for two things: a selection being acted
+   * on, and walking the queue. Selection wins — it carries the destructive one.
+   */
+  assert.match(
+    mobileScreen,
+    /stickyFooter=\{selectionFooter \|\| reviewProgressFooter\}/,
+  );
+  // A queue of cards is not a dashboard: the reading column stays narrow.
+  assert.match(
+    mobileScreen,
+    /contentMaxWidth=\{reviewScreen \? 880 : undefined\}/,
+  );
+  // Pull-to-refresh belongs to the list now; Page ignores it when scroll=false.
+  assert.doesNotMatch(mobileScreen, /<Page[^>]*refreshControl/);
+  assert.match(mobileScreen, /refreshControl=\{catalogRefreshControl\}/);
+  /*
+   * A decision deletes the open row. Native keeps the viewport still; web has no
+   * such prop on its ScrollView and must not receive one.
+   */
+  assert.match(
+    mobileScreen,
+    /\.\.\.\(Platform\.OS === "web"\s*\?\s*\{\}\s*:\s*\{\s*maintainVisibleContentPosition/,
+  );
+});
+
+test("the candidate-posts panel travels with the footer, not the header", () => {
+  const footer = mobileScreen.indexOf("ListFooterComponent=");
+  const panel = mobileScreen.indexOf("<ProductCandidatePostsPanel");
+  const pageEnd = mobileScreen.indexOf("</Page>", footer);
+  assert.ok(footer !== -1 && panel !== -1 && pageEnd !== -1);
+  assert.ok(footer < panel, "the panel belongs to the list footer");
+  assert.ok(panel < pageEnd, "the panel must stay inside the reviewed page");
+});
+
+test("the store price preference is read once, then written, never the reverse", () => {
+  assert.match(
+    mobileScreen,
+    /const pricePreferencesHydrated = useRef\(false\)/,
+  );
+  assert.match(
+    mobileScreen,
+    /if \(!pricePreferencesHydrated\.current\) return;/,
+  );
+  assert.match(
+    mobileScreen,
+    /readPriceLabelPreferences\(\)\.then\(\(stored\) =>/,
+  );
+  assert.match(
+    mobileScreen,
+    /setPriceLabelPreference\(prev, activeWorkspaceId, label\)/,
+  );
+  // The card no longer decides which labels deserve the link with its own regex.
+  assert.match(mobileReviewParts, /isPreferenceWorthyPriceLabel\(label\)/);
+  assert.doesNotMatch(mobileReviewParts, /شمال\|جنوب\|قديم/);
+  // And it no longer apologises for a preference that disappears on reload.
+  assert.doesNotMatch(mobileReviewParts, /لهذا \$\{scope\} مؤقتًا/);
+});
+
+test("a collapsed card states its own next step, and an open one can be walked past", () => {
+  // The triage verdict is a library call, not a second opinion written in JSX.
+  assert.match(
+    mobileReviewParts,
+    /REVIEW_READINESS_BADGES\[reviewCardReadiness\(suggestion\)\]/,
+  );
+  // The words themselves live in the tested lib, not in the render.
+  const priceLib = read("product-review-editor-price.ts");
+  for (const label of ["جاهز للاعتماد", "يحتاج إجابة", "يحتاج المحرّر"]) {
+    assert.ok(priceLib.includes(label), label);
+  }
+  assert.doesNotMatch(mobileReviewParts, /جاهز للاعتماد/);
+  // Stepping is a request for the next card, not a decision on this one.
+  assert.match(mobileScreen, /const stepReview = \(index: number\) => \{/);
+  assert.match(mobileScreen, /stepReview\(expandedReviewIndex \+ 1\)/);
+  assert.match(mobileScreen, /scrollToIndex\(\{/);
+  // Variable row heights: an optimistic jump must be allowed to miss.
+  assert.match(mobileScreen, /onScrollToIndexFailed=\{\(\) => undefined\}/);
+});
+
+test("a whole page can be selected for one bulk action, within a cap", () => {
+  /*
+   * Selecting 25 «ليست منتجًا» rows one checkbox at a time is why a queue stays
+   * unread. The cap is real: the bulk path sends one request per row.
+   */
+  assert.match(mobileScreen, /const REVIEW_SELECTION_LIMIT = 25;/);
+  assert.match(mobileScreen, /const toggleVisibleReviewSelection = \(\) => \{/);
+  assert.match(
+    mobileScreen,
+    /reviewVisibleSuggestions\.map\(\(item\) => item\.id\),\s*allVisibleReviewSelected,\s*REVIEW_SELECTION_LIMIT,/,
+  );
+  assert.match(mobileScreen, /إلغاء تحديد الظاهر/);
+  // «تحديد الظاهر · ٢٥»: no parentheses, which mirror badly in RTL text.
+  assert.match(mobileScreen, /تحديد الظاهر · \$\{/);
+});
+
+test("the arrow keys walk the queue on web, and stop at the edges", () => {
+  // A dialog owns the keyboard; a handler that used the key wins.
+  assert.match(mobileScreen, /if \(event\.defaultPrevented\) return;/);
+  assert.match(
+    mobileScreen,
+    /target\?\.closest\?\.\('\[role="dialog"\]'\)\) return;/,
+  );
+  assert.match(
+    mobileScreen,
+    /if \(Platform\.OS !== "web" \|\| !reviewScreen \|\| activeTab !== "extractions"\) \{/,
+  );
+  // Typing must never be intercepted, and no card has to be open to ignore a key.
+  assert.match(
+    mobileScreen,
+    /tag === "input" \|\| tag === "textarea" \|\| target\?\.isContentEditable/,
+  );
+  assert.match(
+    mobileScreen,
+    /event\.key === "ArrowLeft" \? index \+ 1 : index - 1/,
+  );
+  assert.match(
+    mobileScreen,
+    /window\.removeEventListener\("keydown", handleKey\)/,
+  );
+});
+
+test("the queue can be walked from the bottom of the screen", () => {
+  assert.match(mobileScreen, /const reviewProgressFooter =/);
+  assert.match(
+    mobileScreen,
+    /const reviewPositionLabel = \(index: number\) =>/,
+  );
+  // Never claim a 50-row queue while 285 wait on the server.
+  assert.match(
+    mobileScreen,
+    /extractionPagination\.nextOffset !== null \? " محمّلة" : ""/,
+  );
+  // The card itself stays clean: no stepper between its title and the evidence.
+  assert.doesNotMatch(mobileReviewParts, /positionLabel/);
+});
+
+test("the queue pages itself as it scrolls, without demanding a tap per page", () => {
+  assert.match(mobileScreen, /onEndReached=\{loadMoreReviewPage\}/);
+  // FlatList fires onEndReached on a list it has not measured yet.
+  assert.match(
+    mobileScreen,
+    /if \(reviewListLoading \|\| reviewListData\.length === 0\) return;/,
+  );
+  assert.match(
+    mobileScreen,
+    /if \(extractions\.isFetchingNextPage \|\| !extractions\.hasNextPage\) return;/,
+  );
+  // The button stays: it is the fallback after a failed page.
+  assert.match(mobileScreen, /تحميل المزيد من الاقتراحات/);
 });

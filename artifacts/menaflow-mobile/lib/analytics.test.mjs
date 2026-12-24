@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildCapturePayload,
+  buildReviewCapturePayload,
   POSTHOG_DEFAULT_HOST,
   resolvePostHogConfig,
   sanitizeScreenName,
@@ -78,4 +79,44 @@ test("capture contains only explicitly constructed properties", () => {
       },
     },
   );
+});
+
+test("review events carry only whitelisted tab, reason and count", () => {
+  const config = { enabled: true, key: "phc_test", host: POSTHOG_DEFAULT_HOST };
+  const base = {
+    config,
+    event: "review_approved",
+    distinctId: "user_1",
+    screen: "/product-review",
+    platform: "web",
+  };
+  const payload = buildReviewCapturePayload({
+    ...base,
+    tab: "pending",
+    reason: "blocked",
+    count: 3,
+  });
+  assert.equal(payload.properties.screen, "/product-review");
+  assert.equal(payload.properties.tab, "pending");
+  assert.equal(payload.properties.reason, "blocked");
+  assert.equal(payload.properties.count, 3);
+
+  // A free-text value never becomes a property: unknown values are dropped.
+  const dropped = buildReviewCapturePayload({
+    ...base,
+    tab: `pending","name":"شامبو`,
+    reason: "because the merchant said so",
+    count: 51,
+  });
+  assert.equal(dropped.properties.tab, undefined);
+  assert.equal(dropped.properties.reason, undefined);
+  assert.equal(dropped.properties.count, undefined);
+  assert.deepEqual(Object.keys(dropped.properties).sort(), [
+    "$geoip_disable",
+    "$lib",
+    "platform",
+    "screen",
+  ]);
+
+  assert.equal(buildReviewCapturePayload({ ...base, distinctId: "" }), null);
 });

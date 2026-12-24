@@ -14,6 +14,7 @@ import {
   type ExtractionQuickAnswers,
 } from "@/components/products/ProductExtractionReviewParts";
 import { ProductExtractionQueueStrip } from "@/components/products/ProductExtractionQueueStrip";
+import { ProductCatalogToolbar } from "@/components/products/ProductCatalogToolbar";
 import { ProductQualityPanel } from "@/components/products/ProductQualityPanel";
 import { DropdownField, Field } from "@/components/products/ProductFormFields";
 import {
@@ -46,6 +47,11 @@ import React, {
   useState,
 } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
+import { setPriceLabelPreference } from "@/lib/product-review-price-labels";
+import {
+  readPriceLabelPreferences,
+  writePriceLabelPreferences,
+} from "@/lib/product-review-price-preference";
 import { productComparisonLabel } from "@/lib/product-comparison";
 import { bulkApprovableProductSuggestions } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
@@ -54,6 +60,7 @@ import {
   Pressable,
   Platform,
   RefreshControl,
+  ScrollView,
   View,
 } from "react-native";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
@@ -78,6 +85,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { MenaFlowEvent } from "@/lib/analytics";
+import { trackReviewEvent } from "@/lib/analytics-client";
 import { POLL_LIST_MS } from "@/lib/poll-intervals";
 import { comparableOffers, productExtractionReprocessNotice } from "@/lib/product-extraction-card-copy";
 import {
@@ -150,6 +159,15 @@ import {
   senderRoleLabels,
 } from "@/components/products/product-catalog-helpers";
 
+/**
+ * How many review rows one bulk action may carry.
+ *
+ * The catalog caps selection at `MAX_SELECTED_PRODUCTS` for the same reason: the
+ * bulk path fires one request per row (dismiss, reprocess), so a selection that
+ * runs to the hundreds is a burst, not a feature.
+ */
+const REVIEW_SELECTION_LIMIT = 25;
+
 export default function ProductCatalogScreen({
   reviewScreen = false,
 }: {
@@ -172,6 +190,11 @@ function AuthenticatedProductCatalog({
       reviewScreen={reviewScreen}
     />
   );
+}
+
+/** Open questions on one row, for «الأكثر أسئلة» sorting. */
+function reviewBlockingCount(item: ProductExtractionSuggestion) {
+  return (item.reviewReasons ?? []).filter((reason) => reason.blocking).length;
 }
 
 function ProductCatalogContent({
@@ -219,6 +242,31 @@ function ProductCatalogContent({
     reviewScreen ? "extractions" : "all",
   );
   const [preferredPrices, setPreferredPrices] = useState<Record<string, string>>({});
+  /*
+   * «اعرض «شمال» أولًا لهذا المتجر» used to be state in this component: it died
+   * on reload, so the card had to apologise with «مؤقتًا». It is now read once
+   * from the device and written back on every change.
+   */
+  const reviewListRef = useRef<FlatList<ProductExtractionSuggestion> | null>(
+    null,
+  );
+  const pricePreferencesHydrated = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readPriceLabelPreferences().then((stored) => {
+      if (cancelled) return;
+      pricePreferencesHydrated.current = true;
+      setPreferredPrices((previous) => ({ ...stored, ...previous }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    // Writing before the read lands would erase what is on the device.
+    if (!pricePreferencesHydrated.current) return;
+    void writePriceLabelPreferences(preferredPrices);
+  }, [preferredPrices]);
   const [productSearch, setProductSearch] = useState("");
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(
     new Set(),
@@ -245,6 +293,15 @@ function ProductCatalogContent({
   const { publication, retryPublication } = publishWorkflow;
   const [analysisSummary, setAnalysisSummary] = useState("");
   const [reviewToolsOpen, setReviewToolsOpen] = useState(false);
+  /*
+   * Diagnostics are one collapsed line by default.
+   *
+   * The queue strip and the seven-day quality board used to render above the
+   * list unconditionally — and in production the strip is never empty (104 jobs
+   * waiting for an association, 141 failed), so the first card started below the
+   * fold on a phone. Both still exist; they are opened, not imposed.
+   */
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [senderFiltersOpen, setSenderFiltersOpen] = useState(false);
   const [catalogToolsOpen, setCatalogToolsOpen] = useState(false);
   const [scanPanelOpen, setScanPanelOpen] = useState(false);
@@ -333,6 +390,29 @@ function ProductCatalogContent({
     "all" | "merchant" | "customer" | "unknown"
   >("all");
   const [missingPriceOnly, setMissingPriceOnly] = useState(false);
+  /*
+   * Finding one row in 285.
+   *
+   * The list is paged (50 at a time) and the server has no text search, so this
+   * filters what is loaded and says so. A merchant looking for «الخلاط» on page
+   * one finds it; the counter next to the box keeps the claim honest instead of
+   * implying a search of the whole queue.
+   */
+  const [reviewSearch, setReviewSearch] = useState("");
+  const deferredReviewSearch = useDeferredValue(
+    reviewSearch.trim().toLocaleLowerCase("ar"),
+  );
+  const [reviewSort, setReviewSort] = useState<
+    "newest" | "oldest" | "blocking"
+  >("newest");
+  const [reviewTodayOnly, setReviewTodayOnly] = useState(false);
+
+  /*
+   * The dismissed tab's own total, kept after the tab is left so its badge stops
+   * being blank forever. Nothing else reports it: the server's suggestion counts
+   * exclude dismissed rows on purpose.
+   */
+  const [dismissedTotal, setDismissedTotal] = useState<number | null>(null);
   const [selectedSuggestionIds, setSelectedSuggestionIds] = useState<
     Set<string>
   >(new Set());
@@ -521,7 +601,27 @@ function ProductCatalogContent({
         id: productId,
         ...(mayWriteProducts ? { edit: "1" } : {}),
         ...(mayWriteProducts && field ? { field } : {}),
+        // Tell the workspace it was opened from the queue, so saving returns
+        // to the card that asked for the edit instead of the catalog.
+        ...(reviewScreen ? { from: "review" } : {}),
       },
+    });
+  };
+  /**
+   * A failure below the fold used to be silent.
+   *
+   * Errors were written to the banner at the top of the page, but a merchant
+   * deciding on row 40 is a screen or two of scroll away from it — the tap did
+   * nothing, as far as they could see. The notice arrives wherever they are; the
+   * banner stays in sync for whoever scrolls back up.
+   */
+  const reportActionError = (cause: unknown, fallback: string) => {
+    const message = formatUserErrorMessage(cause, fallback);
+    setError(message);
+    showAppNotice({
+      title: "تعذر إتمام العملية",
+      message,
+      tone: "error",
     });
   };
   const scanConnectedPosts = useMutation({
@@ -560,11 +660,17 @@ function ProductCatalogContent({
       suggestion: ProductExtractionSuggestion;
       /** What the merchant answered on the card, if the card asked anything. */
       answers?: ExtractionQuickAnswers;
+      /** The row to open once this one leaves the queue. */
+      nextId?: string | null;
     }) =>
       createExtractionProductDraft(
         suggestion.id,
         {
           ...catalogDraftFromSuggestion(suggestion),
+          // A price the merchant confirmed on the card is the price the draft
+          // is created with; the suggestion's own `priceStatus` keeps saying
+          // the message did not prove it, which is still true.
+          ...(answers?.price ? { price: answers.price } : {}),
           ...(answers?.currency ? { currency: answers.currency } : {}),
           ...(answers?.availability
             ? { availability: answers.availability }
@@ -573,25 +679,34 @@ function ProductCatalogContent({
         undefined,
         answers?.variants,
       ),
-    onSuccess: async (product, { answers }) => {
+    onSuccess: async (product, { answers, nextId }) => {
       await refresh();
       setError("");
+      const created = answers?.variants?.length ?? 1;
+      // Stay in the queue: the answered row is gone, so open what replaced it.
+      if (nextId) setExpandedReviewId(nextId);
+      void trackReviewEvent(
+        {
+          event: MenaFlowEvent.REVIEW_APPROVED,
+          screen: "/product-review",
+          tab: extractionFilter,
+          count: Math.min(50, created),
+        },
+        userId,
+      );
       // A draft, said plainly: it is in the catalog, and it is not published
       // and not active until the merchant reviews and activates it.
-      const created = answers?.variants?.length ?? 1;
       showAppNotice({
         title: created > 1 ? "تم حفظ المسودات" : "تم حفظ المسودة",
         message:
           created > 1
-            ? `أُنشئت ${formatArabicNumber(created)} مسودات — مسودة لكل حجم. راجعها وفعّلها من تبويب المسودات قبل النشر.`
-            : `أُنشئت مسودة «${product.name}». راجعها وفعّلها من تبويب المسودات قبل النشر.`,
+            ? `أُنشئت ${formatArabicNumber(created)} مسودات — مسودة لكل حجم. راجعها وفعّلها من تبويب المسودات قبل التفعيل.`
+            : `أُنشئت مسودة «${product.name}». راجعها وفعّلها من تبويب المسودات قبل التفعيل.`,
         tone: "success",
       });
     },
     onError: (cause) =>
-      setError(
-        formatUserErrorMessage(cause, "تعذّر حفظ المسودة الآن. حاول مرة أخرى."),
-      ),
+      reportActionError(cause, "تعذّر حفظ المسودة الآن. حاول مرة أخرى."),
   });
   const allProducts = useMemo(() => catalog.data ?? [], [catalog.data]);
   /**
@@ -694,12 +809,90 @@ function ProductCatalogContent({
     () => extractionPages.flatMap((page) => page.suggestions),
     [extractionPages],
   );
+  /**
+   * The row that takes this one's place after a decision.
+   *
+   * The queue is a queue: a merchant answers a card and expects the next one,
+   * not a list that closes under the thumb and leaves them scrolling to find
+   * their place again. The id is captured before the mutation, because the row
+   * itself is gone by the time the refetch lands.
+   */
+  const nextReviewSuggestionId = (suggestionId: string) => {
+    const index = extractionSuggestions.findIndex(
+      (item) => item.id === suggestionId,
+    );
+    if (index === -1) return null;
+    return (
+      extractionSuggestions[index + 1]?.id ??
+      extractionSuggestions[index - 1]?.id ??
+      null
+    );
+  };
+  const reviewVisibleSuggestions = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const filtered = extractionSuggestions.filter((item) => {
+      if (reviewTodayOnly) {
+        const created = new Date(item.createdAt).getTime();
+        if (!Number.isFinite(created) || created < startOfToday.getTime()) {
+          return false;
+        }
+      }
+      if (!deferredReviewSearch) return true;
+      const haystack = [
+        item.extractedData.name,
+        item.extractedData.description,
+        ...(item.extractedData.aliases ?? []),
+        ...item.sources.map((source) => source.text),
+      ]
+        .filter((value): value is string => Boolean(value))
+        .join(" ")
+        .toLocaleLowerCase("ar");
+      return haystack.includes(deferredReviewSearch);
+    });
+    if (reviewSort === "oldest") {
+      return [...filtered].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
+    if (reviewSort === "blocking") {
+      return [...filtered].sort(
+        (a, b) =>
+          reviewBlockingCount(b) - reviewBlockingCount(a) ||
+          b.createdAt.localeCompare(a.createdAt),
+      );
+    }
+    // Newest is the server's own order; no re-sort, so paging stays continuous.
+    return filtered;
+  }, [
+    extractionSuggestions,
+    deferredReviewSearch,
+    reviewSort,
+    reviewTodayOnly,
+  ]);
   const offerComparisons = useMemo(() => comparableOffers(extractionSuggestions), [extractionSuggestions]);
   const bulkApprovableSuggestions = useMemo(
     () => bulkApprovableProductSuggestions(extractionSuggestions),
     [extractionSuggestions],
   );
   const extractionQueue = extractionPages[0]?.pendingJobs;
+  /** One line for the collapsed diagnostics header, e.g. «بانتظار الربط ١٠٤ · فاشلة ١٤١». */
+  const queueIssueSummary = extractionQueue
+    ? [
+        extractionQueue.waitingAssociation > 0
+          ? `بانتظار الربط ${formatArabicNumber(extractionQueue.waitingAssociation)}`
+          : null,
+        extractionQueue.waitingMedia > 0
+          ? `بانتظار الوسائط ${formatArabicNumber(extractionQueue.waitingMedia)}`
+          : null,
+        extractionQueue.failed > 0
+          ? `فاشلة ${formatArabicNumber(extractionQueue.failed)}`
+          : null,
+        extractionQueue.quotaPaused > 0
+          ? `موقوفة بالحصة ${formatArabicNumber(extractionQueue.quotaPaused)}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   const extractionWorkspaceCountry = extractionPages[0]?.workspaceCountry;
   // The currencies the server can write a price in, for the card's question.
   const extractionCurrencies =
@@ -724,6 +917,11 @@ function ProductCatalogContent({
   const extractionPagination =
     extractionPages[extractionPages.length - 1]?.pagination ??
     emptyProductExtractionPagination;
+  useEffect(() => {
+    if (extractionFilter !== "dismissed") return;
+    if (extractions.data === undefined) return;
+    setDismissedTotal(extractionPagination.total);
+  }, [extractionFilter, extractionPagination.total, extractions.data]);
   const targetResults = targetedSourceMessageId
     ? (targetedExtraction.data?.suggestions ?? []).filter(
         (item) =>
@@ -875,16 +1073,33 @@ function ProductCatalogContent({
     onError: () => undefined,
   });
   const dismissExtraction = useMutation({
-    mutationFn: dismissProductExtraction,
-    onSuccess: refresh,
+    mutationFn: ({
+      suggestionId,
+    }: {
+      suggestionId: string;
+      nextId?: string | null;
+    }) => dismissProductExtraction(suggestionId),
+    onSuccess: async (_result, { nextId }) => {
+      await refresh();
+      if (nextId) setExpandedReviewId(nextId);
+      void trackReviewEvent(
+        {
+          event: MenaFlowEvent.REVIEW_DISMISSED,
+          screen: "/product-review",
+          tab: extractionFilter,
+          count: 1,
+        },
+        userId,
+      );
+    },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر استبعاد اقتراح المنتج.")),
+      reportActionError(cause, "تعذر استبعاد اقتراح المنتج."),
   });
   const reviewExtraction = useMutation({
     mutationFn: reviewProductExtraction,
     onSuccess: refresh,
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر حفظ تقييم الاقتراح.")),
+      reportActionError(cause, "تعذر حفظ تقييم الاقتراح."),
   });
   const proposeUpdate = useMutation({
     mutationFn: (input: { suggestionId: string; productId?: string }) =>
@@ -898,7 +1113,7 @@ function ProductCatalogContent({
       await refresh();
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر إنشاء مقترح التحديث.")),
+      reportActionError(cause, "تعذر إنشاء مقترح التحديث."),
   });
   // One-tap fill-only merge (strict plan Phase 5): the server writes only
   // what the matched product lacks and attaches the suggestion's media.
@@ -917,7 +1132,7 @@ function ProductCatalogContent({
       await refresh();
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر دمج الاقتراح في المنتج.")),
+      reportActionError(cause, "تعذر دمج الاقتراح في المنتج."),
   });
   const reprocessIsActive = (cause: unknown) =>
     cause instanceof ApiError &&
@@ -950,7 +1165,7 @@ function ProductCatalogContent({
     mutationFn: restoreProductExtraction,
     onSuccess: refresh,
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذرت إعادة الاقتراح للمراجعة.")),
+      reportActionError(cause, "تعذرت إعادة الاقتراح للمراجعة."),
   });
   // Detaching photos from the accepted bundle behind a card. The server
   // re-extracts both halves (the same reopen the sources workspace relies
@@ -1247,6 +1462,17 @@ function ProductCatalogContent({
         await refresh().catch(() =>
           setError("تمت بعض التغييرات، لكن تعذر تحديث القائمة. اسحب للتحديث."),
         );
+      if (succeeded.length) {
+        void trackReviewEvent(
+          {
+            event: MenaFlowEvent.REVIEW_DISMISSED,
+            screen: "/product-review",
+            tab: extractionFilter,
+            count: Math.min(50, succeeded.length),
+          },
+          userId,
+        );
+      }
       showAppNotice({
         title: failed.length
           ? "اكتمل الاستبعاد جزئيًا"
@@ -1323,7 +1549,7 @@ function ProductCatalogContent({
           ...(active ? [`لديها تحليل قائم: ${formatArabicNumber(active)}`] : []),
           ...(rateLimited
             ? [
-                `تجاوزت الحد المؤقت (٣ طلبات كل ١٥ دقيقة): ${formatArabicNumber(rateLimited)}`,
+                `تجاوزت الحد المؤقت (3 طلبات كل 15 دقيقة): ${formatArabicNumber(rateLimited)}`,
               ]
             : []),
           ...(remaining ? [`لم تُجدول: ${formatArabicNumber(remaining)}`] : []),
@@ -1345,7 +1571,7 @@ function ProductCatalogContent({
       openProductWorkspace(product.id);
     },
     onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر استيراد المنشور كمسودة.")),
+      reportActionError(cause, "تعذر استيراد المنشور كمسودة."),
   });
   const extractScannedPost = useMutation({
     mutationFn: ({
@@ -1407,9 +1633,7 @@ function ProductCatalogContent({
       });
     },
     onError: (cause) =>
-      setError(
-        formatUserErrorMessage(cause, "تعذر استخراج بيانات المنتج من المنشور."),
-      ),
+      reportActionError(cause, "تعذر استخراج بيانات المنتج من المنشور."),
   });
 
   const openExtractionEditor = (
@@ -1421,15 +1645,44 @@ function ProductCatalogContent({
     focusField: ProductEditField | null = null,
   ) => {
     if (product) {
+      void trackReviewEvent(
+        {
+          event: MenaFlowEvent.REVIEW_EDITOR_OPENED,
+          screen: reviewScreen ? "/product-review" : "/product-catalog",
+          tab: extractionFilter,
+          reason: "existing_draft",
+        },
+        userId,
+      );
       openProductWorkspace(product.id, focusField);
       return;
     }
     if (!requireProductWrite()) return;
+    void trackReviewEvent(
+      {
+        event: MenaFlowEvent.REVIEW_EDITOR_OPENED,
+        screen: reviewScreen ? "/product-review" : "/product-catalog",
+        tab: extractionFilter,
+        // Blocked means the card had a question it could not ask, so this is
+        // the queue telling us where the card still falls short.
+        reason: suggestion.canQuickApprove === false ? "blocked" : "manual",
+      },
+      userId,
+    );
     if (suggestion.sourceMediaPreviewsComplete !== true) {
-      setError(
-        "تعذّر تجهيز معاينات وسائط المصادر؛ حدّث الصفحة وحاول مجددًا قبل تعديل الاقتراح.",
-      );
-      return;
+      /*
+       * This used to be a dead end: a row whose source media had not all been
+       * fetched could not be opened in the editor either, so the only exits
+       * were dismissal or a reprocess. The editor seeds whatever previews do
+       * exist — `reviewSourcePreviews` simply keeps fewer of them — so the
+       * honest move is to open it and say what is missing, not to refuse.
+       */
+      showAppNotice({
+        title: "بعض صور المصدر لم تُجهَّز",
+        message:
+          "سيفتح المحرّر بالصور المتاحة فقط، وستُحفظ المسودة بغير الناقص. حدّث الصفحة إن أردت جميع الصور قبل الحفظ.",
+        tone: "info",
+      });
     }
     const sourcePreviews = reviewSourcePreviews(suggestion.sources);
     const extractedDraft = useExtractedValues
@@ -1446,7 +1699,9 @@ function ProductCatalogContent({
       currency: answers?.currency,
       availability: answers?.availability,
       variant: chosenVariant,
-      overridePrice,
+      // A price confirmed on the card wins over the one tapped from the price
+      // list; both beat the extracted number.
+      overridePrice: answers?.price ?? overridePrice,
     });
     const possibleDuplicate = suggestion.status === "possible_duplicate";
     openSeededProductCreate({
@@ -1477,6 +1732,26 @@ function ProductCatalogContent({
       ? field
       : null;
 
+  /**
+   * The single-row dismissal always asked first; the bulk one did not, which
+   * taught the opposite habit. Both now name the count before anything happens.
+   * Undo still exists for the rows that succeed.
+   */
+  const confirmBulkDismiss = (suggestionIds: string[]) => {
+    if (suggestionIds.length === 0) return;
+    Alert.alert(
+      suggestionIds.length === 1 ? "استبعاد الاقتراح؟" : "استبعاد الاقتراحات؟",
+      `سيختفي ${formatArabicNumber(suggestionIds.length)} من قائمة المراجعة، مع الاحتفاظ بالرسائل المصدر. يمكن التراجع عن المستبعدة لاحقًا.`,
+      [
+        { text: "إلغاء", style: "cancel" },
+        {
+          text: "استبعاد",
+          style: "destructive",
+          onPress: () => void dismissManyExtractions(suggestionIds),
+        },
+      ],
+    );
+  };
   const confirmDismissExtraction = (suggestionId: string) => {
     Alert.alert(
       "استبعاد الاقتراح؟",
@@ -1486,7 +1761,11 @@ function ProductCatalogContent({
         {
           text: "استبعاد",
           style: "destructive",
-          onPress: () => dismissExtraction.mutate(suggestionId),
+          onPress: () =>
+            dismissExtraction.mutate({
+              suggestionId,
+              nextId: nextReviewSuggestionId(suggestionId),
+            }),
         },
       ],
     );
@@ -1525,6 +1804,7 @@ function ProductCatalogContent({
             null)
           : null
       }
+      canWrite={mayWriteProducts}
       actionPending={
         quickApproveExtraction.isPending ||
         dismissExtraction.isPending ||
@@ -1548,7 +1828,12 @@ function ProductCatalogContent({
       onQuickApprove={
         suggestion.classification === "product" &&
         suggestion.status === "review"
-          ? (answers) => quickApproveExtraction.mutate({ suggestion, answers })
+          ? (answers) =>
+              quickApproveExtraction.mutate({
+                suggestion,
+                answers,
+                nextId: nextReviewSuggestionId(suggestion.id),
+              })
           : undefined
       }
       currencies={extractionCurrencies}
@@ -1569,7 +1854,9 @@ function ProductCatalogContent({
         }
       } : undefined}
       onPreferPriceLabel={activeWorkspaceId ? (label) =>
-        setPreferredPrices((prev) => ({ ...prev, [activeWorkspaceId]: label })) : undefined}
+        setPreferredPrices((prev) =>
+          setPriceLabelPreference(prev, activeWorkspaceId, label),
+        ) : undefined}
       onSelectPriceOption={(selectedPrice, currency) =>
         openExtractionEditor(suggestion, null, true, selectedPrice, { currency: currency ?? "" })
       }
@@ -1615,7 +1902,8 @@ function ProductCatalogContent({
                       ) ?? null)
                     : null;
                 if (suggestion.status === "draft_created" && !linkedProduct) {
-                  setError(
+                  reportActionError(
+                    null,
                     "تعذر العثور على المسودة المرتبطة. حدّث قائمة المنتجات ثم أعد المحاولة.",
                   );
                   return;
@@ -1646,6 +1934,252 @@ function ProductCatalogContent({
     />
     );
   };
+
+  /**
+   * One review card, handed to the list instead of built by a `.map`.
+   *
+   * This queue is the one place in the file that can hold hundreds of heavy
+   * rows — photos, price rows, quotes — and it used to mount every loaded card
+   * inside the page's ScrollView. The catalog beside it has always scrolled with
+   * a `FlatList`, so the review list now does too.
+   */
+  const renderReviewRow = (suggestion: ProductExtractionSuggestion) => {
+    const expanded = expandedReviewId === suggestion.id;
+    return expanded ? (
+      <View>
+        {renderExtractionCard(suggestion, true, () =>
+          setExpandedReviewId(null),
+        )}
+      </View>
+    ) : (
+      <ProductReviewSummaryCard
+        suggestion={suggestion}
+        expanded={false}
+        selected={selectedSuggestionIds.has(suggestion.id)}
+        showStatus={extractionFilter !== "pending"}
+        onToggleSelected={
+          reviewSelectionMode
+            ? () => toggleReviewSelection(suggestion.id)
+            : undefined
+        }
+        onToggleDetails={() => {
+          setExpandedReviewId(suggestion.id);
+          /*
+           * The one number the queue should be judged by: cards opened against
+           * drafts created. No product name or price leaves the device.
+           */
+          void trackReviewEvent(
+            {
+              event: MenaFlowEvent.REVIEW_CARD_OPENED,
+              screen: "/product-review",
+              tab: extractionFilter,
+            },
+            userId,
+          );
+        }}
+      />
+    );
+  };
+  /*
+   * Stepping through the queue without deciding.
+   *
+   * Opening the next card is a request for its content, not a decision, so it
+   * also brings the row into view: the expanded card can be taller than the
+   * screen, and the next one may be entirely below it.
+   */
+  const stepReview = (index: number) => {
+    const target = reviewVisibleSuggestions[index];
+    if (!target) return;
+    setExpandedReviewId(target.id);
+    reviewListRef.current?.scrollToIndex({
+      index,
+      animated: true,
+      viewPosition: 0,
+    });
+  };
+  const allVisibleReviewSelected =
+    reviewVisibleSuggestions.length > 0 &&
+    reviewVisibleSuggestions.every((item) =>
+      selectedSuggestionIds.has(item.id),
+    );
+  /**
+   * Dismissing a whole page of «ليست منتجًا» rows one checkbox at a time is the
+   * kind of chore that leaves a queue unread; this selects what is on screen,
+   * and only what is on screen.
+   */
+  const toggleVisibleReviewSelection = () => {
+    const { selected, limitReached } = toggleVisibleIds(
+      selectedSuggestionIds,
+      reviewVisibleSuggestions.map((item) => item.id),
+      allVisibleReviewSelected,
+      REVIEW_SELECTION_LIMIT,
+    );
+    setSelectedSuggestionIds(selected);
+    setError(
+      limitReached
+        ? `يمكن تحديد ${formatArabicNumber(REVIEW_SELECTION_LIMIT)} اقتراحًا في المرة الواحدة.`
+        : "",
+    );
+  };
+  /*
+   * Desktop walks the queue with the arrow keys — right is «السابق» because the
+   * cards run right to left. Typing in the search box or a field is never
+   * intercepted, and a card has to be open: an arrow that silently opens a row
+   * would be a surprise, not a shortcut.
+   */
+  const stepReviewRef = useRef(stepReview);
+  stepReviewRef.current = stepReview;
+  useEffect(() => {
+    if (Platform.OS !== "web" || !reviewScreen || activeTab !== "extractions") {
+      return;
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // Another handler already used this key (a dialog, a carousel).
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || target?.isContentEditable) {
+        return;
+      }
+      // A modal owns the keyboard while it is open.
+      if (target?.closest?.('[role="dialog"]')) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const index = reviewVisibleSuggestions.findIndex(
+        (item) => item.id === expandedReviewId,
+      );
+      if (index < 0) return;
+      const targetIndex =
+        event.key === "ArrowLeft" ? index + 1 : index - 1;
+      if (targetIndex < 0 || targetIndex >= reviewVisibleSuggestions.length) {
+        return;
+      }
+      event.preventDefault();
+      stepReviewRef.current(targetIndex);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [reviewScreen, activeTab, expandedReviewId, reviewVisibleSuggestions]);
+  /*
+   * Where this card sits, and the two ways out of it that are not a decision.
+   *
+   * «٤٧ من ٥٠» would claim the queue is fifty long while 285 wait on the server,
+   * so the word «محمّلة» stays whenever a page is still unloaded.
+   */
+  const reviewPositionLabel = (index: number) =>
+    `${formatArabicNumber(index + 1)} من ${formatArabicNumber(
+      reviewVisibleSuggestions.length,
+    )}${extractionPagination.nextOffset !== null ? " محمّلة" : ""}`;
+  const expandedReviewIndex = reviewVisibleSuggestions.findIndex(
+    (item) => item.id === expandedReviewId,
+  );
+  /*
+   * The bar lives at the bottom of the screen, not inside the card: the card is
+   * several screens tall on a photo-heavy row, and the control that walks the
+   * queue should not need scrolling to find. It yields to the selection bar,
+   * because that one carries a destructive action.
+   */
+  const reviewProgressFooter =
+    expandedReviewIndex >= 0 && reviewVisibleSuggestions.length > 1 ? (
+      <View style={styles.reviewProgressBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="الاقتراح السابق"
+          accessibilityState={{ disabled: expandedReviewIndex <= 0 }}
+          disabled={expandedReviewIndex <= 0}
+          style={styles.reviewStepButton}
+          onPress={() => stepReview(expandedReviewIndex - 1)}
+        >
+          <Icon
+            name="chevron-right"
+            size={16}
+            color={
+              expandedReviewIndex > 0 ? colors.primary : colors.mutedForeground
+            }
+          />
+          <Text
+            style={[
+              styles.reviewStepLabel,
+              {
+                color:
+                  expandedReviewIndex > 0
+                    ? colors.primary
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            السابق
+          </Text>
+        </Pressable>
+        <Text
+          accessibilityRole="text"
+          style={[styles.reviewPositionText, { color: colors.mutedForeground }]}
+        >
+          {reviewPositionLabel(expandedReviewIndex)}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="الاقتراح التالي"
+          accessibilityState={{
+            disabled:
+              expandedReviewIndex >= reviewVisibleSuggestions.length - 1,
+          }}
+          disabled={expandedReviewIndex >= reviewVisibleSuggestions.length - 1}
+          style={styles.reviewStepButton}
+          onPress={() => stepReview(expandedReviewIndex + 1)}
+        >
+          <Text
+            style={[
+              styles.reviewStepLabel,
+              {
+                color:
+                  expandedReviewIndex < reviewVisibleSuggestions.length - 1
+                    ? colors.primary
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            التالي
+          </Text>
+          <Icon
+            name="chevron-left"
+            size={16}
+            color={
+              expandedReviewIndex < reviewVisibleSuggestions.length - 1
+                ? colors.primary
+                : colors.mutedForeground
+            }
+          />
+        </Pressable>
+      </View>
+    ) : null;
+  const reviewListLoading =
+    extractions.isPending ||
+    (extractions.isError && extractions.data === undefined);
+  const reviewListData: ProductExtractionSuggestion[] = reviewListLoading
+    ? []
+    : reviewVisibleSuggestions;
+  // Cells are memoized by the list, so anything they read besides the item has
+  // to travel through `extraData` — otherwise an expanded card stays collapsed.
+  /*
+   * Scroll-to-load for a queue that runs to hundreds of rows.
+   *
+   * The button at the end of the list stays — it is the honest fallback when the
+   * fetch fails, and the only path on a very short list — but paging six times by
+   * hand was why nobody reached the end of the queue in one sitting. The guards
+   * matter: FlatList also fires `onEndReached` on a list it has not measured yet.
+   */
+  const loadMoreReviewPage = () => {
+    if (reviewListLoading || reviewListData.length === 0) return;
+    if (extractions.isFetchingNextPage || !extractions.hasNextPage) return;
+    void extractions.fetchNextPage();
+  };
+  const reviewListExtraData = [
+    expandedReviewId ?? "",
+    reviewSelectionMode ? "select" : "",
+    [...selectedSuggestionIds].join(","),
+    extractionFilter,
+  ].join("|");
 
   const catalogRefreshControl = (
     <RefreshControl
@@ -1695,17 +2229,127 @@ function ProductCatalogContent({
     </>
   );
 
+  /*
+   * Selection actions belong to the thumb, not to the top of the page. They used
+   * to render above the list, so selecting rows further down meant scrolling
+   * back up to act on them — the whole interaction cost of bulk dismissal.
+   * `Page` owns a sticky footer; this is what it is for.
+   */
+  const selectionFooter =
+    mayWriteProducts && selectedSuggestionIds.size > 0 ? (
+      <View
+        style={[
+          styles.bulkBar,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+      >
+        <Text
+          accessibilityRole="text"
+          style={[styles.helper, { color: colors.foreground }]}
+        >
+          المحدد: {formatArabicNumber(selectedSuggestionIds.size)}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`استبعاد ${formatArabicNumber(selectedSuggestionIds.size)} اقتراحًا محددًا`}
+          disabled={bulkDismissPending}
+          onPress={() => confirmBulkDismiss([...selectedSuggestionIds])}
+          style={({ pressed }) => [
+            styles.bulkBarAction,
+            { opacity: pressed ? 0.7 : 1 },
+          ]}
+        >
+          <Text style={[styles.link, { color: colors.destructive }]}>
+            {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
+          </Text>
+        </Pressable>
+        {selectedReprocessableIds.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={batchReprocessPending || reprocessExtraction.isPending}
+            onPress={() => void reprocessManyExtractions([...selectedSuggestionIds])}
+            style={({ pressed }) => [
+              styles.bulkBarAction,
+              { opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={[styles.link, { color: colors.primary }]}>
+              {batchReprocessPending
+                ? "جارٍ إرسال طلبات التحليل…"
+                : `إعادة تحليل المحدد (${formatArabicNumber(selectedReprocessableIds.length)})`}
+            </Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setSelectedSuggestionIds(new Set());
+            setReviewSelectionMode(false);
+          }}
+          style={({ pressed }) => [
+            styles.bulkBarAction,
+            { opacity: pressed ? 0.7 : 1 },
+          ]}
+        >
+          <Text style={[styles.link, { color: colors.mutedForeground }]}>
+            إلغاء التحديد
+          </Text>
+        </Pressable>
+      </View>
+    ) : undefined;
+
   return (
     <View style={styles.screen}>
       {activeTab === "extractions" ? (
+      /*
+       * The queue is a column of cards, not a dashboard: past ~880px a row's
+       * photo strip and its reasons are far enough apart to lose the thread.
+       * Same ceiling as the product and post detail screens.
+       */
       <Page
-        bottomPadding={selectedProducts.length ? 184 : undefined}
-        refreshControl={catalogRefreshControl}
+        scroll={false}
+        bottomPadding={0}
+        stickyFooter={selectionFooter || reviewProgressFooter}
+        contentMaxWidth={reviewScreen ? 880 : undefined}
       >
-        {pageHeader}
+        <FlatList
+          ref={reviewListRef}
+          style={{ flex: 1 }}
+          data={reviewListData}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => renderReviewRow(item)}
+          extraData={reviewListExtraData}
+          refreshControl={catalogRefreshControl}
+          contentContainerStyle={styles.reviewListContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          removeClippedSubviews={Platform.OS !== "web"}
+          /*
+           * A decision deletes the open row. Without this, everything below it
+           * jumps up by a card height and the merchant loses their place in a
+           * queue of hundreds. Native only: react-native-web's ScrollView has
+           * no such prop and would forward an object to the DOM.
+           */
+          {...(Platform.OS === "web"
+            ? {}
+            : { maintainVisibleContentPosition: { minIndexForVisible: 0 } })}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          /*
+           * Rows differ in height (an open card is several screens tall), so the
+           * jump lands close rather than exact; the failure callback keeps an
+           * optimistic scroll from becoming a crash.
+           */
+          onScrollToIndexFailed={() => undefined}
+          onEndReached={loadMoreReviewPage}
+          onEndReachedThreshold={0.4}
+          ListHeaderComponent={
+            <>
+              {pageHeader}
 
-        {activeTab === "extractions" ? (
-          <View style={styles.section}>
+              <View style={styles.section}>
             {targetedSourceMessageId ? (
               <Panel style={styles.section}>
                 <Pressable
@@ -1869,6 +2513,7 @@ function ProductCatalogContent({
             <ExtractionFilterTabs
               activeFilter={extractionFilter}
               counts={extractionCounts}
+              dismissedCount={dismissedTotal}
               loading={extractions.isPending}
               unavailable={
                 extractions.data === undefined && extractions.isError
@@ -1880,12 +2525,52 @@ function ProductCatalogContent({
                 setError("");
               }}
             />
-            {extractionFilter === "updates" ? (
-              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                تحديثات المنتجات جزء من «تمت معالجتها»، وليست عددًا إضافيًا.
+            <View
+              style={[
+                styles.productSearchRow,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.controlBorder,
+                },
+              ]}
+            >
+              <Icon name="search" size={18} color={colors.mutedForeground} />
+              <CairoTextInput
+                accessibilityLabel="البحث في الاقتراحات المحمّلة"
+                value={reviewSearch}
+                onChangeText={setReviewSearch}
+                placeholder="ابحث بالاسم أو الوصف أو نص الرسالة"
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.productSearchInput, { color: colors.foreground }]}
+                returnKeyType="search"
+              />
+              {reviewSearch ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="مسح البحث"
+                  hitSlop={8}
+                  onPress={() => setReviewSearch("")}
+                >
+                  <Icon name="x" size={17} color={colors.mutedForeground} />
+                </Pressable>
+              ) : null}
+            </View>
+            {(deferredReviewSearch || reviewTodayOnly) &&
+            extractionSuggestions.length ? (
+              <Text
+                accessibilityRole="status"
+                style={[styles.helper, { color: colors.mutedForeground }]}
+              >
+                {`${formatArabicNumber(reviewVisibleSuggestions.length)} من ${formatArabicNumber(extractionSuggestions.length)} في الصفحات المحمّلة`}
               </Text>
             ) : null}
-            {extractionFilter === "pending" &&
+            {extractionFilter === "updates" ? (
+              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                تعديلات مقترحة على منتجات معتمدة — اعتمدها أو ارفضها من البطاقة.
+              </Text>
+            ) : null}
+            {mayWriteProducts &&
+            extractionFilter === "pending" &&
             bulkApprovableSuggestions.length > 0 ? (
               <ProductBulkApproveBar
                 count={bulkApprovableSuggestions.length}
@@ -1938,44 +2623,67 @@ function ProductCatalogContent({
                 </Pressable>
               </View>
             ) : null}
-            <View style={styles.reviewToolsRow}>
+            {/*
+              * One row of chips, scrolling sideways like the tab strip above.
+              *
+              * The old row stacked five text links that all looked alike — a
+              * filter, two disclosures, a count and a mode that changes what a
+              * tap on a card means. Chips carry their own state now, and the row
+              * scrolls instead of wrapping: the four chips measure 474pt at
+              * 13px, so they used to spill onto a second row and push the list
+              * down by another 44pt. The three that matter most come first, so
+              * they are on screen without a scroll; «أدوات المراجعة» peeks.
+              *
+              * Their outline is `controlBorder`, not `border`: 3.15:1 against
+              * the page instead of 1.24:1, which is the difference between a
+              * chip and a word.
+              */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.reviewFilterScroll}
+              contentContainerStyle={styles.reviewFilterRow}
+            >
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: senderFiltersOpen }}
-                style={styles.disclosureAction}
+                style={[
+                  styles.reviewFilterChip,
+                  { borderColor: colors.controlBorder, backgroundColor: colors.card },
+                ]}
                 onPress={() => setSenderFiltersOpen((open) => !open)}
               >
-                <Text style={[styles.link, { color: colors.primary }]}>
-                  {senderRoleFilter === "all"
-                    ? "تصفية حسب المرسل"
-                    : `المرسل: ${senderRoleLabels[senderRoleFilter]}`}
-                </Text>
                 <Icon
                   name={senderFiltersOpen ? "chevron-up" : "chevron-down"}
-                  size={16}
+                  size={14}
                   color={colors.primary}
                 />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: reviewToolsOpen }}
-                style={styles.disclosureAction}
-                onPress={() => setReviewToolsOpen((open) => !open)}
-              >
-                <Text style={[styles.link, { color: colors.primary }]}>
-                  حالة التحليل
+                <Text
+                  style={[
+                    styles.reviewFilterChipText,
+                    { color: colors.foreground },
+                  ]}
+                >
+                  {senderRoleFilter === "all"
+                    ? "كل المرسلين"
+                    : senderRoleLabels[senderRoleFilter]}
                 </Text>
-                <Icon
-                  name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
-                  size={16}
-                  color={colors.primary}
-                />
               </Pressable>
               {missingPriceCount > 0 || missingPriceOnly ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: missingPriceOnly }}
-                  style={styles.disclosureAction}
+                  style={[
+                    styles.reviewFilterChip,
+                    {
+                      borderColor: missingPriceOnly
+                        ? colors.green
+                        : colors.border,
+                      backgroundColor: missingPriceOnly
+                        ? colors.greenSoft
+                        : colors.card,
+                    },
+                  ]}
                   onPress={() => {
                     setMissingPriceOnly((on) => !on);
                     setSelectedSuggestionIds(new Set());
@@ -1983,54 +2691,231 @@ function ProductCatalogContent({
                 >
                   <Text
                     style={[
-                      styles.link,
+                      styles.reviewFilterChipText,
                       {
                         color: missingPriceOnly
-                          ? colors.primary
+                          ? colors.green
                           : colors.foreground,
                       },
                     ]}
                   >
-                    بلا سعر
-                    {missingPriceCount > 0 ? ` (${missingPriceCount})` : ""}
+                    {missingPriceCount > 0
+                      ? `بلا سعر · ${formatArabicNumber(missingPriceCount)}`
+                      : "بلا سعر"}
                   </Text>
                 </Pressable>
               ) : null}
-              {extractionSuggestions.length > 0 &&
+              {mayWriteProducts &&
+              extractionSuggestions.length > 0 &&
               extractionFilter !== "updates" &&
               extractionFilter !== "dismissed" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: reviewSelectionMode }}
-                  style={styles.disclosureAction}
-                  onPress={() => {
-                    setReviewSelectionMode((open) => !open);
-                    setSelectedSuggestionIds(new Set());
-                  }}
-                >
-                  <Text style={[styles.link, { color: colors.primary }]}>
-                    {reviewSelectionMode ? "إنهاء التحديد" : "تحديد"}
-                  </Text>
-                  <Icon
-                    name={reviewSelectionMode ? "x" : "check-circle"}
-                    size={16}
-                    color={colors.primary}
-                  />
-                </Pressable>
+                /*
+                 * Same row, same grammar: selection is a chip that fills in
+                 * when it is on, and «تحديد الظاهر» exists only inside it.
+                 */
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: reviewSelectionMode }}
+                    style={[
+                      styles.reviewSelectButton,
+                      reviewSelectionMode
+                        ? { backgroundColor: colors.primary }
+                        : {
+                            backgroundColor: colors.card,
+                            borderColor: colors.controlBorder,
+                          },
+                    ]}
+                    onPress={() => {
+                      setReviewSelectionMode((open) => !open);
+                      setSelectedSuggestionIds(new Set());
+                    }}
+                  >
+                    <Icon
+                      name={reviewSelectionMode ? "x" : "check-circle"}
+                      size={15}
+                      color={
+                        reviewSelectionMode
+                          ? colors.primaryForeground
+                          : colors.primary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.reviewSelectButtonText,
+                        {
+                          color: reviewSelectionMode
+                            ? colors.primaryForeground
+                            : colors.primary,
+                        },
+                      ]}
+                    >
+                      {reviewSelectionMode ? "إنهاء التحديد" : "تحديد"}
+                    </Text>
+                  </Pressable>
+                  {reviewSelectionMode && reviewVisibleSuggestions.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        allVisibleReviewSelected
+                          ? "إلغاء تحديد الاقتراحات الظاهرة"
+                          : "تحديد الاقتراحات الظاهرة"
+                      }
+                      style={[
+                        styles.reviewSelectButton,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.controlBorder,
+                        },
+                      ]}
+                      onPress={toggleVisibleReviewSelection}
+                    >
+                      <Text
+                        style={[
+                          styles.reviewSelectButtonText,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        {allVisibleReviewSelected
+                          ? "إلغاء تحديد الظاهر"
+                          : `تحديد الظاهر · ${formatArabicNumber(
+                              reviewVisibleSuggestions.length,
+                            )}`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : null}
-            </View>
-            {reviewToolsOpen ||
-            (extractionQueue?.waitingAssociation ?? 0) > 0 ||
-            (extractionQueue?.failed ?? 0) > 0 ||
-            (extractionQueue?.quotaPaused ?? 0) > 0 ? (
-              <ProductExtractionQueueStrip
-                counts={extractionQueue}
-                onOpenSources={() => router.push("/(tabs)/more/sources")}
-              />
-            ) : null}
-            <ProductQualityPanel />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: reviewToolsOpen }}
+                style={[
+                  styles.reviewFilterChip,
+                  { borderColor: colors.controlBorder, backgroundColor: colors.card },
+                ]}
+                onPress={() => setReviewToolsOpen((open) => !open)}
+              >
+                <Icon
+                  name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
+                  size={14}
+                  color={colors.primary}
+                />
+                <Text
+                  style={[
+                    styles.reviewFilterChipText,
+                    { color: colors.foreground },
+                  ]}
+                >
+                  أدوات المراجعة
+                </Text>
+              </Pressable>
+            </ScrollView>
+            <Panel style={styles.section}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: diagnosticsOpen }}
+                accessibilityLabel="التشخيص وجودة الاستخراج"
+                style={styles.disclosureAction}
+                onPress={() => setDiagnosticsOpen((open) => !open)}
+              >
+                <Text
+                  style={[styles.sectionTitle, { color: colors.foreground }]}
+                >
+                  التشخيص{queueIssueSummary ? ` — ${queueIssueSummary}` : ""}
+                </Text>
+                <Icon
+                  name={diagnosticsOpen ? "minus" : "plus"}
+                  size={16}
+                  color={colors.primary}
+                />
+              </Pressable>
+              {diagnosticsOpen ? (
+                <>
+                  <ProductExtractionQueueStrip
+                    counts={extractionQueue}
+                    onOpenSources={() => router.push("/(tabs)/more/sources")}
+                  />
+                  <ProductQualityPanel />
+                </>
+              ) : null}
+            </Panel>
             {reviewToolsOpen ? (
               <View style={styles.section}>
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  الترتيب — يطبّق على الصفحات المحمّلة
+                </Text>
+                <View style={styles.reviewToolsRow}>
+                  {(
+                    [
+                      ["newest", "الأحدث"],
+                      ["oldest", "الأقدم"],
+                      ["blocking", "الأكثر أسئلة"],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const selected = reviewSort === value;
+                    return (
+                      <Pressable
+                        key={value}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => setReviewSort(value)}
+                        style={[
+                          styles.senderFilterChip,
+                          {
+                            backgroundColor: selected
+                              ? colors.primary
+                              : colors.secondary,
+                            borderColor: selected
+                              ? colors.primary
+                              : colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.senderFilterLabel,
+                            {
+                              color: selected
+                                ? colors.primaryForeground
+                                : colors.mutedForeground,
+                            },
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: reviewTodayOnly }}
+                    onPress={() => setReviewTodayOnly((on) => !on)}
+                    style={[
+                      styles.senderFilterChip,
+                      {
+                        backgroundColor: reviewTodayOnly
+                          ? colors.primary
+                          : colors.secondary,
+                        borderColor: reviewTodayOnly
+                          ? colors.primary
+                          : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.senderFilterLabel,
+                        {
+                          color: reviewTodayOnly
+                            ? colors.primaryForeground
+                            : colors.mutedForeground,
+                        },
+                      ]}
+                    >
+                      وصل اليوم
+                    </Text>
+                  </Pressable>
+                </View>
                 <ActionButton
                   label="إضافة رسائل للمراجعة"
                   icon="message-circle"
@@ -2229,65 +3114,6 @@ function ProductCatalogContent({
                 />
               </Panel>
             ) : null}
-            {selectedSuggestionIds.size > 0 ? (
-              <View
-                style={[
-                  styles.bulkBar,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.helper, { color: colors.foreground }]}>
-                  المحدد: {formatArabicNumber(selectedSuggestionIds.size)}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={bulkDismissPending}
-                  onPress={() =>
-                    void dismissManyExtractions([...selectedSuggestionIds])
-                  }
-                  style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                >
-                  <Text style={[styles.link, { color: colors.destructive }]}>
-                    {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
-                  </Text>
-                </Pressable>
-                {selectedReprocessableIds.length > 0 ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={
-                      batchReprocessPending || reprocessExtraction.isPending
-                    }
-                    onPress={() =>
-                      void reprocessManyExtractions([...selectedSuggestionIds])
-                    }
-                    style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                  >
-                    <Text style={[styles.link, { color: colors.primary }]}>
-                      {batchReprocessPending
-                        ? "جارٍ إرسال طلبات التحليل…"
-                        : `إعادة تحليل المحدد (${formatArabicNumber(selectedReprocessableIds.length)})`}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    setSelectedSuggestionIds(new Set());
-                    setReviewSelectionMode(false);
-                  }}
-                  style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                >
-                  <Text
-                    style={[styles.link, { color: colors.mutedForeground }]}
-                  >
-                    إلغاء التحديد
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
             {extractions.isRefetchError && extractions.data !== undefined ? (
               <ProductRefreshNotice
                 fetching={extractions.isFetching}
@@ -2318,40 +3144,38 @@ function ProductCatalogContent({
                 />
               </View>
             ) : extractions.isPending ? (
+              /*
+               * The shape of what is coming, not three anonymous bars: a
+               * thumbnail, a name, a price, a footer. A merchant waiting two
+               * seconds should recognise the card they are about to get.
+               */
               <View
                 accessibilityRole="progressbar"
-                style={styles.reviewSkeleton}
+                accessibilityLabel="جارٍ تحميل الاقتراحات"
+                style={styles.section}
               >
-                <Skeleton width="100%" height={18} />
-                <Skeleton width="72%" height={16} />
-                <Skeleton width="90%" height={56} />
-              </View>
-            ) : extractionSuggestions.length ? (
-              <>
-                {extractionSuggestions.map((suggestion) => {
-                  const expanded = expandedReviewId === suggestion.id;
-                  return expanded ? (
-                    <View key={suggestion.id}>
-                      {renderExtractionCard(suggestion, true, () =>
-                        setExpandedReviewId(null),
-                      )}
+                {[0, 1].map((index) => (
+                  <Panel key={index} style={styles.reviewCardSkeleton}>
+                    <View style={styles.reviewSkeletonRow}>
+                      <Skeleton width={56} height={56} radius={12} />
+                      <View style={styles.reviewSkeletonCopy}>
+                        <Skeleton width="85%" height={18} />
+                        <Skeleton width="60%" height={13} />
+                      </View>
                     </View>
-                  ) : (
-                    <ProductReviewSummaryCard
-                      key={suggestion.id}
-                      suggestion={suggestion}
-                      expanded={false}
-                      selected={selectedSuggestionIds.has(suggestion.id)}
-                      showStatus={extractionFilter !== "pending"}
-                      onToggleSelected={
-                        reviewSelectionMode
-                          ? () => toggleReviewSelection(suggestion.id)
-                          : undefined
-                      }
-                      onToggleDetails={() => setExpandedReviewId(suggestion.id)}
-                    />
-                  );
-                })}
+                    <Skeleton width="40%" height={16} />
+                    <Skeleton width="100%" height={36} radius={12} />
+                  </Panel>
+                ))}
+              </View>
+            ) : null}
+              </View>
+            </>
+          }
+          ListFooterComponent={
+            <View style={styles.section}>
+              {reviewListLoading ? null : reviewVisibleSuggestions.length ? (
+              <>
                 {extractions.isFetchNextPageError ? (
                   <Text
                     accessibilityRole="alert"
@@ -2405,10 +3229,80 @@ function ProductCatalogContent({
                   onPress={() => setSenderRoleFilter("all")}
                 />
               </View>
-            ) : extractionFilter === "updates" ? null : (
+            ) : extractionSuggestions.length > 0 ? (
+              <Panel style={styles.section}>
+                <Text style={[styles.helper, { color: colors.foreground }]}>
+                  لا شيء في الصفحات المحمّلة يطابق البحث أو «وصل اليوم».
+                </Text>
+                <ActionButton
+                  label="مسح البحث والفلاتر"
+                  icon="x"
+                  secondary
+                  compact
+                  onPress={() => {
+                    setReviewSearch("");
+                    setReviewTodayOnly(false);
+                  }}
+                />
+              </Panel>
+            ) : extractionFilter === "updates" ? (
+              /*
+               * A decided-on tab that renders nothing reads as a broken screen.
+               * The line above says what the tab is for; this one says there is
+               * nothing to act on right now.
+               */
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                {extractionFilterDefinition.emptyMessage}
+                لا توجد تحديثات مقترحة على منتجاتك الآن. ستظهر هنا عندما تقرأ
+                رسالة جديدة بيانات تخالف منتجًا معتمدًا.
               </Text>
+            ) : (
+              /*
+               * An empty queue is the first thing a new merchant sees, and it
+               * used to be one grey sentence. The screen already owns both ways
+               * to fill it (the sources screen and the connected-account scan),
+               * so the empty state offers them instead of describing itself.
+               */
+              <Panel style={styles.section}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                  }}
+                >
+                  <Icon
+                    name="message-circle"
+                    size={20}
+                    color={colors.mutedForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.helper,
+                      { color: colors.foreground, flex: 1 },
+                    ]}
+                  >
+                    {extractionFilterDefinition.emptyMessage}
+                  </Text>
+                </View>
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  {extractionFilter === "pending"
+                    ? "اختر رسائل من مجموعة واتساب ليقرأها الاستخراج ويضعها هنا، أو افحص منشورات حساب متصل."
+                    : "ستظهر الاقتراحات هنا بعد أن يقرأ الاستخراج رسالة جديدة."}
+                </Text>
+                <ActionButton
+                  label="إضافة رسائل للمراجعة"
+                  icon="message-circle"
+                  onPress={() => router.push("/(tabs)/more/sources")}
+                />
+                {extractionFilter === "pending" ? (
+                  <ActionButton
+                    label="افحص محتوى حساب متصل"
+                    icon="search"
+                    secondary
+                    onPress={() => setScanPanelOpen(true)}
+                  />
+                ) : null}
+              </Panel>
             )}
             {extractionFilter === "pending" &&
             extractionSuggestions.length > 0 ? (
@@ -2458,15 +3352,15 @@ function ProductCatalogContent({
               }}
               onError={setError}
             />
-          </View>
-        ) : null}
-
-        <ProductCandidatePostsPanel
-          visible={activeTab === "extractions"}
-          userId={userId}
-          importing={importPost.isPending}
-          pendingPostId={importPost.variables ?? null}
-          onImport={(postId) => importPost.mutate(postId)}
+              <ProductCandidatePostsPanel
+                visible={activeTab === "extractions"}
+                userId={userId}
+                importing={importPost.isPending}
+                pendingPostId={importPost.variables ?? null}
+                onImport={(postId) => importPost.mutate(postId)}
+              />
+            </View>
+          }
         />
       </Page>
       ) : (
@@ -2495,268 +3389,31 @@ function ProductCatalogContent({
           <View style={styles.section}>
             {pageHeader}
             <Panel style={styles.catalogToolbar}>
-              <View
-                style={[
-                  styles.productSearchRow,
-                  {
-                    backgroundColor: colors.background,
-                    borderColor: colors.controlBorder,
-                  },
-                ]}
-              >
-                <Icon name="search" size={18} color={colors.mutedForeground} />
-                <CairoTextInput
-                  accessibilityLabel="البحث في المنتجات"
-                  value={productSearch}
-                  onChangeText={setProductSearch}
-                  placeholder="ابحث بالاسم أو الرمز أو الوصف"
-                  placeholderTextColor={colors.mutedForeground}
-                  style={[
-                    styles.productSearchInput,
-                    { color: colors.foreground },
-                  ]}
-                  returnKeyType="search"
-                />
-                {productSearch ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="مسح البحث"
-                    onPress={() => setProductSearch("")}
-                    hitSlop={8}
-                  >
-                    <Icon name="x" size={17} color={colors.mutedForeground} />
-                  </Pressable>
-                ) : null}
-              </View>
-              <View style={styles.catalogActions}>
-                {mayWriteProducts ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إضافة منتج"
-                    testID="product-add"
-                    onPress={openManualProductCreate}
-                    style={({ pressed }) => [
-                      styles.addButton,
-                      {
-                        backgroundColor: colors.primary,
-                        opacity: pressed ? 0.84 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name="plus"
-                      size={16}
-                      color={colors.primaryForeground}
-                    />
-                    <Text
-                      style={[
-                        styles.addButtonText,
-                        { color: colors.primaryForeground },
-                      ]}
-                    >
-                      إضافة منتج
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {activeTab === "all" || activeTab === "active" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      productSelectionMode
-                        ? "إخفاء أدوات التحديد"
-                        : selectedProductIds.size > 0
-                          ? "متابعة تحديد المنتجات"
-                          : "تحديد منتجات للنشر"
-                    }
-                    accessibilityState={{ selected: productSelectionMode }}
-                    onPress={() => {
-                      setProductSelectionMode((mode) => !mode);
-                      setError("");
-                    }}
-                    style={({ pressed }) => [
-                      styles.catalogSecondaryAction,
-                      {
-                        backgroundColor: productSelectionMode
-                          ? colors.accent
-                          : colors.background,
-                        borderColor: productSelectionMode
-                          ? colors.primary
-                          : colors.border,
-                        opacity: pressed ? 0.78 : 1,
-                      },
-                    ]}
-                  >
-                    {/* Selection mode fills this chip with `accent`, so the
-                        label uses the token that clears AA on it. */}
-                    <Icon
-                      name={productSelectionMode ? "x" : "check-circle"}
-                      size={15}
-                      color={
-                        productSelectionMode
-                          ? colors.accentForeground
-                          : colors.primary
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.catalogSecondaryActionText,
-                        {
-                          color: productSelectionMode
-                            ? colors.accentForeground
-                            : colors.primary,
-                        },
-                      ]}
-                    >
-                      {productSelectionMode
-                        ? "إخفاء التحديد"
-                        : selectedProductIds.size > 0
-                          ? "متابعة التحديد"
-                          : "تحديد للنشر"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    reviewBadge.isError
-                      ? "مراجعة المنتجات، تعذر تحديث العدد"
-                      : badgeCount !== null && badgeCount > 0
-                        ? `مراجعة المنتجات، ${formatArabicNumber(badgeCount)} بانتظار القرار`
-                        : reviewBadge.isPending
-                          ? "مراجعة المنتجات، جارٍ التحقق من العدد"
-                          : "مراجعة المنتجات"
-                  }
-                  onPress={() => router.push("/product-review")}
-                  style={({ pressed }) => [
-                    styles.catalogSecondaryAction,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                      opacity: pressed ? 0.78 : 1,
-                    },
-                  ]}
-                >
-                  <Icon name="check-circle" size={15} color={colors.primary} />
-                  <Text
-                    style={[
-                      styles.catalogSecondaryActionText,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    مراجعة المنتجات
-                  </Text>
-                  {reviewBadge.isError ? (
-                    <Icon
-                      name="alert-circle"
-                      size={14}
-                      color={colors.warning}
-                    />
-                  ) : badgeCount !== null && badgeCount > 0 ? (
-                    <View
-                      style={{
-                        backgroundColor: colors.secondary,
-                        minWidth: 22,
-                        minHeight: 22,
-                        borderRadius: 11,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        paddingHorizontal: 5,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: colors.foreground,
-                          fontWeight: "800",
-                          fontSize: 12,
-                        }}
-                      >
-                        {formatArabicNumber(badgeCount)}
-                      </Text>
-                    </View>
-                  ) : reviewBadge.isPending && scopeReady ? (
-                    <Text style={{ color: colors.mutedForeground }}>…</Text>
-                  ) : null}
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="المزيد من خيارات الكتالوج"
-                  accessibilityState={{ expanded: catalogToolsOpen }}
-                  onPress={() => setCatalogToolsOpen((open) => !open)}
-                  style={({ pressed }) => [
-                    styles.catalogSecondaryAction,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                      opacity: pressed ? 0.78 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.catalogSecondaryActionText,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    المزيد
-                  </Text>
-                  <Icon
-                    name={catalogToolsOpen ? "chevron-up" : "chevron-down"}
-                    size={15}
-                    color={colors.mutedForeground}
-                  />
-                </Pressable>
-              </View>
-              {catalogToolsOpen ? (
-                <View style={styles.catalogToolsMenu}>
-                  <ActionButton
-                    label="استيراد المنتجات من ملف CSV"
-                    icon="file-text"
-                    secondary
-                    compact
-                    onPress={() => {
-                      setCatalogToolsOpen(false);
-                      setCsvImportVisible(true);
-                    }}
-                  />
-                  {visibleProducts.length > 0 ? (
-                    <ActionButton
-                      label={`تصدير الكتالوج CSV (${formatArabicNumber(visibleProducts.length)})`}
-                      icon="download"
-                      secondary
-                      compact
-                      onPress={() => {
-                        setCatalogToolsOpen(false);
-                        const csv = buildProductsCsv(visibleProducts);
-                        const stamp = new Date().toISOString().slice(0, 10);
-                        void deliverCsvExport(
-                          `menaflow-products-${stamp}.csv`,
-                          csv,
-                          "تصدير كتالوج المنتجات",
-                        )
-                          .then((outcome) => {
-                            if (outcome === "downloaded") {
-                              showAppNotice({
-                                title: "تم تصدير الكتالوج",
-                                message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(visibleProducts.length)} منتج.`,
-                                tone: "success",
-                              });
-                            }
-                          })
-                          .catch((exportError) => {
-                            showAppNotice({
-                              title: "تعذر التصدير",
-                              message: formatUserErrorMessage(
-                                exportError,
-                                "تعذّر تصدير ملف المنتجات حاليًا.",
-                              ),
-                              tone: "error",
-                            });
-                          });
-                      }}
-                    />
-                  ) : null}
-                </View>
-              ) : null}
+            <ProductCatalogToolbar
+              productSearch={productSearch}
+              onProductSearchChange={setProductSearch}
+              activeTab={activeTab}
+              mayWriteProducts={mayWriteProducts}
+              onAddProduct={openManualProductCreate}
+              selectionMode={productSelectionMode}
+              onToggleSelectionMode={() => {
+                setProductSelectionMode((mode) => !mode);
+                setError("");
+              }}
+              selectedCount={selectedProductIds.size}
+              reviewFailed={reviewBadge.isError}
+              reviewPending={reviewBadge.isPending}
+              reviewCount={badgeCount}
+              scopeReady={scopeReady}
+              onOpenReview={() => router.push("/product-review")}
+              toolsOpen={catalogToolsOpen}
+              onToggleTools={() => setCatalogToolsOpen((open) => !open)}
+              onImportCsv={() => {
+                setCatalogToolsOpen(false);
+                setCsvImportVisible(true);
+              }}
+              products={visibleProducts}
+            />
               <CatalogTabs
                 activeTab={activeTab}
                 counts={tabCounts}
