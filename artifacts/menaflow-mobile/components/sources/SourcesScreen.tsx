@@ -3126,6 +3126,7 @@ function SourcesContent({
               <ActionButton
                 label="فصل الحساب المحفوظ"
                 secondary
+                tone="destructive"
                 icon="log-out"
                 onPress={disconnectWhatsApp}
               />

@@ -150,6 +150,36 @@ test("the accent surface has exactly one legible link colour", () => {
   );
 });
 
+test("a pressable chip outlines itself in controlBorder", () => {
+  /*
+   * The channels hub drew its four action chips with `borderColor: colors.border`
+   * — 1.24:1 against the card, the same hairline that separates two surfaces.
+   * The fix is per call site (the colour sits beside the style so states can
+   * override it), so the guard counts the two: every secondaryButton usage has
+   * to name controlBorder.
+   */
+  const source = readFileSync(
+    new URL("../components/sources/ChannelsHubScreen.tsx", import.meta.url),
+    "utf8",
+  );
+  /*
+   * Each usage is `styles.secondaryButton,` followed by an object that names the
+   * border. Matching the pair (not two separate counts) keeps an unrelated
+   * controlBorder elsewhere in the file from passing the check by accident.
+   */
+  const usages = [
+    ...source.matchAll(/styles\.secondaryButton,\s*\{([^}]*)\}/g),
+  ];
+  assert.ok(usages.length > 0, "no secondaryButton left in the channels hub");
+  for (const [, body] of usages) {
+    assert.match(
+      body,
+      /borderColor: colors\.controlBorder/,
+      `a secondaryButton is outlined with something other than controlBorder: ${body.trim()}`,
+    );
+  }
+});
+
 test("a chip outline is not the card hairline", () => {
   /*
    * The chip row shipped with `border` once: 1.24:1 against the page, which is
