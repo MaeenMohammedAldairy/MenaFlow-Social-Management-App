@@ -1804,30 +1804,43 @@ export function ProductExtractionCard({
               disabled={actionPending}
               onPress={() => onQuickApprove(answerPayload())}
             />
-            {hasSizes ? (
-              <ActionButton
-                label={`حفظ كل الأحجام (${formatArabicNumber(variants.length)}) كمسودات`}
-                icon="check"
-                secondary
-                compact
-                disabled={actionPending || approval.unanswered}
-                onPress={() =>
-                  onQuickApprove(
-                    answerPayload({
-                      variants: variants.map((variant) => variant.label),
-                    }),
-                  )
-                }
-              />
-            ) : null}
-            <ActionButton
-              label="فتح المحرّر"
-              icon="edit-3"
-              secondary
-              compact
-              disabled={actionPending}
-              onPress={() => onCreateDraft(answerPayload())}
-            />
+            {/*
+              * Two secondary actions side by side, not two more full-width bars:
+              * the primary above is the answer, these are the two ways to leave
+              * without giving it. Measured at 13px, «حفظ كل الأحجام (٣)» is
+              * 118pt of a 129pt slot — it keeps the count and drops «كمسودات»,
+              * which the primary button already says.
+              */}
+            <View style={styles.secondaryActionsRow}>
+              {hasSizes ? (
+                <View style={styles.secondaryActionSlot}>
+                  <ActionButton
+                    label={`حفظ كل الأحجام (${formatArabicNumber(variants.length)})`}
+                    icon="check"
+                    secondary
+                    compact
+                    disabled={actionPending || approval.unanswered}
+                    onPress={() =>
+                      onQuickApprove(
+                        answerPayload({
+                          variants: variants.map((variant) => variant.label),
+                        }),
+                      )
+                    }
+                  />
+                </View>
+              ) : null}
+              <View style={styles.secondaryActionSlot}>
+                <ActionButton
+                  label="فتح المحرّر"
+                  icon="edit-3"
+                  secondary
+                  compact
+                  disabled={actionPending}
+                  onPress={() => onCreateDraft(answerPayload())}
+                />
+              </View>
+            </View>
           </View>
         ) : (
           <ActionButton
@@ -1889,6 +1902,7 @@ export function ProductExtractionCard({
               icon="x"
               secondary
               compact
+              tone="destructive"
               disabled={actionPending}
               onPress={onDismiss}
             />

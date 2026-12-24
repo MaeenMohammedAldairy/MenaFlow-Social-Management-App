@@ -30,6 +30,14 @@ export const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 11,
   },
+  /*
+   * The sticky selection bar is where a thumb lands without aiming; its actions
+   * were 20pt of text in an 11pt-padded row.
+   */
+  bulkBarAction: {
+    minHeight: 44,
+    justifyContent: "center",
+  },
   bulkApproveBar: {
     flexDirection: "row",
     flexWrap: "wrap",

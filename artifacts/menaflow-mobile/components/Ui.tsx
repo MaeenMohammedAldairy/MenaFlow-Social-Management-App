@@ -713,6 +713,7 @@ export function ActionButton({
   disabled = false,
   busy = false,
   compact = false,
+  tone = "default",
   style,
 }: {
   label: string;
@@ -722,23 +723,38 @@ export function ActionButton({
   disabled?: boolean;
   busy?: boolean;
   compact?: boolean;
+  /**
+   * «استبعاد» is a secondary button that deletes work. Sitting beside «فتح
+   * المحرّر» in the same outline, it read as one more way to continue; the
+   * destructive tone is the difference between leaving and undoing.
+   */
+  tone?: "default" | "destructive";
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
+  const destructive = tone === "destructive" && !disabled;
   const backgroundColor = disabled
     ? colors.disabled
     : secondary
       ? colors.card
-      : colors.primary;
+      : destructive
+        ? colors.destructive
+        : colors.primary;
   const borderColor = disabled
     ? colors.border
     : secondary
-      ? colors.controlBorder
-      : colors.primary;
+      ? destructive
+        ? colors.destructive
+        : colors.controlBorder
+      : destructive
+        ? colors.destructive
+        : colors.primary;
   const foregroundColor = disabled
     ? colors.disabledForeground
     : secondary
-      ? colors.primary
+      ? destructive
+        ? colors.destructive
+        : colors.primary
       : colors.primaryForeground;
   return (
     <Pressable

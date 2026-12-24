@@ -2253,7 +2253,10 @@ function ProductCatalogContent({
           accessibilityLabel={`استبعاد ${formatArabicNumber(selectedSuggestionIds.size)} اقتراحًا محددًا`}
           disabled={bulkDismissPending}
           onPress={() => confirmBulkDismiss([...selectedSuggestionIds])}
-          style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+          style={({ pressed }) => [
+            styles.bulkBarAction,
+            { opacity: pressed ? 0.7 : 1 },
+          ]}
         >
           <Text style={[styles.link, { color: colors.destructive }]}>
             {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
@@ -2264,7 +2267,10 @@ function ProductCatalogContent({
             accessibilityRole="button"
             disabled={batchReprocessPending || reprocessExtraction.isPending}
             onPress={() => void reprocessManyExtractions([...selectedSuggestionIds])}
-            style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+            style={({ pressed }) => [
+              styles.bulkBarAction,
+              { opacity: pressed ? 0.7 : 1 },
+            ]}
           >
             <Text style={[styles.link, { color: colors.primary }]}>
               {batchReprocessPending
@@ -2279,7 +2285,10 @@ function ProductCatalogContent({
             setSelectedSuggestionIds(new Set());
             setReviewSelectionMode(false);
           }}
-          style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+          style={({ pressed }) => [
+            styles.bulkBarAction,
+            { opacity: pressed ? 0.7 : 1 },
+          ]}
         >
           <Text style={[styles.link, { color: colors.mutedForeground }]}>
             إلغاء التحديد
