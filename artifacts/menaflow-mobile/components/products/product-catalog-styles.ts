@@ -144,7 +144,11 @@ export const styles = StyleSheet.create({
    */
   reviewListContent: { gap: 10, paddingBottom: 24 },
   /* The one-word verdict on a collapsed review card, under its meta line. */
-  reviewReadinessPill: { alignSelf: "flex-start", marginTop: 2 },
+  reviewReadinessPill: {
+    alignSelf: "flex-start",
+    flexShrink: 0,
+    marginTop: 6,
+  },
   /*
    * «السابق · ٤٧ من ٥٠ · التالي» in the page's sticky footer.
    *

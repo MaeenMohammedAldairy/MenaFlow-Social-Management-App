@@ -2072,7 +2072,7 @@ function ProductCatalogContent({
    * because that one carries a destructive action.
    */
   const reviewProgressFooter =
-    expandedReviewIndex >= 0 ? (
+    expandedReviewIndex >= 0 && reviewVisibleSuggestions.length > 1 ? (
       <View style={styles.reviewProgressBar}>
         <Pressable
           accessibilityRole="button"
