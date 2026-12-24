@@ -157,6 +157,15 @@ import {
   senderRoleLabels,
 } from "@/components/products/product-catalog-helpers";
 
+/**
+ * How many review rows one bulk action may carry.
+ *
+ * The catalog caps selection at `MAX_SELECTED_PRODUCTS` for the same reason: the
+ * bulk path fires one request per row (dismiss, reprocess), so a selection that
+ * runs to the hundreds is a burst, not a feature.
+ */
+const REVIEW_SELECTION_LIMIT = 25;
+
 export default function ProductCatalogScreen({
   reviewScreen = false,
 }: {
@@ -1985,6 +1994,30 @@ function ProductCatalogContent({
       viewPosition: 0,
     });
   };
+  const allVisibleReviewSelected =
+    reviewVisibleSuggestions.length > 0 &&
+    reviewVisibleSuggestions.every((item) =>
+      selectedSuggestionIds.has(item.id),
+    );
+  /**
+   * Dismissing a whole page of «ليست منتجًا» rows one checkbox at a time is the
+   * kind of chore that leaves a queue unread; this selects what is on screen,
+   * and only what is on screen.
+   */
+  const toggleVisibleReviewSelection = () => {
+    const { selected, limitReached } = toggleVisibleIds(
+      selectedSuggestionIds,
+      reviewVisibleSuggestions.map((item) => item.id),
+      allVisibleReviewSelected,
+      REVIEW_SELECTION_LIMIT,
+    );
+    setSelectedSuggestionIds(selected);
+    setError(
+      limitReached
+        ? `يمكن تحديد ${formatArabicNumber(REVIEW_SELECTION_LIMIT)} اقتراحًا في المرة الواحدة.`
+        : "",
+    );
+  };
   const reviewListLoading =
     extractions.isPending ||
     (extractions.isError && extractions.data === undefined);
@@ -2500,6 +2533,24 @@ function ProductCatalogContent({
                     size={16}
                     color={colors.primary}
                   />
+                </Pressable>
+              ) : null}
+              {reviewSelectionMode && reviewVisibleSuggestions.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    allVisibleReviewSelected
+                      ? "إلغاء تحديد الاقتراحات الظاهرة"
+                      : "تحديد الاقتراحات الظاهرة"
+                  }
+                  style={styles.disclosureAction}
+                  onPress={toggleVisibleReviewSelection}
+                >
+                  <Text style={[styles.link, { color: colors.primary }]}>
+                    {allVisibleReviewSelected
+                      ? "إلغاء تحديد الظاهر"
+                      : `تحديد الظاهر (${formatArabicNumber(reviewVisibleSuggestions.length)})`}
+                  </Text>
                 </Pressable>
               ) : null}
             </View>

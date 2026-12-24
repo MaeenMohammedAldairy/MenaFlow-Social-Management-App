@@ -477,7 +477,11 @@ test("source-linked results stay in a separate section with explicit review", ()
     mobileScreen,
     /data=\{reviewListData\}/,
   );
-  assert.doesNotMatch(mobileScreen, /reviewVisibleSuggestions\.map\(/);
+  // Cards are rows now; only id lists are still mapped.
+  assert.doesNotMatch(
+    mobileScreen,
+    /reviewVisibleSuggestions\.map\(\(suggestion\)/,
+  );
   assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
   assert.doesNotMatch(
     mobileScreen,
@@ -715,4 +719,19 @@ test("a collapsed card states its own next step, and an open one can be walked p
   assert.match(mobileScreen, /scrollToIndex\(\{/);
   // Variable row heights: an optimistic jump must be allowed to miss.
   assert.match(mobileScreen, /onScrollToIndexFailed=\{\(\) => undefined\}/);
+});
+
+test("a whole page can be selected for one bulk action, within a cap", () => {
+  /*
+   * Selecting 25 «ليست منتجًا» rows one checkbox at a time is why a queue stays
+   * unread. The cap is real: the bulk path sends one request per row.
+   */
+  assert.match(mobileScreen, /const REVIEW_SELECTION_LIMIT = 25;/);
+  assert.match(mobileScreen, /const toggleVisibleReviewSelection = \(\) => \{/);
+  assert.match(
+    mobileScreen,
+    /reviewVisibleSuggestions\.map\(\(item\) => item\.id\),\s*allVisibleReviewSelected,\s*REVIEW_SELECTION_LIMIT,/,
+  );
+  assert.match(mobileScreen, /إلغاء تحديد الظاهر/);
+  assert.match(mobileScreen, /تحديد الظاهر \(/);
 });
