@@ -2580,7 +2580,14 @@ function ProductCatalogContent({
                   />
                 </Pressable>
               ) : null}
-              {reviewSelectionMode && reviewVisibleSuggestions.length > 0 ? (
+              {/*
+                * Belt and braces: selection mode is only offered to writers, and
+                * this control is the fastest way to select a page for a
+                * destructive action — it must not outlive that permission.
+                */}
+              {mayWriteProducts &&
+              reviewSelectionMode &&
+              reviewVisibleSuggestions.length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={
