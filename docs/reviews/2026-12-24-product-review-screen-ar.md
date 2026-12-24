@@ -264,7 +264,7 @@
 
 **٤. حقول الإدخال بلا اسم أو تلميح — سليمة (٠).**
 
-**٥. محاذاة يسارية في تطبيق عربي — ٣ تصريحات ميتة صُحِّحت.** وجدت `textAlign: "left"` في `WhatssAppMessageFilters.value` و`content-styles.detailsMetaValue` و`MetaInboxItemCard.replyCharacterCount`. القيمة لم تكن تُعرض يسارًا فعلًا لأن `CairoText` يعيد كتابتها إلى `right`، أي أن الشيفرة كانت **تكذب على قارئها** لا على المستخدم. صارت `right`. الحالتان الباقيتان (`ltrInput` في `AuthFrame` و`detailsText` في `ErrorFallback`) تحملان `writingDirection: "ltr"` عن قصد: محتوى لاتيني.
+**٥. محاذاة يسارية في تطبيق عربي — ٣ تصريحات ميتة صُحِّحت.** وجدت `textAlign: "left"` في `WhatsAppMessageFilters.value` و`content-styles.detailsMetaValue` و`MetaInboxItemCard.replyCharacterCount`. القيمة لم تكن تُعرض يسارًا فعلًا لأن `CairoText` يعيد كتابتها إلى `right`، أي أن الشيفرة كانت **تكذب على قارئها** لا على المستخدم. صارت `right`. الحالتان الباقيتان (`ltrInput` في `AuthFrame` و`detailsText` في `ErrorFallback`) تحملان `writingDirection: "ltr"` عن قصد: محتوى لاتيني.
 
 **حارس جديد:** `lib/rtl-text.test.mjs` — كل `textAlign: "left"` يجب أن يكون داخل كتلة `writingDirection: "ltr"`. **وقد كشف الحارس نفسه عيبًا في الحارس:** سقط أول تشغيل على *تعليق* يقتبس `textAlign:"left"` شارحًا حذفه في جولة سابقة، فصار يجرّد التعليقات قبل الفحص مع الحفاظ على أرقام الأسطر. طبّقت التجريد نفسه على حارس أسماء الأزرار: تعليق يذكر `accessibilityLabel` كان سيعفو عن زرّ حقيقي.
 
