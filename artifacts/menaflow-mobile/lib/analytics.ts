@@ -19,6 +19,16 @@ export const POSTHOG_DEFAULT_HOST = "https://us.i.posthog.com";
 /** Stable event names. Dashboards/funnels must use these, not ad-hoc strings. */
 export const MenaFlowEvent = {
   SCREEN_VIEW: "screen_view",
+  /*
+   * The review queue is where the product's promise is kept or broken: a card
+   * opened and answered is a draft saved, and a card opened and abandoned is the
+   * number this whole screen should be judged by. Screen views alone could never
+   * report either.
+   */
+  REVIEW_CARD_OPENED: "review_card_opened",
+  REVIEW_APPROVED: "review_approved",
+  REVIEW_DISMISSED: "review_dismissed",
+  REVIEW_EDITOR_OPENED: "review_editor_opened",
 } as const;
 
 export type MenaFlowEventName =
@@ -130,6 +140,20 @@ export type CapturePayload = {
 };
 
 /** Builds the JSON body for `POST {host}/capture/`. Never throws. */
+function baseProperties(input: {
+  screen: string;
+  platform: string;
+}): Record<string, string | number | boolean> {
+  return {
+    screen: sanitizeScreenName(input.screen),
+    platform: ["ios", "android", "web"].includes(input.platform)
+      ? input.platform
+      : "other",
+    $lib: "menaflow-http",
+    $geoip_disable: true,
+  };
+}
+
 export function buildCapturePayload(input: {
   config: PostHogConfig;
   event: string;
@@ -144,13 +168,53 @@ export function buildCapturePayload(input: {
     api_key: input.config.key,
     event,
     distinct_id: distinctId,
-    properties: {
-      screen: sanitizeScreenName(input.screen),
-      platform: ["ios", "android", "web"].includes(input.platform)
-        ? input.platform
-        : "other",
-      $lib: "menaflow-http",
-      $geoip_disable: true,
-    },
+    properties: baseProperties(input),
   };
+}
+
+/** The tabs a review event may name. Anything else is dropped, not sent. */
+const REVIEW_TABS = new Set([
+  "pending",
+  "processed",
+  "updates",
+  "not_product",
+  "dismissed",
+]);
+
+/** Why the editor was opened from a card. */
+const REVIEW_EDITOR_REASONS = new Set(["blocked", "manual", "existing_draft"]);
+
+/**
+ * A review action, with a closed set of properties.
+ *
+ * The card's own text never travels: a product name, a price or a source
+ * message is the merchant's data, and an analytics pipeline is not the place it
+ * lives. Only the tab, the reason and a bounded count are sent.
+ */
+export function buildReviewCapturePayload(input: {
+  config: PostHogConfig;
+  event: string;
+  distinctId: string | null | undefined;
+  screen: string;
+  platform: string;
+  tab?: string | null;
+  reason?: string | null;
+  count?: number | null;
+}): CapturePayload | null {
+  const base = buildCapturePayload(input);
+  if (!base) return null;
+  const properties = base.properties;
+  if (input.tab && REVIEW_TABS.has(input.tab)) properties.tab = input.tab;
+  if (input.reason && REVIEW_EDITOR_REASONS.has(input.reason)) {
+    properties.reason = input.reason;
+  }
+  if (
+    typeof input.count === "number" &&
+    Number.isInteger(input.count) &&
+    input.count >= 0 &&
+    input.count <= 50
+  ) {
+    properties.count = input.count;
+  }
+  return base;
 }

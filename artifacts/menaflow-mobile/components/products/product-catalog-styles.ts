@@ -138,6 +138,11 @@ export const styles = StyleSheet.create({
   },
   catalogSecondaryActionText: { fontSize: 12, fontWeight: "700" },
   section: { gap: 10 },
+  /*
+   * The review queue is a `FlatList` now: rows are its data, everything above
+   * them is its header and everything that explains an empty list is its footer.
+   */
+  reviewListContent: { gap: 10, paddingBottom: 24 },
   reviewToolsRow: {
     flexDirection: "row",
     flexWrap: "wrap",

@@ -78,6 +78,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { MenaFlowEvent } from "@/lib/analytics";
+import { trackReviewEvent } from "@/lib/analytics-client";
 import { POLL_LIST_MS } from "@/lib/poll-intervals";
 import { comparableOffers, productExtractionReprocessNotice } from "@/lib/product-extraction-card-copy";
 import {
@@ -173,15 +175,6 @@ function AuthenticatedProductCatalog({
     />
   );
 }
-
-/**
- * How many review cards are mounted at once.
- *
- * The review list scrolls with the page, so every loaded row is a live tree.
- * A window keeps the mounted count flat while a merchant pages through a queue
- * that runs to hundreds of rows; «عرض المزيد» reveals the next slice.
- */
-const REVIEW_CARD_WINDOW = 20;
 
 /** Open questions on one row, for «الأكثر أسئلة» sorting. */
 function reviewBlockingCount(item: ProductExtractionSuggestion) {
@@ -372,16 +365,7 @@ function ProductCatalogContent({
     "newest" | "oldest" | "blocking"
   >("newest");
   const [reviewTodayOnly, setReviewTodayOnly] = useState(false);
-  /*
-   * How many cards are mounted at once.
-   *
-   * The list is a ScrollView (the page owns the scroll), so every loaded row is
-   * a live tree: 50 cards, each with its own horizontal photo strip and price
-   * rows. Rendering them in windows keeps the cost flat as the queue grows
-   * without moving the whole screen onto a second scroll container — the full
-   * `FlatList` conversion is a separate change that needs a device run.
-   */
-  const [reviewWindow, setReviewWindow] = useState(REVIEW_CARD_WINDOW);
+
   /*
    * The dismissed tab's own total, kept after the tab is left so its badge stops
    * being blank forever. Nothing else reports it: the server's suggestion counts
@@ -637,11 +621,20 @@ function ProductCatalogContent({
     onSuccess: async (product, { answers, nextId }) => {
       await refresh();
       setError("");
+      const created = answers?.variants?.length ?? 1;
       // Stay in the queue: the answered row is gone, so open what replaced it.
       if (nextId) setExpandedReviewId(nextId);
+      void trackReviewEvent(
+        {
+          event: MenaFlowEvent.REVIEW_APPROVED,
+          screen: "/product-review",
+          tab: extractionFilter,
+          count: Math.min(50, created),
+        },
+        userId,
+      );
       // A draft, said plainly: it is in the catalog, and it is not published
       // and not active until the merchant reviews and activates it.
-      const created = answers?.variants?.length ?? 1;
       showAppNotice({
         title: created > 1 ? "تم حفظ المسودات" : "تم حفظ المسودة",
         message:
@@ -816,15 +809,6 @@ function ProductCatalogContent({
     reviewSort,
     reviewTodayOnly,
   ]);
-  const reviewRenderedSuggestions = reviewVisibleSuggestions.slice(
-    0,
-    reviewWindow,
-  );
-  // A new question starts a new list: the window follows it rather than staying
-  // scrolled past the end of the previous one.
-  useEffect(() => {
-    setReviewWindow(REVIEW_CARD_WINDOW);
-  }, [extractionFilter, senderRoleFilter, missingPriceOnly, deferredReviewSearch, reviewSort, reviewTodayOnly]);
   const offerComparisons = useMemo(() => comparableOffers(extractionSuggestions), [extractionSuggestions]);
   const bulkApprovableSuggestions = useMemo(
     () => bulkApprovableProductSuggestions(extractionSuggestions),
@@ -1039,6 +1023,15 @@ function ProductCatalogContent({
     onSuccess: async (_result, { nextId }) => {
       await refresh();
       if (nextId) setExpandedReviewId(nextId);
+      void trackReviewEvent(
+        {
+          event: MenaFlowEvent.REVIEW_DISMISSED,
+          screen: "/product-review",
+          tab: extractionFilter,
+          count: 1,
+        },
+        userId,
+      );
     },
     onError: (cause) =>
       setError(formatUserErrorMessage(cause, "تعذر استبعاد اقتراح المنتج.")),
@@ -1410,6 +1403,17 @@ function ProductCatalogContent({
         await refresh().catch(() =>
           setError("تمت بعض التغييرات، لكن تعذر تحديث القائمة. اسحب للتحديث."),
         );
+      if (succeeded.length) {
+        void trackReviewEvent(
+          {
+            event: MenaFlowEvent.REVIEW_DISMISSED,
+            screen: "/product-review",
+            tab: extractionFilter,
+            count: Math.min(50, succeeded.length),
+          },
+          userId,
+        );
+      }
       showAppNotice({
         title: failed.length
           ? "اكتمل الاستبعاد جزئيًا"
@@ -1584,10 +1588,30 @@ function ProductCatalogContent({
     focusField: ProductEditField | null = null,
   ) => {
     if (product) {
+      void trackReviewEvent(
+        {
+          event: MenaFlowEvent.REVIEW_EDITOR_OPENED,
+          screen: reviewScreen ? "/product-review" : "/product-catalog",
+          tab: extractionFilter,
+          reason: "existing_draft",
+        },
+        userId,
+      );
       openProductWorkspace(product.id, focusField);
       return;
     }
     if (!requireProductWrite()) return;
+    void trackReviewEvent(
+      {
+        event: MenaFlowEvent.REVIEW_EDITOR_OPENED,
+        screen: reviewScreen ? "/product-review" : "/product-catalog",
+        tab: extractionFilter,
+        // Blocked means the card had a question it could not ask, so this is
+        // the queue telling us where the card still falls short.
+        reason: suggestion.canQuickApprove === false ? "blocked" : "manual",
+      },
+      userId,
+    );
     if (suggestion.sourceMediaPreviewsComplete !== true) {
       setError(
         "تعذّر تجهيز معاينات وسائط المصادر؛ حدّث الصفحة وحاول مجددًا قبل تعديل الاقتراح.",
@@ -1842,6 +1866,66 @@ function ProductCatalogContent({
     );
   };
 
+  /**
+   * One review card, handed to the list instead of built by a `.map`.
+   *
+   * This queue is the one place in the file that can hold hundreds of heavy
+   * rows — photos, price rows, quotes — and it used to mount every loaded card
+   * inside the page's ScrollView. The catalog beside it has always scrolled with
+   * a `FlatList`, so the review list now does too.
+   */
+  const renderReviewRow = (suggestion: ProductExtractionSuggestion) => {
+    const expanded = expandedReviewId === suggestion.id;
+    return expanded ? (
+      <View>
+        {renderExtractionCard(suggestion, true, () =>
+          setExpandedReviewId(null),
+        )}
+      </View>
+    ) : (
+      <ProductReviewSummaryCard
+        suggestion={suggestion}
+        expanded={false}
+        selected={selectedSuggestionIds.has(suggestion.id)}
+        showStatus={extractionFilter !== "pending"}
+        onToggleSelected={
+          reviewSelectionMode
+            ? () => toggleReviewSelection(suggestion.id)
+            : undefined
+        }
+        onToggleDetails={() => {
+          setExpandedReviewId(suggestion.id);
+          /*
+           * The one number the queue should be judged by: cards opened against
+           * drafts created. No product name or price leaves the device.
+           */
+          void trackReviewEvent(
+            {
+              event: MenaFlowEvent.REVIEW_CARD_OPENED,
+              screen: "/product-review",
+              tab: extractionFilter,
+            },
+            userId,
+          );
+        }}
+      />
+    );
+  };
+  const reviewListLoading =
+    extractions.isPending ||
+    (extractions.isError && extractions.data === undefined);
+  const reviewListData: ProductExtractionSuggestion[] = reviewListLoading
+    ? []
+    : reviewVisibleSuggestions;
+  // Cells are memoized by the list, so anything they read besides the item has
+  // to travel through `extraData` — otherwise an expanded card stays collapsed.
+  const reviewListExtraData = [
+    expandedReviewId ?? "",
+    reviewSelectionMode ? "select" : "",
+    [...selectedSuggestionIds].join(","),
+    extractionFilter,
+  ].join("|");
+
   const catalogRefreshControl = (
     <RefreshControl
       refreshing={
@@ -1953,15 +2037,27 @@ function ProductCatalogContent({
   return (
     <View style={styles.screen}>
       {activeTab === "extractions" ? (
-      <Page
-        bottomPadding={selectedProducts.length ? 184 : undefined}
-        refreshControl={catalogRefreshControl}
-        stickyFooter={selectionFooter}
-      >
-        {pageHeader}
+      <Page scroll={false} bottomPadding={0} stickyFooter={selectionFooter}>
+        <FlatList
+          style={{ flex: 1 }}
+          data={reviewListData}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => renderReviewRow(item)}
+          extraData={reviewListExtraData}
+          refreshControl={catalogRefreshControl}
+          contentContainerStyle={styles.reviewListContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          removeClippedSubviews={Platform.OS !== "web"}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          ListHeaderComponent={
+            <>
+              {pageHeader}
 
-        {activeTab === "extractions" ? (
-          <View style={styles.section}>
+              <View style={styles.section}>
             {targetedSourceMessageId ? (
               <Panel style={styles.section}>
                 <Pressable
@@ -2659,56 +2755,14 @@ function ProductCatalogContent({
                 <Skeleton width="72%" height={16} />
                 <Skeleton width="90%" height={56} />
               </View>
-            ) : reviewVisibleSuggestions.length ? (
+            ) : null}
+              </View>
+            </>
+          }
+          ListFooterComponent={
+            <View style={styles.section}>
+              {reviewListLoading ? null : reviewVisibleSuggestions.length ? (
               <>
-                {reviewRenderedSuggestions.map((suggestion) => {
-                  const expanded = expandedReviewId === suggestion.id;
-                  return expanded ? (
-                    <View key={suggestion.id}>
-                      {renderExtractionCard(suggestion, true, () =>
-                        setExpandedReviewId(null),
-                      )}
-                    </View>
-                  ) : (
-                    <ProductReviewSummaryCard
-                      key={suggestion.id}
-                      suggestion={suggestion}
-                      expanded={false}
-                      selected={selectedSuggestionIds.has(suggestion.id)}
-                      showStatus={extractionFilter !== "pending"}
-                      onToggleSelected={
-                        reviewSelectionMode
-                          ? () => toggleReviewSelection(suggestion.id)
-                          : undefined
-                      }
-                      onToggleDetails={() => setExpandedReviewId(suggestion.id)}
-                    />
-                  );
-                })}
-                {reviewVisibleSuggestions.length >
-                reviewRenderedSuggestions.length ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="عرض المزيد من البطاقات المحمّلة"
-                    onPress={() =>
-                      setReviewWindow((count) => count + REVIEW_CARD_WINDOW)
-                    }
-                    style={({ pressed }) => [
-                      styles.loadMore,
-                      {
-                        borderColor: colors.controlBorder,
-                        opacity: pressed ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.link, { color: colors.primary }]}>
-                      {`عرض المزيد (${formatArabicNumber(
-                        reviewVisibleSuggestions.length -
-                          reviewRenderedSuggestions.length,
-                      )})`}
-                    </Text>
-                  </Pressable>
-                ) : null}
                 {extractions.isFetchNextPageError ? (
                   <Text
                     accessibilityRole="alert"
@@ -2875,15 +2929,15 @@ function ProductCatalogContent({
               }}
               onError={setError}
             />
-          </View>
-        ) : null}
-
-        <ProductCandidatePostsPanel
-          visible={activeTab === "extractions"}
-          userId={userId}
-          importing={importPost.isPending}
-          pendingPostId={importPost.variables ?? null}
-          onImport={(postId) => importPost.mutate(postId)}
+              <ProductCandidatePostsPanel
+                visible={activeTab === "extractions"}
+                userId={userId}
+                importing={importPost.isPending}
+                pendingPostId={importPost.variables ?? null}
+                onImport={(postId) => importPost.mutate(postId)}
+              />
+            </View>
+          }
         />
       </Page>
       ) : (

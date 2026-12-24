@@ -459,16 +459,22 @@ test("source-linked results stay in a separate section with explicit review", ()
     /expanded\s*\?\s*renderExtractionCard\(suggestion,\s*false\)\s*:\s*null/,
   );
   /*
-   * The list renders a window of the visible slice, not the raw page: search,
-   * sort and «وصل اليوم» filter what is already loaded (the server has no text
-   * search), and the window keeps the mounted card count flat.
+   * The queue is a virtualized list, not a `.map` inside the page's ScrollView:
+   * search, sort and «وصل اليوم» filter what is already loaded (the server has
+   * no text search), and the list mounts the rows the merchant can see.
    */
   assert.match(mobileScreen, /const reviewVisibleSuggestions = useMemo/);
   assert.match(
     mobileScreen,
-    /reviewRenderedSuggestions\.map\(\(suggestion\) => \{/,
+    /renderItem=\{\(\{ item \}\) => renderReviewRow\(item\)\}/,
   );
-  assert.match(mobileScreen, /reviewVisibleSuggestions\.slice\(/);
+  assert.match(mobileScreen, /ListHeaderComponent=/);
+  assert.match(mobileScreen, /ListFooterComponent=/);
+  assert.match(
+    mobileScreen,
+    /data=\{reviewListData\}/,
+  );
+  assert.doesNotMatch(mobileScreen, /reviewVisibleSuggestions\.map\(/);
   assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
   assert.doesNotMatch(
     mobileScreen,
