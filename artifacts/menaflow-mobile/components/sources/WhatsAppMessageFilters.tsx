@@ -939,7 +939,7 @@ const s = StyleSheet.create({
     paddingVertical: 6,
     gap: 7,
   },
-  value: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: "left" },
+  value: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: "right" },
   preset: {
     width: "48%",
     minHeight: 46,

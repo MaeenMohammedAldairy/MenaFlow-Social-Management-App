@@ -1027,7 +1027,7 @@ export const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     fontWeight: "600",
-    textAlign: "left",
+    textAlign: "right",
   },
   detailsChannelRow: {
     gap: spacing.sm,
