@@ -733,6 +733,12 @@ export function ProductExtractionCard({
     suggestion.classification === "not_product",
   );
   const [factsExpanded, setFactsExpanded] = useState(false);
+  /*
+   * Which price label to show first is a preference for the *next* card, not a
+   * decision on this one. It used to sit, open, inside the price box: two long
+   * sentences of 44pt each, above the very rows the merchant came to choose.
+   */
+  const [pricePreferenceOpen, setPricePreferenceOpen] = useState(false);
   const [originalTextOpen, setOriginalTextOpen] = useState(false);
   // The answers the merchant gives on this card. Nothing is pre-selected: a
   // currency the country guessed is a question, not an answer.
@@ -1570,30 +1576,61 @@ export function ProductExtractionCard({
           <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
             ذُكر أكثر من سعر — اختر السعر المعتمد:
           </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: pricePreferenceOpen }}
+            style={styles.pricePreferenceToggle}
+            onPress={() => setPricePreferenceOpen((open) => !open)}
+          >
+            {/* Text then chevron: every other disclosure in this screen ends
+                with the chevron at the trailing edge, so the eye can find it. */}
+            <Text style={[styles.link, { color: colors.accentForeground }]}>
+              {pricePreferenceOpen ? "إخفاء ترتيب عرض الأسعار" : "ترتيب عرض الأسعار"}
+            </Text>
+            <Icon
+              name={pricePreferenceOpen ? "chevron-up" : "chevron-down"}
+              size={14}
+              color={colors.accentForeground}
+            />
+          </Pressable>
+          {pricePreferenceOpen ? (
+          <View style={styles.pricePreferenceRow}>
           {[...new Set(priceOptions.map(o => o.label))].map(label => {
             // Which labels earn the link is a rule, not a regex in a render.
             if (!label || !isPreferenceWorthyPriceLabel(label)) return null;
             return ([
-              ["المتجر", preferredPriceLabel, onPreferPriceLabel],
-              ["المورّد في المجموعة", supplierPriceLabel, onPreferSupplierPrice],
+              ["في المتجر", preferredPriceLabel, onPreferPriceLabel],
+              ["عند المورّد", supplierPriceLabel, onPreferSupplierPrice],
             ] as const).map(([scope, preference, setPreference]) => {
               if (!setPreference) return null;
               const selected = preference === label;
               return (
                 <Pressable key={`${scope}:${label}`} accessibilityRole="button" accessibilityState={{ selected }}
-                  hitSlop={4} onPress={() => setPreference(selected ? "" : label)}>
-                  <Text style={[styles.link, { color: colors.primary, paddingVertical: 8 }]}>
+                  style={[
+                    styles.pricePreferenceChip,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: selected ? colors.primary : colors.controlBorder,
+                    },
+                  ]}
+                  onPress={() => setPreference(selected ? "" : label)}>
+                  <Text numberOfLines={1} style={[styles.pricePreferenceChipText, { color: colors.accentForeground }]}>
                     {/*
                       * No «مؤقتًا»: the store-level choice is kept on the
                       * device now, and the supplier-level one already travels
                       * with the supplier.
+                      *
+                      * `accentForeground`, not `primary`: these chips sit on
+                      * the accent surface, where primary measures 4.26:1.
                       */}
-                    {selected ? `إلغاء تفضيل «${label}» لهذا ${scope}` : `عرض «${label}» أولًا لهذا ${scope}`}
+                    {selected ? `إلغاء تفضيل «${label}»` : `تفضيل «${label}» ${scope}`}
                   </Text>
                 </Pressable>
               );
             });
           })}
+          </View>
+          ) : null}
           {[...priceOptions].sort((a, b) =>
             (supplierPriceLabel ? Number(b.label === supplierPriceLabel) - Number(a.label === supplierPriceLabel) : 0) ||
             (preferredPriceLabel ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0) ||
@@ -1641,8 +1678,18 @@ export function ProductExtractionCard({
                     </Text>
                   ) : null}
                 </View>
-                <View style={[styles.priceOptionBadge, { backgroundColor: colors.primary }]}>
-                  <Text style={[styles.priceOptionBadgeText, { color: colors.primaryForeground }]}>
+                {/*
+                  * Outlined, not filled: a solid primary pill on every row
+                  * competed with the one filled action that matters —
+                  * «اعتماد» at the bottom of the card.
+                  */}
+                <View
+                  style={[
+                    styles.priceOptionBadge,
+                    { borderColor: colors.primary, backgroundColor: colors.card },
+                  ]}
+                >
+                  <Text style={[styles.priceOptionBadgeText, { color: colors.primary }]}>
                     اختيار
                   </Text>
                 </View>

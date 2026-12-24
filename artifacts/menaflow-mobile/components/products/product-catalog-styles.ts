@@ -749,9 +749,40 @@ export const styles = StyleSheet.create({
     textAlign: "right",
   },
   priceOptionBadge: {
+    borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 5,
+  },
+  /*
+   * Side by side, not stacked: at 44pt of touch each, two preference links used
+   * to spend 88pt of vertical space inside a box whose job is to be answered.
+   */
+  pricePreferenceToggle: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  pricePreferenceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  pricePreferenceChip: {
+    minHeight: 44,
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  pricePreferenceChipText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
   },
   priceOptionBadgeText: {
     fontSize: 12,

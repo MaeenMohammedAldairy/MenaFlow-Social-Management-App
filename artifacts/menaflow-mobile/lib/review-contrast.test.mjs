@@ -81,6 +81,10 @@ const TEXT_PAIRS = [
   ["pill grey", "secondaryForeground", "secondary"],
   ["error line", "destructive", "card"],
   ["search placeholder", "mutedForeground", "card"],
+  /* The accent surface: the price-preference links live here. */
+  ["accent surface link", "accentForeground", "accent"],
+  ["accent surface note", "warning", "accent"],
+  ["price option badge", "primary", "card"],
 ];
 
 /* Outlines are not text: 3:1 is the bar (WCAG 1.4.11). */
@@ -119,6 +123,24 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(failures, [], `below the contrast floor —\n${failures.join("\n")}`);
   });
 }
+
+test("the accent surface has exactly one legible link colour", () => {
+  /*
+   * `primary` on `accent` measures 4.26:1 in light — under the floor, and it
+   * was what the price-preference links used before they were moved to
+   * `accentForeground` (6.13:1). Both numbers are asserted so a future "tidy-up"
+   * back to primary has to delete a failing expectation, not just look fine.
+   */
+  const light = palette("light");
+  assert.ok(
+    ratio(light.accentForeground, light.accent) >= 4.5,
+    "accentForeground must stay readable on accent",
+  );
+  assert.ok(
+    ratio(light.primary, light.accent) < 4.5,
+    "if primary on accent becomes legible, reconsider the token split",
+  );
+});
 
 test("a chip outline is not the card hairline", () => {
   /*
