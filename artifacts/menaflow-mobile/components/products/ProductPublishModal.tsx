@@ -1256,7 +1256,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                   <Pressable
                                     accessibilityRole="link"
                                     accessibilityLabel="فتح المنشور السابق"
-                                    hitSlop={10}
+                                    style={styles.linkTarget}
                                     onPress={() => {
                                       const permalink =
                                         previous.latest?.permalink;
@@ -1352,7 +1352,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                         </Text>
                         <Pressable
                           accessibilityRole="button"
-                          hitSlop={8}
+                          style={styles.linkTarget}
                           disabled={accountsLoading}
                           onPress={onRetryAccounts}
                         >
@@ -1784,8 +1784,13 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   closeButton: {
-    width: 38,
-    height: 38,
+    /*
+     * 44, the size of every other icon button in the app: this one closes a
+     * modal that may hold half-written text, so it should not be the smallest
+     * target on it.
+     */
+    width: 44,
+    height: 44,
     borderRadius: radius.pill,
     alignItems: "center",
     justifyContent: "center",
@@ -1804,10 +1809,17 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   inlineLinkButton: {
+    // 44pt: this link sits inside a progress row the thumb is already touching.
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
     gap: 6,
+  },
+  /** A bare text link that still has to be a 44pt target. */
+  linkTarget: {
+    minHeight: 44,
+    justifyContent: "center",
   },
   productBlock: {
     borderWidth: 1,
@@ -1958,7 +1970,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   toneChip: {
-    minHeight: 34,
+    // 44pt: the tone row is a row of choices, not a row of labels.
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: radius.pill,
     paddingHorizontal: 12,
@@ -2016,7 +2029,8 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   confirmPill: {
-    minHeight: 36,
+    // 44pt, and the destructive one stays red on soft red (4.92:1).
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: radius.sm,
     paddingHorizontal: 12,

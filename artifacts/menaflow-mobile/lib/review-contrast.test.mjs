@@ -85,6 +85,10 @@ const TEXT_PAIRS = [
   ["accent surface link", "accentForeground", "accent"],
   ["accent surface note", "warning", "accent"],
   ["price option badge", "primary", "card"],
+  /* The publish modal: a blocked primary action still has to be readable. */
+  ["disabled action label", "disabledForeground", "disabled"],
+  ["blocker row", "destructive", "destructiveSoft"],
+  ["blocker row (informational)", "mutedForeground", "secondary"],
 ];
 
 /* Outlines are not text: 3:1 is the bar (WCAG 1.4.11). */
