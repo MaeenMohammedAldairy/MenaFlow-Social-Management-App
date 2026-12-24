@@ -22,6 +22,7 @@ const FILES = {
   publish: "components/products/ProductPublishModal.tsx",
   ui: "components/Ui.tsx",
   content: "components/content/content-styles.ts",
+  quality: "components/products/ProductQualityPanel.tsx",
 };
 
 /** Read one `key: { ... }` block out of a file's source. */
@@ -64,6 +65,7 @@ const TALL = [
   ["publish", "aiActionChip"],
   ["publish", "inlineLinkButton"],
   ["content", "expandContentButton"],
+  ["quality", "retryLine"],
 ];
 
 /* Square icon buttons: both dimensions, because a thumb aims at a box. */
