@@ -1944,7 +1944,7 @@ const styles = StyleSheet.create({
     bottom: 4,
     left: 4,
     minWidth: 20,
-    height: 20,
+    minHeight: 20,
     borderRadius: radius.pill,
     paddingHorizontal: 6,
     alignItems: "center",

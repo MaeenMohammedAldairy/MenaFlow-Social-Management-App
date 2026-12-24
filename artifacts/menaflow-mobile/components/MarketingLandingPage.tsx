@@ -1204,8 +1204,8 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   stepBadge: {
-    width: 28,
-    height: 28,
+    minWidth: 28,
+    minHeight: 28,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: palette.greenSoft,

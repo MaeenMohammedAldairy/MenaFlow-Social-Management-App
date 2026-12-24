@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
   },
   catalogTabCount: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",

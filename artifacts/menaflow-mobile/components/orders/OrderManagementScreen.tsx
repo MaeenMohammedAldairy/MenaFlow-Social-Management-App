@@ -2322,7 +2322,7 @@ const styles = StyleSheet.create({
   totalValue: { fontSize: 15, fontWeight: "900" },
   countBadge: {
     minWidth: 27,
-    height: 27,
+    minHeight: 27,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 14,

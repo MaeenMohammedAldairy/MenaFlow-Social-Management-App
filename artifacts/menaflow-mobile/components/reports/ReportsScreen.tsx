@@ -1010,7 +1010,7 @@ const styles = StyleSheet.create({
   channelSub: { fontSize: 13, textAlign: "right" },
   channelCount: {
     minWidth: 36,
-    height: 32,
+    minHeight: 32,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 11,
