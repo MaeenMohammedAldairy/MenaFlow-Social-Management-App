@@ -56,7 +56,7 @@ function ProductQualityPanelContent({ userId }: { userId: string | null }) {
     return (
       <Panel>
         <Text style={[styles.title, { color: colors.foreground }]}>
-          جودة آخر ٧ أيام
+          جودة آخر 7 أيام
         </Text>
         <Text
           accessibilityRole="alert"
@@ -88,7 +88,7 @@ function ProductQualityPanelContent({ userId }: { userId: string | null }) {
   return (
     <Panel>
       <Text style={[styles.title, { color: colors.foreground }]}>
-        جودة آخر ٧ أيام
+        جودة آخر 7 أيام
       </Text>
       <View style={styles.grid}>
         {rows.map((row) => (

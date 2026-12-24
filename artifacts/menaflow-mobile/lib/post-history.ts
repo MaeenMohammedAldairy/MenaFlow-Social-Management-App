@@ -1,3 +1,5 @@
+import { formatArabicDateTime, formatArabicNumber } from "./formatting.ts";
+
 export type PostHistoryEvent = {
   id: string;
   eventType: string;
@@ -137,14 +139,15 @@ export function postHistoryRows(
   }));
 }
 
+/*
+ * Both formatters used to build their own `Intl` with the bare `"ar"` locale,
+ * which renders Arabic-Indic digits (١٢‏/١٢‏/٢٠٢٦). The rest of the app formats
+ * with `ARABIC_LOCALE` (`ar-EG-u-nu-latn`, Latin digits by policy), so the same
+ * post showed two numeral systems depending on the screen. Shared helpers now.
+ */
 function arabicDate(value: unknown): string {
   if (typeof value !== "string" || !value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("ar", {
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(date);
+  return formatArabicDateTime(value) ?? value;
 }
 
 function valueLabel(field: string, value: unknown): string {
@@ -160,7 +163,7 @@ function valueLabel(field: string, value: unknown): string {
   }
   if (field === "media") {
     return typeof value === "number" && Number.isFinite(value)
-      ? new Intl.NumberFormat("ar").format(value)
+      ? formatArabicNumber(value)
       : "تغيّر عدد الوسائط";
   }
   if (field === "status" && typeof value === "string") {

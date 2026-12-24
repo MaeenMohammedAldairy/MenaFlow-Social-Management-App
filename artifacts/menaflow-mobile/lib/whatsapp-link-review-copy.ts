@@ -385,7 +385,7 @@ export function bundleOverrideCodeFromError(error: unknown): string | null {
 
 export function savedLinkWarning(reason?: string): string {
   switch (reason) {
-    case "time_gap": return "أكثر من ١٠ دقائق بين الرسالتين";
+    case "time_gap": return "أكثر من 10 دقائق بين الرسالتين";
     case "category_conflict": return "اختلاف نوع المنتج — تحقّق من الصورة والإعلان";
     case "price_conflict": return "أسعار متعارضة";
     case "model_conflict": return "موديلات مختلفة";

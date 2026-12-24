@@ -63,14 +63,14 @@ export function productQualityRows(
   if ((metrics.extractionFailed ?? 0) > 0) {
     rows.push({
       key: "extractionFailed",
-      label: "تحليلات فاشلة (٧ أيام)",
+      label: "تحليلات فاشلة (7 أيام)",
       value: String(metrics.extractionFailed),
       attention: true,
     });
   }
   rows.push({
     key: "extractionSucceeded",
-    label: "تحليلات ناجحة (٧ أيام)",
+    label: "تحليلات ناجحة (7 أيام)",
     value: String(metrics.extractionSucceeded ?? 0),
     attention: false,
   });
@@ -78,7 +78,7 @@ export function productQualityRows(
   if (acceptedLinks > 0) {
     rows.push({
       key: "linksAccepted",
-      label: "روابط مقبولة (٧ أيام)",
+      label: "روابط مقبولة (7 أيام)",
       value: String(acceptedLinks),
       attention: false,
     });

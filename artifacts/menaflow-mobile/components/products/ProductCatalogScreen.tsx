@@ -1548,7 +1548,7 @@ function ProductCatalogContent({
           ...(active ? [`لديها تحليل قائم: ${formatArabicNumber(active)}`] : []),
           ...(rateLimited
             ? [
-                `تجاوزت الحد المؤقت (٣ طلبات كل ١٥ دقيقة): ${formatArabicNumber(rateLimited)}`,
+                `تجاوزت الحد المؤقت (3 طلبات كل 15 دقيقة): ${formatArabicNumber(rateLimited)}`,
               ]
             : []),
           ...(remaining ? [`لم تُجدول: ${formatArabicNumber(remaining)}`] : []),

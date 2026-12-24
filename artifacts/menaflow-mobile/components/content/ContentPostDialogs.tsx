@@ -754,7 +754,7 @@ export function ContentPostDialogs({
                     <View style={styles.editMediaHeader}>
                       <Text style={[styles.editFieldLabel, { color: colors.foreground }]}>الوسائط</Text>
                       <Text style={[styles.editHelper, { color: colors.mutedForeground }]}>
-                        {formatArabicNumber(editDraft.mediaUrls.length)} / ٢٠
+                        {formatArabicNumber(editDraft.mediaUrls.length)} / 20
                       </Text>
                     </View>
                     <Pressable

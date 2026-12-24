@@ -240,7 +240,7 @@ function MediaPreview({
             }}
           >
             <Text style={{ color: "white" }}>
-              {zoom ? "تصغير" : "تكبير ×٢"}
+              {zoom ? "تصغير" : "تكبير ×2"}
             </Text>
           </Pressable>
         </>
