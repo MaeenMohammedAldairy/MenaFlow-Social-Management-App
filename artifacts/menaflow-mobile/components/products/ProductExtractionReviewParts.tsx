@@ -20,6 +20,7 @@ import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs"
 import {
   formatArabicCurrency,
   formatArabicDateTime,
+  arabicCountPhrase,
   formatArabicNumber,
   formatArabicRelativeTime,
   normalizeArabicDigits,
@@ -475,7 +476,12 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
     : 0;
   const mediaCountLabel =
     suggestion.classification === "product" && uniqueMediaCount > 1
-      ? `${formatArabicNumber(uniqueMediaCount)} صور`
+      ? arabicCountPhrase(uniqueMediaCount, {
+          one: "صورة واحدة",
+          two: "صورتان",
+          few: "صور",
+          many: "صورة",
+        })
       : null;
   /*
    * The row's triage facts, on the collapsed card. A queue of 285 rows is read
@@ -940,7 +946,14 @@ export function ProductExtractionCard({
   const headerMeta = [
     senderLabel,
     primaryGroupName,
-    combinedMedia.length > 0 ? `${formatArabicNumber(combinedMedia.length)} صور` : null,
+    combinedMedia.length > 0
+      ? arabicCountPhrase(combinedMedia.length, {
+          one: "صورة واحدة",
+          two: "صورتان",
+          few: "صور",
+          many: "صورة",
+        })
+      : null,
     suggestion.version > 1 ? `النسخة ${formatArabicNumber(suggestion.version)}` : null,
   ].filter(Boolean).join(" · ");
   return (

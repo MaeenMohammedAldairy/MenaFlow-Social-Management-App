@@ -581,7 +581,14 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
         : blockedNotice
           ? `«${blockedNotice.name}»: ${blockedNotice.messages.join(" · ") || "بيانات ناقصة"} — أكمل بيانات المنتج قبل النشر.${
               blockedNotice.others > 0
-                ? ` و${formatArabicNumber(blockedNotice.others)} منتجات أخرى كذلك.`
+                ? ` و${
+                    arabicCountPhrase(blockedNotice.others, {
+                      one: "منتج آخر",
+                      two: "منتجان آخران",
+                      few: "منتجات أخرى",
+                      many: "منتجًا آخر",
+                    })
+                  } كذلك.`
                 : ""
             }`
           : null;
