@@ -2922,7 +2922,17 @@ function ProductCatalogContent({
                   }}
                 />
               </Panel>
-            ) : extractionFilter === "updates" ? null : (
+            ) : extractionFilter === "updates" ? (
+              /*
+               * A decided-on tab that renders nothing reads as a broken screen.
+               * The line above says what the tab is for; this one says there is
+               * nothing to act on right now.
+               */
+              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                لا توجد تحديثات مقترحة على منتجاتك الآن. ستظهر هنا عندما تقرأ
+                رسالة جديدة بيانات تخالف منتجًا معتمدًا.
+              </Text>
+            ) : (
               /*
                * An empty queue is the first thing a new merchant sees, and it
                * used to be one grey sentence. The screen already owns both ways
