@@ -12,7 +12,7 @@ import {
 } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { Skeleton } from "@/components/Skeleton";
-import { ActionButton, Panel } from "@/components/Ui";
+import { ActionButton, Panel, StatusPill } from "@/components/Ui";
 import { AppAlert as Alert } from "@/components/AppFeedback";
 import { useColors } from "@/hooks/useColors";
 import { styles } from "@/components/products/product-catalog-styles";
@@ -39,6 +39,7 @@ import {
   productComparisonValue,
 } from "@/lib/product-comparison";
 import { isPreferenceWorthyPriceLabel } from "@/lib/product-review-price-labels";
+import { reviewCardReadiness } from "@/lib/product-review-editor-price";
 import {
   cardApprovalState,
   productReviewSummary,
@@ -486,6 +487,20 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
         ? "من عميل"
         : null;
   const ageLabel = formatArabicRelativeTime(suggestion.createdAt);
+  /*
+   * The row's own verdict, before it is opened: three states, three next steps.
+   * Without it the summary only listed what was missing, and a ready row looked
+   * exactly like a blocked one until the merchant tapped it.
+   */
+  const readiness = reviewCardReadiness(suggestion);
+  const readinessPill =
+    readiness === "approve"
+      ? { label: "جاهز للاعتماد", tone: "green" as const }
+      : readiness === "answer"
+        ? { label: "يحتاج إجابة", tone: "amber" as const }
+        : readiness === "editor"
+          ? { label: "يحتاج المحرّر", tone: "muted" as const }
+          : null;
   const headerMeta = [
     showStatus ? extractionStatusLabel(suggestion) : null,
     senderMeta,
@@ -522,6 +537,13 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
             >
               {headerMeta}
             </Text>
+          ) : null}
+          {readinessPill ? (
+            <StatusPill
+              label={readinessPill.label}
+              tone={readinessPill.tone}
+              style={styles.reviewReadinessPill}
+            />
           ) : null}
         </View>
         {onToggleSelected ? (
@@ -571,6 +593,9 @@ export function ProductExtractionCard({
   selected,
   onToggleSelected,
   onCollapse,
+  onPreviousSuggestion,
+  onNextSuggestion,
+  positionLabel,
   onQuickApprove,
   currencies = [],
   onCreateDraft,
@@ -602,6 +627,15 @@ export function ProductExtractionCard({
   selected: boolean;
   onToggleSelected?: () => void;
   onCollapse?: () => void;
+  /**
+   * Walking the queue without deciding. A merchant often needs to read the next
+   * card before acting on this one; before this the only way out of an open card
+   * was to decide it or to scroll and hunt for the next one.
+   */
+  onPreviousSuggestion?: () => void;
+  onNextSuggestion?: () => void;
+  /** «٤٧ من ٥٠» — where this card sits among the loaded ones. */
+  positionLabel?: string;
   /** Creates the draft, carrying whatever the merchant answered on the card. */
   onQuickApprove?: (answers?: ExtractionQuickAnswers) => void;
   /** The currencies the server can write a price in, for the currency question. */
@@ -912,6 +946,51 @@ export function ProductExtractionCard({
           </Pressable>
         ) : null}
       </View>
+
+      {onPreviousSuggestion || onNextSuggestion || positionLabel ? (
+        <View style={styles.reviewStepRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="الاقتراح السابق"
+            accessibilityState={{ disabled: !onPreviousSuggestion }}
+            disabled={!onPreviousSuggestion}
+            hitSlop={8}
+            onPress={onPreviousSuggestion}
+          >
+            <Icon
+              name="chevron-right"
+              size={18}
+              color={
+                onPreviousSuggestion ? colors.primary : colors.mutedForeground
+              }
+            />
+          </Pressable>
+          {positionLabel ? (
+            <Text
+              accessibilityRole="text"
+              style={[styles.helper, { color: colors.mutedForeground }]}
+            >
+              {positionLabel}
+            </Text>
+          ) : (
+            <View />
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="الاقتراح التالي"
+            accessibilityState={{ disabled: !onNextSuggestion }}
+            disabled={!onNextSuggestion}
+            hitSlop={8}
+            onPress={onNextSuggestion}
+          >
+            <Icon
+              name="chevron-left"
+              size={18}
+              color={onNextSuggestion ? colors.primary : colors.mutedForeground}
+            />
+          </Pressable>
+        </View>
+      ) : null}
 
       {visionLine ? (
         <Text style={[styles.evidence, { color: colors.mutedForeground }]}>

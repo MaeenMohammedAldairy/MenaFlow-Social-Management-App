@@ -702,3 +702,17 @@ test("the store price preference is read once, then written, never the reverse",
   // And it no longer apologises for a preference that disappears on reload.
   assert.doesNotMatch(mobileReviewParts, /لهذا \$\{scope\} مؤقتًا/);
 });
+
+test("a collapsed card states its own next step, and an open one can be walked past", () => {
+  // The triage verdict is a library call, not a second opinion written in JSX.
+  assert.match(mobileReviewParts, /reviewCardReadiness\(suggestion\)/);
+  assert.match(mobileReviewParts, /جاهز للاعتماد/);
+  assert.match(mobileReviewParts, /يحتاج إجابة/);
+  assert.match(mobileReviewParts, /يحتاج المحرّر/);
+  // Stepping is a request for the next card, not a decision on this one.
+  assert.match(mobileScreen, /const stepReview = \(index: number\) => \{/);
+  assert.match(mobileScreen, /stepReview\(reviewIndex \+ 1\)/);
+  assert.match(mobileScreen, /scrollToIndex\(\{/);
+  // Variable row heights: an optimistic jump must be allowed to miss.
+  assert.match(mobileScreen, /onScrollToIndexFailed=\{\(\) => undefined\}/);
+});

@@ -7,6 +7,7 @@ import {
   canQuickApproveProductSuggestion,
   extractionEditorPrice,
   productReviewSummary,
+  reviewCardReadiness,
 } from "./product-review-editor-price.ts";
 
 test("review editor preserves extracted price without currency for merchant review", () => {
@@ -258,4 +259,67 @@ test("the card may create the draft once its own questions are answered", () => 
     ).canApprove,
     false,
   );
+});
+
+test("the collapsed card says which kind of row it is", () => {
+  const reason = (code, field, blocking = true) => ({
+    code,
+    field,
+    blocking,
+    message: code,
+  });
+  const row = (over) => ({
+    classification: "product",
+    status: "review",
+    extractedData,
+    ...over,
+  });
+
+  // The server already cleared it: one tap, and nothing to read.
+  assert.equal(reviewCardReadiness(row({ canQuickApprove: true })), "approve");
+  // No blocking reason at all is the same answer, even from an older cache.
+  assert.equal(
+    reviewCardReadiness(row({ reviewReasons: [reason("vision_unverified", "source", false)] })),
+    "approve",
+  );
+  // Currency and availability are questions the card itself can ask.
+  assert.equal(
+    reviewCardReadiness(
+      row({ canQuickApprove: false, reviewReasons: [reason("missing_currency", "currency")] }),
+    ),
+    "answer",
+  );
+  assert.equal(
+    reviewCardReadiness(
+      row({ canQuickApprove: false, reviewReasons: [reason("missing_price", "price")] }),
+    ),
+    "answer",
+  );
+  // A per-size price cannot be typed into one box, and unreadable media cannot
+  // be judged from the card: both end in the editor.
+  assert.equal(
+    reviewCardReadiness(
+      row({ canQuickApprove: false, reviewReasons: [reason("variant_unverified", "price")] }),
+    ),
+    "editor",
+  );
+  assert.equal(
+    reviewCardReadiness(
+      row({ canQuickApprove: false, reviewReasons: [reason("media_unreadable", "media")] }),
+    ),
+    "editor",
+  );
+  // One unanswerable question is enough to make the row an editor row.
+  assert.equal(
+    reviewCardReadiness(
+      row({
+        canQuickApprove: false,
+        reviewReasons: [reason("missing_currency", "currency"), reason("missing_name", "name")],
+      }),
+    ),
+    "editor",
+  );
+  // Not an open product row: nothing to say about readiness.
+  assert.equal(reviewCardReadiness(row({ classification: "not_product" })), "other");
+  assert.equal(reviewCardReadiness(row({ status: "draft_created" })), "other");
 });

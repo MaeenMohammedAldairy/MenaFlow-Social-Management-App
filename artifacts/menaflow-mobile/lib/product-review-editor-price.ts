@@ -100,6 +100,33 @@ function cardCanAnswerField(reason: { code: string; field: string | null }) {
   return true;
 }
 
+/**
+ * How far one card is from a saved draft, in one word.
+ *
+ * The collapsed card could say what was missing («يحتاج قرارك: العملة») but
+ * never whether the answer was one tap away or a trip to the editor — so a
+ * merchant scanning 285 rows had to open each one to learn which kind of row it
+ * was. This is the server's own flags read back, not a second opinion:
+ * `canQuickApprove` first, then whether every remaining question is one the
+ * card itself can ask.
+ */
+export type ReviewCardReadiness = "approve" | "answer" | "editor" | "other";
+
+export function reviewCardReadiness(
+  suggestion: ReviewQueueSuggestion,
+): ReviewCardReadiness {
+  // Only an open product row can become a draft from here; an update proposal,
+  // a duplicate or a decided row is some other piece of work.
+  if (suggestion.classification !== "product") return "other";
+  if (suggestion.status !== "review") return "other";
+  if (suggestion.canQuickApprove === true) return "approve";
+  const blocking = (suggestion.reviewReasons ?? []).filter(
+    (reason) => reason.blocking,
+  );
+  if (blocking.length === 0) return "approve";
+  return blocking.every(cardCanAnswerField) ? "answer" : "editor";
+}
+
 export type CardAnswers = {
   currency?: string;
   availability?: string;

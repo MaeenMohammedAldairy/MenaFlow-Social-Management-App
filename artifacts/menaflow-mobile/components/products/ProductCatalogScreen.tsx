@@ -236,6 +236,9 @@ function ProductCatalogContent({
    * on reload, so the card had to apologise with «مؤقتًا». It is now read once
    * from the device and written back on every change.
    */
+  const reviewListRef = useRef<FlatList<ProductExtractionSuggestion> | null>(
+    null,
+  );
   const pricePreferencesHydrated = useRef(false);
   useEffect(() => {
     let cancelled = false;
@@ -1746,6 +1749,9 @@ function ProductCatalogContent({
     selectable = true,
     onCollapse?: () => void,
   ) => {
+    const reviewIndex = reviewVisibleSuggestions.findIndex(
+      (item) => item.id === suggestion.id,
+    );
     const sender = suggestion.sources[0]?.supplierKey;
     const legacySupplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
       suggestion.sources.every(source => source.supplierKey === sender)
@@ -1762,6 +1768,19 @@ function ProductCatalogContent({
       key={suggestion.id}
       suggestion={suggestion}
       onCollapse={onCollapse}
+      positionLabel={
+        reviewIndex >= 0
+          ? `${formatArabicNumber(reviewIndex + 1)} من ${formatArabicNumber(reviewVisibleSuggestions.length)}`
+          : undefined
+      }
+      onPreviousSuggestion={
+        reviewIndex > 0 ? () => stepReview(reviewIndex - 1) : undefined
+      }
+      onNextSuggestion={
+        reviewIndex >= 0 && reviewIndex < reviewVisibleSuggestions.length - 1
+          ? () => stepReview(reviewIndex + 1)
+          : undefined
+      }
       product={
         suggestion.productId
           ? (catalog.data?.find((item) => item.id === suggestion.productId) ??
@@ -1943,6 +1962,23 @@ function ProductCatalogContent({
       />
     );
   };
+  /*
+   * Stepping through the queue without deciding.
+   *
+   * Opening the next card is a request for its content, not a decision, so it
+   * also brings the row into view: the expanded card can be taller than the
+   * screen, and the next one may be entirely below it.
+   */
+  const stepReview = (index: number) => {
+    const target = reviewVisibleSuggestions[index];
+    if (!target) return;
+    setExpandedReviewId(target.id);
+    reviewListRef.current?.scrollToIndex({
+      index,
+      animated: true,
+      viewPosition: 0,
+    });
+  };
   const reviewListLoading =
     extractions.isPending ||
     (extractions.isError && extractions.data === undefined);
@@ -2071,6 +2107,7 @@ function ProductCatalogContent({
       {activeTab === "extractions" ? (
       <Page scroll={false} bottomPadding={0} stickyFooter={selectionFooter}>
         <FlatList
+          ref={reviewListRef}
           style={{ flex: 1 }}
           data={reviewListData}
           keyExtractor={(item) => item.id}
@@ -2094,6 +2131,12 @@ function ProductCatalogContent({
           initialNumToRender={8}
           maxToRenderPerBatch={8}
           windowSize={5}
+          /*
+           * Rows differ in height (an open card is several screens tall), so the
+           * jump lands close rather than exact; the failure callback keeps an
+           * optimistic scroll from becoming a crash.
+           */
+          onScrollToIndexFailed={() => undefined}
           ListHeaderComponent={
             <>
               {pageHeader}

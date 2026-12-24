@@ -143,6 +143,16 @@ export const styles = StyleSheet.create({
    * them is its header and everything that explains an empty list is its footer.
    */
   reviewListContent: { gap: 10, paddingBottom: 24 },
+  /* The one-word verdict on a collapsed review card, under its meta line. */
+  reviewReadinessPill: { alignSelf: "flex-start", marginTop: 2 },
+  /* «السابق ‹ ٤٧ من ٥٠ › التالي» inside an open review card. */
+  reviewStepRow: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingVertical: 4,
+  },
   reviewToolsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
