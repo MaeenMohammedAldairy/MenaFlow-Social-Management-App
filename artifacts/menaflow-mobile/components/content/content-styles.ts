@@ -287,6 +287,12 @@ export const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   postTitleWrap: { flex: 1, alignItems: "flex-start", gap: 3 },
+  postMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+  },
   postDetailsButton: {
     width: 44,
     height: 44,
