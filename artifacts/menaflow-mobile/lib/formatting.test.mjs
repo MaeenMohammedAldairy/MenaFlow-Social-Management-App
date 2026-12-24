@@ -18,6 +18,7 @@ import {
   normalizeArabicDigits,
   safeHttpsUrl,
 } from "./formatting.ts";
+import { formatMoney } from "./product-margin.ts";
 
 test("normalizes Arabic and Persian digits and the Arabic decimal separator", () => {
   assert.equal(normalizeArabicDigits("١٢۳٫٤٥"), "123.45");
@@ -26,8 +27,30 @@ test("normalizes Arabic and Persian digits and the Arabic decimal separator", ()
 test("formats numbers and supported product currencies in Arabic", () => {
   assert.equal(formatArabicNumber(1234), "1,234");
   assert.equal(formatArabicCurrency("1234.5", "YER"), "1,234.5 ريال يمني");
-  assert.equal(formatArabicCurrency("1234.5", "SAR"), "1,234.50 ريال سعودي");
-  assert.equal(formatArabicCurrency("12.5", "USD"), "12.50 دولار أمريكي");
+  assert.equal(formatArabicCurrency("1234.5", "SAR"), "1,234.5 ريال سعودي");
+  assert.equal(formatArabicCurrency("12.5", "USD"), "12.5 دولار أمريكي");
+  // whole amounts and real fractions: the same rule as formatMoney
+  assert.equal(formatArabicCurrency(250, "SAR"), "250 ريال سعودي");
+  assert.equal(formatArabicCurrency("0.05", "SAR"), "0.05 ريال سعودي");
+});
+
+test("both money formatters spell the same amount the same way", () => {
+  /*
+   * Two functions render money: `formatArabicCurrency` for prices and
+   * `formatMoney` for margins. They disagreed — SAR printed «250.00 ريال سعودي»
+   * while YER printed «1,200 ريال يمني», and the margin on the same card read
+   * «250 ريال سعودي». Rather than assert strings twice, this asserts the two
+   * agree, which is the property the screens depend on.
+   */
+  for (const currency of ["YER", "SAR"]) {
+    for (const amount of [250, 33.5, 1200, 0.05, 1234.56]) {
+      assert.equal(
+        formatArabicCurrency(amount, currency),
+        formatMoney(amount, currency),
+        `${amount} ${currency}`,
+      );
+    }
+  }
 });
 
 test("keeps Western digits so they match what users type", () => {
