@@ -1120,7 +1120,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                       styles.resetActionChip,
                                       {
                                         backgroundColor: colors.secondary,
-                                        borderColor: colors.border,
+                                        borderColor: colors.controlBorder,
                                         opacity:
                                           isPending || textActionsPending
                                             ? 0.55
@@ -1210,7 +1210,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                       styles.confirmPill,
                                       {
                                         backgroundColor: colors.card,
-                                        borderColor: colors.border,
+                                        borderColor: colors.controlBorder,
                                         opacity: pressed ? 0.8 : 1,
                                       },
                                     ]}

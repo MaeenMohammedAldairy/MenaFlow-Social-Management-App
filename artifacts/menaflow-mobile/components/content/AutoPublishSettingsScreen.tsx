@@ -412,7 +412,7 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
                 onPress={() => setConfirmationVisible(false)}
                 style={[
                   styles.autoPublishModalButton,
-                  { borderColor: colors.border },
+                  { borderColor: colors.controlBorder },
                 ]}
               >
                 <Text

@@ -159,7 +159,7 @@ export function DisconnectConfirmModal({
               <Pressable
                 accessibilityRole="button"
                 onPress={onClose}
-                style={[styles.dialogButton, { borderColor: colors.border }]}
+                style={[styles.dialogButton, { borderColor: colors.controlBorder }]}
               >
                 <Text
                   style={[

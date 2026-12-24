@@ -169,7 +169,7 @@ export function WebAnalyticsConsent() {
           accessibilityRole="summary"
           style={[
             styles.card,
-            { backgroundColor: colors.card, borderColor: colors.border },
+            { backgroundColor: colors.card, borderColor: colors.controlBorder },
           ]}
         >
           <Text style={[styles.title, { color: colors.foreground }]}>
@@ -200,7 +200,7 @@ export function WebAnalyticsConsent() {
               accessibilityRole="button"
               style={[
                 styles.button,
-                { borderColor: colors.border, borderWidth: 1 },
+                { borderColor: colors.controlBorder, borderWidth: 1 },
               ]}
               onPress={() => choose("declined")}
             >
@@ -225,7 +225,7 @@ export function WebAnalyticsConsent() {
           onPress={() => setOpen(true)}
           style={[
             styles.toggle,
-            { backgroundColor: colors.card, borderColor: colors.border },
+            { backgroundColor: colors.card, borderColor: colors.controlBorder },
           ]}
         >
           <Text style={{ color: colors.foreground, fontSize: 12 }}>

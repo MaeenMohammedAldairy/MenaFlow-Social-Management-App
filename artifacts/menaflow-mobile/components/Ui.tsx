@@ -377,7 +377,7 @@ function BrandHeaderContent({
                 styles.compactBackButton,
                 {
                   backgroundColor: pressed ? colors.secondary : colors.accent,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             >
@@ -394,7 +394,7 @@ function BrandHeaderContent({
                 styles.compactBackButton,
                 {
                   backgroundColor: pressed ? colors.secondary : colors.card,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             >

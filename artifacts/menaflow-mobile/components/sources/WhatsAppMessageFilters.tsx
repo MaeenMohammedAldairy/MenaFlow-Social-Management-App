@@ -807,7 +807,7 @@ function MessageCalendar({
               style={[
                 styles.headerIconBtn,
                 {
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   opacity: disabled ? 0.4 : 1,
                 },
               ]}

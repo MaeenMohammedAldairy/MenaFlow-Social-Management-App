@@ -618,7 +618,7 @@ export function ContentPostDialogs({
                   styles.modalCloseButton,
                   {
                     backgroundColor: colors.card,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     opacity: pressed ? 0.8 : 1,
                   },
                 ]}
@@ -822,7 +822,7 @@ export function ContentPostDialogs({
                                   accessibilityLabel="تحريك الوسيط للأعلى"
                                   disabled={index === 0 || immutableEdit || saving || mediaUploading}
                                   onPress={() => moveEditMedia(index, -1)}
-                                  style={({ pressed }) => [styles.editMediaIconButton, { backgroundColor: colors.background, borderColor: colors.border, opacity: index === 0 || immutableEdit || saving || mediaUploading ? 0.45 : pressed ? 0.8 : 1 }]}
+                                  style={({ pressed }) => [styles.editMediaIconButton, { backgroundColor: colors.background, borderColor: colors.controlBorder, opacity: index === 0 || immutableEdit || saving || mediaUploading ? 0.45 : pressed ? 0.8 : 1 }]}
                                 >
                                   <Icon name="chevron-up" size={16} color={index === 0 ? colors.mutedForeground : colors.primary} />
                                 </Pressable>
@@ -831,7 +831,7 @@ export function ContentPostDialogs({
                                   accessibilityLabel="تحريك الوسيط للأسفل"
                                   disabled={index === editDraft.mediaUrls.length - 1 || immutableEdit || saving || mediaUploading}
                                   onPress={() => moveEditMedia(index, 1)}
-                                  style={({ pressed }) => [styles.editMediaIconButton, { backgroundColor: colors.background, borderColor: colors.border, opacity: index === editDraft.mediaUrls.length - 1 || immutableEdit || saving || mediaUploading ? 0.45 : pressed ? 0.8 : 1 }]}
+                                  style={({ pressed }) => [styles.editMediaIconButton, { backgroundColor: colors.background, borderColor: colors.controlBorder, opacity: index === editDraft.mediaUrls.length - 1 || immutableEdit || saving || mediaUploading ? 0.45 : pressed ? 0.8 : 1 }]}
                                 >
                                   <Icon name="chevron-down" size={16} color={index === editDraft.mediaUrls.length - 1 ? colors.mutedForeground : colors.primary} />
                                 </Pressable>
@@ -840,7 +840,7 @@ export function ContentPostDialogs({
                                   accessibilityLabel="حذف الوسيط من المنشور"
                                   disabled={immutableEdit || saving || mediaUploading}
                                   onPress={() => removeEditMedia(mediaId)}
-                                  style={({ pressed }) => [styles.editMediaIconButton, { backgroundColor: colors.destructiveSoft, borderColor: colors.border, opacity: immutableEdit || saving || mediaUploading ? 0.5 : pressed ? 0.8 : 1 }]}
+                                  style={({ pressed }) => [styles.editMediaIconButton, { backgroundColor: colors.destructiveSoft, borderColor: colors.controlBorder, opacity: immutableEdit || saving || mediaUploading ? 0.5 : pressed ? 0.8 : 1 }]}
                                 >
                                   <Icon name="trash-2" size={15} color={colors.destructive} />
                                 </Pressable>
@@ -1018,7 +1018,7 @@ export function ContentPostDialogs({
                   styles.modalCloseButton,
                   {
                     backgroundColor: colors.card,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     opacity: pressed ? 0.8 : 1,
                   },
                 ]}

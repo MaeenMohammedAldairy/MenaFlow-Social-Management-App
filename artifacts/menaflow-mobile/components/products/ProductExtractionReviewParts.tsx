@@ -1658,7 +1658,13 @@ export function ProductExtractionCard({
                 onPress={() => onSelectPriceOption(option.price, option.currency ?? null)}
                 style={[
                   styles.priceOptionRow,
-                  { backgroundColor: colors.card, borderColor: colors.border },
+                  /*
+                   * `primary`, not `controlBorder`: this row sits on the accent
+                   * surface, where controlBorder measures 2.92:1 — under the 3:1
+                   * a boundary needs. primary on accent is 4.26:1, and it matches
+                   * the «اختيار» badge: the row and its label say the same thing.
+                   */
+                  { backgroundColor: colors.card, borderColor: colors.primary },
                   actionPending ? { opacity: 0.5 } : null,
                 ]}
               >

@@ -306,7 +306,7 @@ const PostCard = memo(function PostCard({
             styles.postDetailsButton,
             {
               backgroundColor: colors.accent,
-              borderColor: colors.border,
+              borderColor: colors.controlBorder,
               opacity: pressed ? 0.75 : 1,
             },
           ]}
@@ -648,7 +648,7 @@ const PostCard = memo(function PostCard({
             {
               backgroundColor: colors.secondary,
               borderWidth: 1,
-              borderColor: colors.border,
+              borderColor: colors.controlBorder,
               opacity: pressed ? 0.8 : 1,
             },
           ]}
@@ -764,7 +764,7 @@ const PostCard = memo(function PostCard({
               {
                 backgroundColor: colors.accent,
                 borderWidth: 1,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
@@ -793,7 +793,7 @@ const PostCard = memo(function PostCard({
               {
                 backgroundColor: colors.blueSoft,
                 borderWidth: 1,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
@@ -1287,7 +1287,7 @@ export function ContentPostList({
                   style={({ pressed }) => [
                     styles.clearFiltersButton,
                     {
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                       backgroundColor: colors.card,
                       opacity: pressed ? 0.85 : 1,
                     },

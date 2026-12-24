@@ -288,8 +288,8 @@ export const styles = StyleSheet.create({
   },
   postTitleWrap: { flex: 1, alignItems: "flex-start", gap: 3 },
   postDetailsButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
@@ -444,7 +444,7 @@ export const styles = StyleSheet.create({
   },
   expandContentButton: {
     alignSelf: "flex-start",
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
@@ -488,8 +488,8 @@ export const styles = StyleSheet.create({
   },
   modalTitle: { flex: 1, fontSize: 17, fontWeight: "800", textAlign: "right" },
   modalCloseButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
@@ -654,8 +654,8 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   editMediaIconButton: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",

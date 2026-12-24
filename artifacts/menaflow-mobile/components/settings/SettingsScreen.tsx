@@ -1291,7 +1291,7 @@ function SettingsContent({
                 onPress={() => void selectAppearanceMode(mode)}
                 style={[
                   styles.appearanceOption,
-                  { borderColor: colors.border },
+                  { borderColor: colors.controlBorder },
                 ]}
               >
                 <Text style={{ color: colors.foreground }}>{label}</Text>

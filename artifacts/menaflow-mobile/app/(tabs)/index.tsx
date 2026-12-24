@@ -892,7 +892,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               styles.quickShortcutChip,
               {
                 backgroundColor: colors.card,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 opacity: pressed ? 0.76 : 1,
               },
             ]}
