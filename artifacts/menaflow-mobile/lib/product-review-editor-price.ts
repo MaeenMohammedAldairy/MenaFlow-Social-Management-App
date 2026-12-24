@@ -127,6 +127,23 @@ export function reviewCardReadiness(
   return blocking.every(cardCanAnswerField) ? "answer" : "editor";
 }
 
+/**
+ * The badge a collapsed card wears for each readiness state.
+ *
+ * The words live here rather than in the render so they can be asserted: the
+ * card used to spell them out in JSX, where a copy edit could not be tested and
+ * «other» had to remember to render nothing.
+ */
+export const REVIEW_READINESS_BADGES: Record<
+  ReviewCardReadiness,
+  { label: string; tone: "green" | "amber" | "muted" } | null
+> = {
+  approve: { label: "جاهز للاعتماد", tone: "green" },
+  answer: { label: "يحتاج إجابة", tone: "amber" },
+  editor: { label: "يحتاج المحرّر", tone: "muted" },
+  other: null,
+};
+
 export type CardAnswers = {
   currency?: string;
   availability?: string;

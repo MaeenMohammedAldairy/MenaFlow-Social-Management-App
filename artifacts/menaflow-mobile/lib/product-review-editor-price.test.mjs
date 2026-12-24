@@ -7,6 +7,7 @@ import {
   canQuickApproveProductSuggestion,
   extractionEditorPrice,
   productReviewSummary,
+  REVIEW_READINESS_BADGES,
   reviewCardReadiness,
 } from "./product-review-editor-price.ts";
 
@@ -322,4 +323,22 @@ test("the collapsed card says which kind of row it is", () => {
   // Not an open product row: nothing to say about readiness.
   assert.equal(reviewCardReadiness(row({ classification: "not_product" })), "other");
   assert.equal(reviewCardReadiness(row({ status: "draft_created" })), "other");
+});
+
+test("each readiness state wears exactly one badge, and «other» wears none", () => {
+  assert.deepEqual(REVIEW_READINESS_BADGES.approve, {
+    label: "جاهز للاعتماد",
+    tone: "green",
+  });
+  assert.deepEqual(REVIEW_READINESS_BADGES.answer, {
+    label: "يحتاج إجابة",
+    tone: "amber",
+  });
+  assert.deepEqual(REVIEW_READINESS_BADGES.editor, {
+    label: "يحتاج المحرّر",
+    tone: "muted",
+  });
+  // Updates, duplicates and decided rows say nothing rather than claiming a
+  // verdict they do not have.
+  assert.equal(REVIEW_READINESS_BADGES.other, null);
 });

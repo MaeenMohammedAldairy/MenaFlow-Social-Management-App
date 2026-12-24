@@ -39,7 +39,10 @@ import {
   productComparisonValue,
 } from "@/lib/product-comparison";
 import { isPreferenceWorthyPriceLabel } from "@/lib/product-review-price-labels";
-import { reviewCardReadiness } from "@/lib/product-review-editor-price";
+import {
+  REVIEW_READINESS_BADGES,
+  reviewCardReadiness,
+} from "@/lib/product-review-editor-price";
 import {
   cardApprovalState,
   productReviewSummary,
@@ -492,20 +495,12 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
    * Without it the summary only listed what was missing, and a ready row looked
    * exactly like a blocked one until the merchant tapped it.
    */
-  const readiness = reviewCardReadiness(suggestion);
+  const readinessPill = REVIEW_READINESS_BADGES[reviewCardReadiness(suggestion)];
   // Read from the row, not from the sentence: the copy may be reworded, the
   // absence may not.
   const priceMissing =
     !suggestion.extractedData.price?.trim() &&
     (suggestion.extractedData.variants?.length ?? 0) <= 1;
-  const readinessPill =
-    readiness === "approve"
-      ? { label: "جاهز للاعتماد", tone: "green" as const }
-      : readiness === "answer"
-        ? { label: "يحتاج إجابة", tone: "amber" as const }
-        : readiness === "editor"
-          ? { label: "يحتاج المحرّر", tone: "muted" as const }
-          : null;
   const headerMeta = [
     showStatus ? extractionStatusLabel(suggestion) : null,
     senderMeta,

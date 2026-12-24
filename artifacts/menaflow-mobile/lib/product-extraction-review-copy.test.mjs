@@ -716,10 +716,16 @@ test("the store price preference is read once, then written, never the reverse",
 
 test("a collapsed card states its own next step, and an open one can be walked past", () => {
   // The triage verdict is a library call, not a second opinion written in JSX.
-  assert.match(mobileReviewParts, /reviewCardReadiness\(suggestion\)/);
-  assert.match(mobileReviewParts, /جاهز للاعتماد/);
-  assert.match(mobileReviewParts, /يحتاج إجابة/);
-  assert.match(mobileReviewParts, /يحتاج المحرّر/);
+  assert.match(
+    mobileReviewParts,
+    /REVIEW_READINESS_BADGES\[reviewCardReadiness\(suggestion\)\]/,
+  );
+  // The words themselves live in the tested lib, not in the render.
+  const priceLib = read("product-review-editor-price.ts");
+  for (const label of ["جاهز للاعتماد", "يحتاج إجابة", "يحتاج المحرّر"]) {
+    assert.ok(priceLib.includes(label), label);
+  }
+  assert.doesNotMatch(mobileReviewParts, /جاهز للاعتماد/);
   // Stepping is a request for the next card, not a decision on this one.
   assert.match(mobileScreen, /const stepReview = \(index: number\) => \{/);
   assert.match(mobileScreen, /stepReview\(expandedReviewIndex \+ 1\)/);

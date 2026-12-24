@@ -1668,13 +1668,19 @@ function ProductCatalogContent({
       userId,
     );
     if (suggestion.sourceMediaPreviewsComplete !== true) {
-      // Tapped from a card several screens down: the banner would be out of
-      // sight, so the refusal has to travel to where the tap happened.
-      reportActionError(
-        null,
-        "تعذّر تجهيز معاينات وسائط المصادر؛ حدّث الصفحة وحاول مجددًا قبل تعديل الاقتراح.",
-      );
-      return;
+      /*
+       * This used to be a dead end: a row whose source media had not all been
+       * fetched could not be opened in the editor either, so the only exits
+       * were dismissal or a reprocess. The editor seeds whatever previews do
+       * exist — `reviewSourcePreviews` simply keeps fewer of them — so the
+       * honest move is to open it and say what is missing, not to refuse.
+       */
+      showAppNotice({
+        title: "بعض صور المصدر لم تُجهَّز",
+        message:
+          "سيفتح المحرّر بالصور المتاحة فقط، وستُحفظ المسودة بغير الناقص. حدّث الصفحة إن أردت جميع الصور قبل الحفظ.",
+        tone: "info",
+      });
     }
     const sourcePreviews = reviewSourcePreviews(suggestion.sources);
     const extractedDraft = useExtractedValues
