@@ -46,6 +46,11 @@ import React, {
   useState,
 } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
+import { setPriceLabelPreference } from "@/lib/product-review-price-labels";
+import {
+  readPriceLabelPreferences,
+  writePriceLabelPreferences,
+} from "@/lib/product-review-price-preference";
 import { productComparisonLabel } from "@/lib/product-comparison";
 import { bulkApprovableProductSuggestions } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
@@ -226,6 +231,28 @@ function ProductCatalogContent({
     reviewScreen ? "extractions" : "all",
   );
   const [preferredPrices, setPreferredPrices] = useState<Record<string, string>>({});
+  /*
+   * «اعرض «شمال» أولًا لهذا المتجر» used to be state in this component: it died
+   * on reload, so the card had to apologise with «مؤقتًا». It is now read once
+   * from the device and written back on every change.
+   */
+  const pricePreferencesHydrated = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void readPriceLabelPreferences().then((stored) => {
+      if (cancelled) return;
+      pricePreferencesHydrated.current = true;
+      setPreferredPrices((previous) => ({ ...stored, ...previous }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    // Writing before the read lands would erase what is on the device.
+    if (!pricePreferencesHydrated.current) return;
+    void writePriceLabelPreferences(preferredPrices);
+  }, [preferredPrices]);
   const [productSearch, setProductSearch] = useState("");
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(
     new Set(),
@@ -1791,7 +1818,9 @@ function ProductCatalogContent({
         }
       } : undefined}
       onPreferPriceLabel={activeWorkspaceId ? (label) =>
-        setPreferredPrices((prev) => ({ ...prev, [activeWorkspaceId]: label })) : undefined}
+        setPreferredPrices((prev) =>
+          setPriceLabelPreference(prev, activeWorkspaceId, label),
+        ) : undefined}
       onSelectPriceOption={(selectedPrice, currency) =>
         openExtractionEditor(suggestion, null, true, selectedPrice, { currency: currency ?? "" })
       }
@@ -2053,6 +2082,15 @@ function ProductCatalogContent({
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           removeClippedSubviews={Platform.OS !== "web"}
+          /*
+           * A decision deletes the open row. Without this, everything below it
+           * jumps up by a card height and the merchant loses their place in a
+           * queue of hundreds. Native only: react-native-web's ScrollView has
+           * no such prop and would forward an object to the DOM.
+           */
+          {...(Platform.OS === "web"
+            ? {}
+            : { maintainVisibleContentPosition: { minIndexForVisible: 0 } })}
           initialNumToRender={8}
           maxToRenderPerBatch={8}
           windowSize={5}
@@ -2277,7 +2315,7 @@ function ProductCatalogContent({
             ) : null}
             {extractionFilter === "updates" ? (
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                تحديثات المنتجات جزء من «تمت معالجتها»، وليست عددًا إضافيًا.
+                تعديلات مقترحة على منتجات معتمدة — اعتمدها أو ارفضها من البطاقة.
               </Text>
             ) : null}
             {mayWriteProducts &&

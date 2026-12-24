@@ -38,6 +38,7 @@ import {
   productComparisonLabel,
   productComparisonValue,
 } from "@/lib/product-comparison";
+import { isPreferenceWorthyPriceLabel } from "@/lib/product-review-price-labels";
 import {
   cardApprovalState,
   productReviewSummary,
@@ -1478,7 +1479,8 @@ export function ProductExtractionCard({
             ذُكر أكثر من سعر — اختر السعر المعتمد:
           </Text>
           {[...new Set(priceOptions.map(o => o.label))].map(label => {
-            if (!label || !/شمال|جنوب|قديم|جديد|سعودي|جمل[ةه]|قطاعي|تجزئ[ةه]/.test(label)) return null;
+            // Which labels earn the link is a rule, not a regex in a render.
+            if (!label || !isPreferenceWorthyPriceLabel(label)) return null;
             return ([
               ["المتجر", preferredPriceLabel, onPreferPriceLabel],
               ["المورّد في المجموعة", supplierPriceLabel, onPreferSupplierPrice],
@@ -1489,7 +1491,12 @@ export function ProductExtractionCard({
                 <Pressable key={`${scope}:${label}`} accessibilityRole="button" accessibilityState={{ selected }}
                   hitSlop={4} onPress={() => setPreference(selected ? "" : label)}>
                   <Text style={[styles.link, { color: colors.primary, paddingVertical: 8 }]}>
-                    {selected ? `إلغاء تفضيل «${label}» لهذا ${scope}` : `عرض «${label}» أولًا لهذا ${scope} مؤقتًا`}
+                    {/*
+                      * No «مؤقتًا»: the store-level choice is kept on the
+                      * device now, and the supplier-level one already travels
+                      * with the supplier.
+                      */}
+                    {selected ? `إلغاء تفضيل «${label}» لهذا ${scope}` : `عرض «${label}» أولًا لهذا ${scope}`}
                   </Text>
                 </Pressable>
               );

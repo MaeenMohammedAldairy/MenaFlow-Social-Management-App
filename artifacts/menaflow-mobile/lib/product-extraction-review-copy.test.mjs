@@ -616,7 +616,15 @@ test("review filter counts are hidden when the first load fails", () => {
 });
 
 test("review counts explain overlapping tabs and scoped dismissed results", () => {
-  assert.match(mobileScreen, /تحديثات المنتجات جزء من «تمت معالجتها»/);
+  /*
+   * The updates tab says what the rows are for, not how the counts are built:
+   * the old line explained the taxonomy and left the merchant to guess whether
+   * there was anything to do here.
+   */
+  assert.match(
+    mobileScreen,
+    /تعديلات مقترحة على منتجات معتمدة — اعتمدها أو ارفضها من البطاقة\./,
+  );
   assert.match(mobileScreen, /الأعداد في التبويبات تشمل جميع المرسلين/);
   assert.match(mobileScreen, /النتائج المستبعدة/);
   assert.match(
