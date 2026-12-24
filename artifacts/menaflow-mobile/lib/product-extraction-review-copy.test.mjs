@@ -458,10 +458,17 @@ test("source-linked results stay in a separate section with explicit review", ()
     mobileScreen,
     /expanded\s*\?\s*renderExtractionCard\(suggestion,\s*false\)\s*:\s*null/,
   );
+  /*
+   * The list renders a window of the visible slice, not the raw page: search,
+   * sort and «وصل اليوم» filter what is already loaded (the server has no text
+   * search), and the window keeps the mounted card count flat.
+   */
+  assert.match(mobileScreen, /const reviewVisibleSuggestions = useMemo/);
   assert.match(
     mobileScreen,
-    /extractionSuggestions\.map\(\(suggestion\) => \{/,
+    /reviewRenderedSuggestions\.map\(\(suggestion\) => \{/,
   );
+  assert.match(mobileScreen, /reviewVisibleSuggestions\.slice\(/);
   assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
   assert.doesNotMatch(
     mobileScreen,
@@ -593,7 +600,13 @@ test("review filter counts are hidden when the first load fails", () => {
     mobileScreen,
     /unavailable=\{\s*extractions\.data === undefined\s*&&\s*extractions\.isError\s*\}/,
   );
-  assert.match(tabs, /!unavailable &&\s*filter\.id !== "dismissed"/);
+  /*
+   * The dismissed badge is never invented: the server's counts exclude dismissed
+   * rows, so the tab shows a number only after its own page has reported one.
+   */
+  assert.match(tabs, /const known = !dismissed \|\| dismissedCount !== null/);
+  assert.match(tabs, /const count = dismissed \? \(dismissedCount \?\? 0\)/);
+  assert.match(tabs, /!unavailable && known/);
 });
 
 test("review counts explain overlapping tabs and scoped dismissed results", () => {

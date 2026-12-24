@@ -182,6 +182,7 @@ test("the card may create the draft once its own questions are answered", () => 
     needsCurrency: true,
     needsAvailability: true,
     needsVariant: true,
+    needsPrice: false,
     unanswered: true,
     needsEditor: false,
   });
@@ -199,13 +200,42 @@ test("the card may create the draft once its own questions are answered", () => 
   assert.equal(answered.canApprove, true);
   assert.equal(answered.unanswered, false);
 
-  // A reason the card cannot answer goes to the editor, whatever was answered.
-  const needsPrice = cardApprovalState(
+  /*
+   * Price is a question the card can now answer itself (2026-12-24): typing the
+   * number in the card is the same act as typing it in the editor, and 88% of a
+   * real queue carried this reason. Before the price is confirmed the card may
+   * not create anything, and it does not send the merchant to the editor.
+   */
+  const priceOpen = cardApprovalState(
     { ...base, reviewReasons: [reason("missing_price", "price")] },
+    {},
+  );
+  assert.equal(priceOpen.needsPrice, true);
+  assert.equal(priceOpen.needsEditor, false);
+  assert.equal(priceOpen.canApprove, false);
+  assert.equal(priceOpen.unanswered, true);
+  const priceAnswered = cardApprovalState(
+    { ...base, reviewReasons: [reason("missing_price", "price")] },
+    { price: "250" },
+  );
+  assert.equal(priceAnswered.canApprove, true);
+
+  // One price cannot answer several sizes: those rows still need the editor.
+  const perSize = cardApprovalState(
+    { ...base, reviewReasons: [reason("variant_unverified", "price")] },
+    { price: "250" },
+  );
+  assert.equal(perSize.needsPrice, false);
+  assert.equal(perSize.needsEditor, true);
+  assert.equal(perSize.canApprove, false);
+
+  // A reason the card cannot answer goes to the editor, whatever was answered.
+  const needsName = cardApprovalState(
+    { ...base, reviewReasons: [reason("missing_name", "name")] },
     { currency: "YER" },
   );
-  assert.equal(needsPrice.needsEditor, true);
-  assert.equal(needsPrice.canApprove, false);
+  assert.equal(needsName.needsEditor, true);
+  assert.equal(needsName.canApprove, false);
 
   // With nothing open, the server's word is the only word.
   assert.equal(
