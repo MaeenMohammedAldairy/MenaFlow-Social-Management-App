@@ -523,10 +523,16 @@ test("editing an extraction opens the product workspace with card answers and wi
   assert.match(mobileScreen, /stageProductEditorSeed/);
   assert.match(mobileScreen, /extractionPossibleDuplicate: possibleDuplicate/);
   assert.doesNotMatch(mobileScreen, /createExtractionDraft\.mutate/);
-  assert.match(
-    read("../components/products/ProductExtractionReviewParts.tsx"),
-    /مراجعة وتعديل المسودة/,
+  /*
+   * The button that opens the editor says so. It used to say "edit the draft"
+   * on a row where no draft existed yet, which is the one thing this test is
+   * about: nothing is created before the merchant saves.
+   */
+  const reviewParts = read(
+    "../components/products/ProductExtractionReviewParts.tsx",
   );
+  assert.match(reviewParts, /استكمال البيانات في المحرّر/);
+  assert.doesNotMatch(reviewParts, /مراجعة وتعديل المسودة/);
 });
 
 test("the catalog routes add/edit to the single product workspace instead of hosting an editor modal", () => {

@@ -560,6 +560,8 @@ function ProductCatalogContent({
       suggestion: ProductExtractionSuggestion;
       /** What the merchant answered on the card, if the card asked anything. */
       answers?: ExtractionQuickAnswers;
+      /** The row to open once this one leaves the queue. */
+      nextId?: string | null;
     }) =>
       createExtractionProductDraft(
         suggestion.id,
@@ -573,9 +575,11 @@ function ProductCatalogContent({
         undefined,
         answers?.variants,
       ),
-    onSuccess: async (product, { answers }) => {
+    onSuccess: async (product, { answers, nextId }) => {
       await refresh();
       setError("");
+      // Stay in the queue: the answered row is gone, so open what replaced it.
+      if (nextId) setExpandedReviewId(nextId);
       // A draft, said plainly: it is in the catalog, and it is not published
       // and not active until the merchant reviews and activates it.
       const created = answers?.variants?.length ?? 1;
@@ -694,6 +698,25 @@ function ProductCatalogContent({
     () => extractionPages.flatMap((page) => page.suggestions),
     [extractionPages],
   );
+  /**
+   * The row that takes this one's place after a decision.
+   *
+   * The queue is a queue: a merchant answers a card and expects the next one,
+   * not a list that closes under the thumb and leaves them scrolling to find
+   * their place again. The id is captured before the mutation, because the row
+   * itself is gone by the time the refetch lands.
+   */
+  const nextReviewSuggestionId = (suggestionId: string) => {
+    const index = extractionSuggestions.findIndex(
+      (item) => item.id === suggestionId,
+    );
+    if (index === -1) return null;
+    return (
+      extractionSuggestions[index + 1]?.id ??
+      extractionSuggestions[index - 1]?.id ??
+      null
+    );
+  };
   const offerComparisons = useMemo(() => comparableOffers(extractionSuggestions), [extractionSuggestions]);
   const bulkApprovableSuggestions = useMemo(
     () => bulkApprovableProductSuggestions(extractionSuggestions),
@@ -875,8 +898,16 @@ function ProductCatalogContent({
     onError: () => undefined,
   });
   const dismissExtraction = useMutation({
-    mutationFn: dismissProductExtraction,
-    onSuccess: refresh,
+    mutationFn: ({
+      suggestionId,
+    }: {
+      suggestionId: string;
+      nextId?: string | null;
+    }) => dismissProductExtraction(suggestionId),
+    onSuccess: async (_result, { nextId }) => {
+      await refresh();
+      if (nextId) setExpandedReviewId(nextId);
+    },
     onError: (cause) =>
       setError(formatUserErrorMessage(cause, "تعذر استبعاد اقتراح المنتج.")),
   });
@@ -1477,6 +1508,26 @@ function ProductCatalogContent({
       ? field
       : null;
 
+  /**
+   * The single-row dismissal always asked first; the bulk one did not, which
+   * taught the opposite habit. Both now name the count before anything happens.
+   * Undo still exists for the rows that succeed.
+   */
+  const confirmBulkDismiss = (suggestionIds: string[]) => {
+    if (suggestionIds.length === 0) return;
+    Alert.alert(
+      suggestionIds.length === 1 ? "استبعاد الاقتراح؟" : "استبعاد الاقتراحات؟",
+      `سيختفي ${formatArabicNumber(suggestionIds.length)} من قائمة المراجعة، مع الاحتفاظ بالرسائل المصدر. يمكن التراجع عن المستبعدة لاحقًا.`,
+      [
+        { text: "إلغاء", style: "cancel" },
+        {
+          text: "استبعاد",
+          style: "destructive",
+          onPress: () => void dismissManyExtractions(suggestionIds),
+        },
+      ],
+    );
+  };
   const confirmDismissExtraction = (suggestionId: string) => {
     Alert.alert(
       "استبعاد الاقتراح؟",
@@ -1486,7 +1537,11 @@ function ProductCatalogContent({
         {
           text: "استبعاد",
           style: "destructive",
-          onPress: () => dismissExtraction.mutate(suggestionId),
+          onPress: () =>
+            dismissExtraction.mutate({
+              suggestionId,
+              nextId: nextReviewSuggestionId(suggestionId),
+            }),
         },
       ],
     );
@@ -1548,7 +1603,12 @@ function ProductCatalogContent({
       onQuickApprove={
         suggestion.classification === "product" &&
         suggestion.status === "review"
-          ? (answers) => quickApproveExtraction.mutate({ suggestion, answers })
+          ? (answers) =>
+              quickApproveExtraction.mutate({
+                suggestion,
+                answers,
+                nextId: nextReviewSuggestionId(suggestion.id),
+              })
           : undefined
       }
       currencies={extractionCurrencies}
@@ -1695,12 +1755,73 @@ function ProductCatalogContent({
     </>
   );
 
+  /*
+   * Selection actions belong to the thumb, not to the top of the page. They used
+   * to render above the list, so selecting rows further down meant scrolling
+   * back up to act on them — the whole interaction cost of bulk dismissal.
+   * `Page` owns a sticky footer; this is what it is for.
+   */
+  const selectionFooter =
+    selectedSuggestionIds.size > 0 ? (
+      <View
+        style={[
+          styles.bulkBar,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+      >
+        <Text
+          accessibilityRole="text"
+          style={[styles.helper, { color: colors.foreground }]}
+        >
+          المحدد: {formatArabicNumber(selectedSuggestionIds.size)}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`استبعاد ${formatArabicNumber(selectedSuggestionIds.size)} اقتراحًا محددًا`}
+          disabled={bulkDismissPending}
+          onPress={() => confirmBulkDismiss([...selectedSuggestionIds])}
+          style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Text style={[styles.link, { color: colors.destructive }]}>
+            {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
+          </Text>
+        </Pressable>
+        {selectedReprocessableIds.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={batchReprocessPending || reprocessExtraction.isPending}
+            onPress={() => void reprocessManyExtractions([...selectedSuggestionIds])}
+            style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+          >
+            <Text style={[styles.link, { color: colors.primary }]}>
+              {batchReprocessPending
+                ? "جارٍ إرسال طلبات التحليل…"
+                : `إعادة تحليل المحدد (${formatArabicNumber(selectedReprocessableIds.length)})`}
+            </Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setSelectedSuggestionIds(new Set());
+            setReviewSelectionMode(false);
+          }}
+          style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Text style={[styles.link, { color: colors.mutedForeground }]}>
+            إلغاء التحديد
+          </Text>
+        </Pressable>
+      </View>
+    ) : undefined;
+
   return (
     <View style={styles.screen}>
       {activeTab === "extractions" ? (
       <Page
         bottomPadding={selectedProducts.length ? 184 : undefined}
         refreshControl={catalogRefreshControl}
+        stickyFooter={selectionFooter}
       >
         {pageHeader}
 
@@ -1963,7 +2084,7 @@ function ProductCatalogContent({
                 onPress={() => setReviewToolsOpen((open) => !open)}
               >
                 <Text style={[styles.link, { color: colors.primary }]}>
-                  حالة التحليل
+                  أدوات المراجعة
                 </Text>
                 <Icon
                   name={reviewToolsOpen ? "chevron-up" : "chevron-down"}
@@ -2229,65 +2350,6 @@ function ProductCatalogContent({
                 />
               </Panel>
             ) : null}
-            {selectedSuggestionIds.size > 0 ? (
-              <View
-                style={[
-                  styles.bulkBar,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.helper, { color: colors.foreground }]}>
-                  المحدد: {formatArabicNumber(selectedSuggestionIds.size)}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={bulkDismissPending}
-                  onPress={() =>
-                    void dismissManyExtractions([...selectedSuggestionIds])
-                  }
-                  style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                >
-                  <Text style={[styles.link, { color: colors.destructive }]}>
-                    {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
-                  </Text>
-                </Pressable>
-                {selectedReprocessableIds.length > 0 ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={
-                      batchReprocessPending || reprocessExtraction.isPending
-                    }
-                    onPress={() =>
-                      void reprocessManyExtractions([...selectedSuggestionIds])
-                    }
-                    style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                  >
-                    <Text style={[styles.link, { color: colors.primary }]}>
-                      {batchReprocessPending
-                        ? "جارٍ إرسال طلبات التحليل…"
-                        : `إعادة تحليل المحدد (${formatArabicNumber(selectedReprocessableIds.length)})`}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    setSelectedSuggestionIds(new Set());
-                    setReviewSelectionMode(false);
-                  }}
-                  style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
-                >
-                  <Text
-                    style={[styles.link, { color: colors.mutedForeground }]}
-                  >
-                    إلغاء التحديد
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
             {extractions.isRefetchError && extractions.data !== undefined ? (
               <ProductRefreshNotice
                 fetching={extractions.isFetching}
@@ -2406,9 +2468,53 @@ function ProductCatalogContent({
                 />
               </View>
             ) : extractionFilter === "updates" ? null : (
-              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                {extractionFilterDefinition.emptyMessage}
-              </Text>
+              /*
+               * An empty queue is the first thing a new merchant sees, and it
+               * used to be one grey sentence. The screen already owns both ways
+               * to fill it (the sources screen and the connected-account scan),
+               * so the empty state offers them instead of describing itself.
+               */
+              <Panel style={styles.section}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                  }}
+                >
+                  <Icon
+                    name="message-circle"
+                    size={20}
+                    color={colors.mutedForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.helper,
+                      { color: colors.foreground, flex: 1 },
+                    ]}
+                  >
+                    {extractionFilterDefinition.emptyMessage}
+                  </Text>
+                </View>
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  {extractionFilter === "pending"
+                    ? "اختر رسائل من مجموعة واتساب ليقرأها الاستخراج ويضعها هنا، أو افحص منشورات حساب متصل."
+                    : "ستظهر الاقتراحات هنا بعد أن يقرأ الاستخراج رسالة جديدة."}
+                </Text>
+                <ActionButton
+                  label="إضافة رسائل للمراجعة"
+                  icon="message-circle"
+                  onPress={() => router.push("/(tabs)/more/sources")}
+                />
+                {extractionFilter === "pending" ? (
+                  <ActionButton
+                    label="افحص محتوى حساب متصل"
+                    icon="search"
+                    secondary
+                    onPress={() => setScanPanelOpen(true)}
+                  />
+                ) : null}
+              </Panel>
             )}
             {extractionFilter === "pending" &&
             extractionSuggestions.length > 0 ? (

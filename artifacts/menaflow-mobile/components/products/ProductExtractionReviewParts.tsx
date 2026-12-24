@@ -17,6 +17,7 @@ import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs"
 import {
   formatArabicDateTime,
   formatArabicNumber,
+  formatArabicRelativeTime,
 } from "@/lib/formatting";
 import {
   productExtractionConfidenceReasons,
@@ -464,10 +465,25 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
     suggestion.classification === "product" && uniqueMediaCount > 1
       ? `${formatArabicNumber(uniqueMediaCount)} صور`
       : null;
+  /*
+   * The row's triage facts, on the collapsed card. A queue of 285 rows is read
+   * by scanning: who wrote it (a customer's message is a question, not a fact
+   * about the product) and how old it is decide whether the row is opened at
+   * all. Both lived only inside the expanded card before.
+   */
+  const senderMeta =
+    suggestion.senderRole === "merchant"
+      ? "من التاجر"
+      : suggestion.senderRole === "customer"
+        ? "من عميل"
+        : null;
+  const ageLabel = formatArabicRelativeTime(suggestion.createdAt);
   const headerMeta = [
     showStatus ? extractionStatusLabel(suggestion) : null,
+    senderMeta,
     group,
     mediaCountLabel,
+    ageLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -483,7 +499,7 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
             {summary.title}
           </Text>
           {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>الوصف غير متوفر — أكمله قبل النشر</Text>
+            <Text style={[styles.helper, { color: colors.mutedForeground }]}>الوصف غير متوفر — أضفه من المحرّر</Text>
           ) : null}
           {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
             <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
@@ -493,7 +509,7 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
           ) : null}
           {headerMeta ? (
             <Text
-              numberOfLines={1}
+              numberOfLines={2}
               style={[styles.helper, { color: colors.mutedForeground }]}
             >
               {headerMeta}
@@ -776,7 +792,7 @@ export function ProductExtractionCard({
               : (suggestion.extractedData.name ?? "اقتراح بدون اسم واضح")}
           </Text>
           {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
-            <Text style={[styles.helper, { color: colors.warning }]}>الوصف غير متوفر — أكمله قبل النشر</Text>
+            <Text style={[styles.helper, { color: colors.mutedForeground }]}>الوصف غير متوفر — أضفه من المحرّر</Text>
           ) : null}
           {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
             <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
@@ -1414,7 +1430,7 @@ export function ProductExtractionCard({
         <ActionButton label="إعادة إلى المراجعة" icon="refresh-cw" disabled={actionPending} onPress={onRestore} />
       ) : product ? (
         <ActionButton
-          label="مراجعة مسودة المنتج"
+          label="راجع المسودة في المحرّر"
           icon="edit-3"
           onPress={() => onEditProduct(product)}
         />
@@ -1478,7 +1494,7 @@ export function ProductExtractionCard({
               />
             ) : null}
             <ActionButton
-              label="تعديل كمسودة"
+              label="فتح المحرّر"
               icon="edit-3"
               secondary
               compact
@@ -1502,8 +1518,8 @@ export function ProductExtractionCard({
         ) : (
           <ActionButton
             label={suggestion.status === "possible_duplicate"
-              ? "إنشاء مسودة لمنتج مختلف"
-              : "مراجعة وتعديل المسودة"}
+              ? "فتح محرّر لمنتج مختلف"
+              : "استكمال البيانات في المحرّر"}
             icon="file-plus"
             secondary={suggestion.status === "possible_duplicate"}
             disabled={actionPending}
