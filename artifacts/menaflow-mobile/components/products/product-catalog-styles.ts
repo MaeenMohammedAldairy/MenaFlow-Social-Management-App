@@ -48,6 +48,8 @@ export const styles = StyleSheet.create({
   },
   bulkApproveCopy: { flex: 1, minWidth: 190, gap: 2 },
   bulkApproveTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
+  /* A two-bar placeholder for a panel that is still loading. */
+  reviewSkeleton: { gap: 9, padding: 14 },
   /* A card-shaped placeholder: same rhythm as the real card it replaces. */
   reviewCardSkeleton: { gap: 10 },
   reviewSkeletonRow: {
