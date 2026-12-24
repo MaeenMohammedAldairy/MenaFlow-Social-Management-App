@@ -75,17 +75,29 @@ export function ungrammaticalCounts(source) {
 test("counted nouns go through the Arabic count helper", () => {
   const offenders = [];
   for (const file of tsxFiles()) {
-    for (const { line, text } of ungrammaticalCounts(readFileSync(file, "utf8"))) {
+    for (const { line, text } of ungrammaticalCounts(
+      readFileSync(file, "utf8"),
+    )) {
       offenders.push(`${file.replace(ROOT, "")}:${line} — ${text}`);
     }
   }
-  assert.deepEqual(offenders, [], `numbers glued to a plural noun:\n  ${offenders.join("\n  ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `numbers glued to a plural noun:\n  ${offenders.join("\n  ")}`,
+  );
 });
 
 test("the rule bites on the bare shape and forgives the handled one", () => {
-  assert.equal(ungrammaticalCounts("const s = `تم تأكيد ${formatArabicNumber(n)} طلبات.`;").length, 1);
   assert.equal(
-    ungrammaticalCounts("const s = `تم تأكيد ${arabicCountPhrase(n, forms)} بنجاح.`;").length,
+    ungrammaticalCounts("const s = `تم تأكيد ${formatArabicNumber(n)} طلبات.`;")
+      .length,
+    1,
+  );
+  assert.equal(
+    ungrammaticalCounts(
+      "const s = `تم تأكيد ${arabicCountPhrase(n, forms)} بنجاح.`;",
+    ).length,
     0,
   );
   const handled = [
@@ -95,5 +107,9 @@ test("the rule bites on the bare shape and forgives the handled one", () => {
   ].join("\n");
   assert.equal(ungrammaticalCounts(handled).length, 0);
   // durations are not counted nouns
-  assert.equal(ungrammaticalCounts("const s = `آخر ${formatArabicNumber(7)} أيام`;").length, 0);
+  assert.equal(
+    ungrammaticalCounts("const s = `آخر ${formatArabicNumber(7)} أيام`;")
+      .length,
+    0,
+  );
 });

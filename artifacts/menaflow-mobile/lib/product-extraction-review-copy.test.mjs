@@ -473,10 +473,7 @@ test("source-linked results stay in a separate section with explicit review", ()
   );
   assert.match(mobileScreen, /ListHeaderComponent=/);
   assert.match(mobileScreen, /ListFooterComponent=/);
-  assert.match(
-    mobileScreen,
-    /data=\{reviewListData\}/,
-  );
+  assert.match(mobileScreen, /data=\{reviewListData\}/);
   // Cards are rows now; only id lists are still mapped.
   assert.doesNotMatch(
     mobileScreen,
@@ -670,7 +667,10 @@ test("the review list owns its scrolling, refreshing and place-keeping", () => {
     /stickyFooter=\{selectionFooter \|\| reviewProgressFooter\}/,
   );
   // A queue of cards is not a dashboard: the reading column stays narrow.
-  assert.match(mobileScreen, /contentMaxWidth=\{reviewScreen \? 880 : undefined\}/);
+  assert.match(
+    mobileScreen,
+    /contentMaxWidth=\{reviewScreen \? 880 : undefined\}/,
+  );
   // Pull-to-refresh belongs to the list now; Page ignores it when scroll=false.
   assert.doesNotMatch(mobileScreen, /<Page[^>]*refreshControl/);
   assert.match(mobileScreen, /refreshControl=\{catalogRefreshControl\}/);
@@ -694,7 +694,10 @@ test("the candidate-posts panel travels with the footer, not the header", () => 
 });
 
 test("the store price preference is read once, then written, never the reverse", () => {
-  assert.match(mobileScreen, /const pricePreferencesHydrated = useRef\(false\)/);
+  assert.match(
+    mobileScreen,
+    /const pricePreferencesHydrated = useRef\(false\)/,
+  );
   assert.match(
     mobileScreen,
     /if \(!pricePreferencesHydrated\.current\) return;/,
@@ -753,23 +756,35 @@ test("a whole page can be selected for one bulk action, within a cap", () => {
 test("the arrow keys walk the queue on web, and stop at the edges", () => {
   // A dialog owns the keyboard; a handler that used the key wins.
   assert.match(mobileScreen, /if \(event\.defaultPrevented\) return;/);
-  assert.match(mobileScreen, /target\?\.closest\?\.\('\[role="dialog"\]'\)\) return;/);
+  assert.match(
+    mobileScreen,
+    /target\?\.closest\?\.\('\[role="dialog"\]'\)\) return;/,
+  );
   assert.match(
     mobileScreen,
     /if \(Platform\.OS !== "web" \|\| !reviewScreen \|\| activeTab !== "extractions"\) \{/,
   );
   // Typing must never be intercepted, and no card has to be open to ignore a key.
-  assert.match(mobileScreen, /tag === "input" \|\| tag === "textarea" \|\| target\?\.isContentEditable/);
+  assert.match(
+    mobileScreen,
+    /tag === "input" \|\| tag === "textarea" \|\| target\?\.isContentEditable/,
+  );
   assert.match(
     mobileScreen,
     /event\.key === "ArrowLeft" \? index \+ 1 : index - 1/,
   );
-  assert.match(mobileScreen, /window\.removeEventListener\("keydown", handleKey\)/);
+  assert.match(
+    mobileScreen,
+    /window\.removeEventListener\("keydown", handleKey\)/,
+  );
 });
 
 test("the queue can be walked from the bottom of the screen", () => {
   assert.match(mobileScreen, /const reviewProgressFooter =/);
-  assert.match(mobileScreen, /const reviewPositionLabel = \(index: number\) =>/);
+  assert.match(
+    mobileScreen,
+    /const reviewPositionLabel = \(index: number\) =>/,
+  );
   // Never claim a 50-row queue while 285 wait on the server.
   assert.match(
     mobileScreen,

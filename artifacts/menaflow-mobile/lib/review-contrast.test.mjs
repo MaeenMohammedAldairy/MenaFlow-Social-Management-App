@@ -49,7 +49,9 @@ function channel(value) {
 
 function luminance(hex) {
   const h = hex.replace("#", "");
-  const [r, g, b] = [0, 2, 4].map((i) => channel(parseInt(h.slice(i, i + 2), 16)));
+  const [r, g, b] = [0, 2, 4].map((i) =>
+    channel(parseInt(h.slice(i, i + 2), 16)),
+  );
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
@@ -114,7 +116,9 @@ for (const theme of ["light", "dark"]) {
       }
       const value = ratio(colors[fg], colors[bg]);
       if (value < 4.5) {
-        failures.push(`${label}: ${value.toFixed(2)}:1 (${colors[fg]} on ${colors[bg]})`);
+        failures.push(
+          `${label}: ${value.toFixed(2)}:1 (${colors[fg]} on ${colors[bg]})`,
+        );
       }
     }
     for (const [label, fg, bg] of OUTLINE_PAIRS) {
@@ -124,11 +128,21 @@ for (const theme of ["light", "dark"]) {
       }
       const value = ratio(colors[fg], colors[bg]);
       if (value < 3) {
-        failures.push(`${label}: ${value.toFixed(2)}:1 (${colors[fg]} on ${bg})`);
+        failures.push(
+          `${label}: ${value.toFixed(2)}:1 (${colors[fg]} on ${bg})`,
+        );
       }
     }
-    assert.deepEqual(missing, [], `palette has no token for: ${missing.join(", ")}`);
-    assert.deepEqual(failures, [], `below the contrast floor —\n${failures.join("\n")}`);
+    assert.deepEqual(
+      missing,
+      [],
+      `palette has no token for: ${missing.join(", ")}`,
+    );
+    assert.deepEqual(
+      failures,
+      [],
+      `below the contrast floor —\n${failures.join("\n")}`,
+    );
   });
 }
 
@@ -190,7 +204,8 @@ test("a chip outline is not the card hairline", () => {
   const light = palette("light");
   assert.notEqual(light.controlBorder, light.border);
   assert.ok(
-    ratio(light.controlBorder, light.background) > ratio(light.border, light.background) * 2,
+    ratio(light.controlBorder, light.background) >
+      ratio(light.border, light.background) * 2,
     "controlBorder must stay clearly darker than border",
   );
 });

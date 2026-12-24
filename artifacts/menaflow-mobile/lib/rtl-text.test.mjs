@@ -23,7 +23,8 @@ function sources(dir = ROOT) {
     if (entry === "node_modules" || entry.startsWith(".")) continue;
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) out.push(...sources(full));
-    else if (/\.(tsx|ts)$/.test(entry) && !entry.includes(".test.")) out.push(full);
+    else if (/\.(tsx|ts)$/.test(entry) && !entry.includes(".test."))
+      out.push(full);
   }
   return out;
 }
@@ -43,7 +44,8 @@ function stripComments(source) {
 /** Lines around `offset` that belong to the same object literal. */
 function blockAround(source, offset) {
   const before = source.lastIndexOf("{", offset);
-  if (before === -1) return source.slice(Math.max(0, offset - 200), offset + 200);
+  if (before === -1)
+    return source.slice(Math.max(0, offset - 200), offset + 200);
   let depth = 0;
   for (let i = before; i < source.length; i += 1) {
     if (source[i] === "{") depth += 1;
@@ -83,7 +85,9 @@ test("Arabic text is not pinned to the physical left", () => {
 
 test("the scan forgives an ltr block and catches a bare one", () => {
   assert.deepEqual(
-    physicalLeftAlignments(`const a = {\n  ltrInput: { textAlign: "left", writingDirection: "ltr" },\n};`),
+    physicalLeftAlignments(
+      `const a = {\n  ltrInput: { textAlign: "left", writingDirection: "ltr" },\n};`,
+    ),
     [],
   );
   assert.deepEqual(

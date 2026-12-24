@@ -118,8 +118,5 @@ test("review events carry only whitelisted tab, reason and count", () => {
     "screen",
   ]);
 
-  assert.equal(
-    buildReviewCapturePayload({ ...base, distinctId: "" }),
-    null,
-  );
+  assert.equal(buildReviewCapturePayload({ ...base, distinctId: "" }), null);
 });

@@ -47,7 +47,8 @@ function openingTag(source, start) {
     const ch = source[i];
     if (ch === "{") depth += 1;
     else if (ch === "}") depth -= 1;
-    else if (ch === ">" && depth === 0) return { tag: source.slice(start, i + 1), end: i + 1 };
+    else if (ch === ">" && depth === 0)
+      return { tag: source.slice(start, i + 1), end: i + 1 };
   }
   return null;
 }
@@ -71,7 +72,11 @@ function children(source, from) {
 
 function unlabelledIconButtons(source) {
   const found = [];
-  for (let i = source.indexOf("<Pressable"); i !== -1; i = source.indexOf("<Pressable", i + 1)) {
+  for (
+    let i = source.indexOf("<Pressable");
+    i !== -1;
+    i = source.indexOf("<Pressable", i + 1)
+  ) {
     const open = openingTag(source, i);
     if (!open) continue;
     const body = children(source, open.end);

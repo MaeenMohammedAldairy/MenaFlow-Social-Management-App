@@ -18,7 +18,13 @@ const ts = require("typescript");
 
 /** Parse a .tsx file and return its source file node. */
 export function parse(source, fileName = "file.tsx") {
-  return ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  return ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
 }
 
 /**
@@ -57,7 +63,8 @@ export function hasProp(node, prop) {
 /** The value of a JSX attribute as source text, braces stripped: `scroll={false}` -> "false". */
 export function propText(node, prop) {
   const attr = attributesOf(node).find(
-    (candidate) => ts.isJsxAttribute(candidate) && candidate.name.getText() === prop,
+    (candidate) =>
+      ts.isJsxAttribute(candidate) && candidate.name.getText() === prop,
   );
   if (!attr?.initializer) return undefined;
   const text = attr.initializer.getText();

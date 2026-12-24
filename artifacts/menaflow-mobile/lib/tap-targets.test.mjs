@@ -103,8 +103,12 @@ export function shortPressables() {
     for (const element of found) {
       if (element.name !== "Pressable") continue;
       const line = source.slice(0, element.node.getStart()).split("\n").length;
-      const hasHitSlop = element.props.some((a) => a.name?.getText?.() === "hitSlop");
-      const styleAttr = element.props.find((a) => a.name?.getText?.() === "style");
+      const hasHitSlop = element.props.some(
+        (a) => a.name?.getText?.() === "hitSlop",
+      );
+      const styleAttr = element.props.find(
+        (a) => a.name?.getText?.() === "style",
+      );
       const text = styleAttr?.initializer?.getText() ?? "";
 
       let height = null;
@@ -113,14 +117,17 @@ export function shortPressables() {
         if (!block) continue;
         const numbers = topLevelNumbers(block);
         const candidate = numbers.height ?? numbers.minHeight;
-        if (typeof candidate === "number") height = Math.max(height ?? 0, candidate);
+        if (typeof candidate === "number")
+          height = Math.max(height ?? 0, candidate);
       }
       /*
        * A style array can also carry the height inline — `[styles.metaChip,
        * { minHeight: 44 }]` is a 44pt target whose stylesheet block says 28.
        * Reading only the named styles reported it as too small.
        */
-      for (const match of text.matchAll(/\b(?:minHeight|height):\s*([0-9.]+)\b/g)) {
+      for (const match of text.matchAll(
+        /\b(?:minHeight|height):\s*([0-9.]+)\b/g,
+      )) {
         height = Math.max(height ?? 0, Number(match[1]));
       }
 
@@ -139,7 +146,11 @@ export function shortPressables() {
 
 test("a pressable with a readable height reaches 44pt or uses hitSlop", () => {
   const { short } = shortPressables();
-  assert.deepEqual(short, [], `tap targets under ${MINIMUM}pt:\n  ${short.join("\n  ")}`);
+  assert.deepEqual(
+    short,
+    [],
+    `tap targets under ${MINIMUM}pt:\n  ${short.join("\n  ")}`,
+  );
 });
 
 test("the sweep actually measured something", () => {
@@ -152,7 +163,9 @@ test("the sweep actually measured something", () => {
 });
 
 test("nested style objects do not donate their numbers", () => {
-  const numbers = topLevelNumbers(`{ minHeight: 54, shadowOffset: { width: 0, height: 10 } }`);
+  const numbers = topLevelNumbers(
+    `{ minHeight: 54, shadowOffset: { width: 0, height: 10 } }`,
+  );
   assert.equal(numbers.minHeight, 54);
   assert.equal(numbers.height, undefined);
 });

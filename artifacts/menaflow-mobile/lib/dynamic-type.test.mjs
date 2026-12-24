@@ -72,7 +72,10 @@ function stylesModule(file) {
   const base = match[1].startsWith("@/")
     ? join(ROOT, match[1].slice(2))
     : join(file, "..", match[1]);
-  return [`${base}.ts`, `${base}.tsx`].find((candidate) => existsSync(candidate)) ?? file;
+  return (
+    [`${base}.ts`, `${base}.tsx`].find((candidate) => existsSync(candidate)) ??
+    file
+  );
 }
 
 function holdsText(node) {
@@ -80,7 +83,9 @@ function holdsText(node) {
   const visit = (child) => {
     if (found) return;
     if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) {
-      const name = child.tagName?.getText?.() ?? child.openingElement?.tagName?.getText?.();
+      const name =
+        child.tagName?.getText?.() ??
+        child.openingElement?.tagName?.getText?.();
       if (name === "Text") {
         found = true;
         return;
@@ -107,7 +112,9 @@ export function clippedBoxes() {
     }
     const styleFile = stylesModule(file);
     for (const element of found) {
-      const styleAttr = element.props.find((a) => a.name?.getText?.() === "style");
+      const styleAttr = element.props.find(
+        (a) => a.name?.getText?.() === "style",
+      );
       const text = styleAttr?.initializer?.getText() ?? "";
       if (!text) continue;
 
@@ -119,7 +126,9 @@ export function clippedBoxes() {
         if (match) height = Math.max(height ?? 0, Number(match[1]));
       }
       // inline heights, same treatment: `{ height: 20 }` counts, a shadowOffset does not
-      for (const match of topLevel(text).matchAll(/(?<!\w)height:\s*([0-9.]+)\b/g)) {
+      for (const match of topLevel(text).matchAll(
+        /(?<!\w)height:\s*([0-9.]+)\b/g,
+      )) {
         height = Math.max(height ?? 0, Number(match[1]));
       }
 
@@ -127,7 +136,9 @@ export function clippedBoxes() {
       fixedHeights += 1;
       if (height >= 44 || !holdsText(element.node)) continue;
       const line = source.slice(0, element.node.getStart()).split("\n").length;
-      clipped.push(`${file.replace(ROOT, "")}:${line} — ${element.name} fixed at ${height}pt holds text`);
+      clipped.push(
+        `${file.replace(ROOT, "")}:${line} — ${element.name} fixed at ${height}pt holds text`,
+      );
     }
   }
   return { clipped, fixedHeights };
@@ -135,7 +146,11 @@ export function clippedBoxes() {
 
 test("a box holding text is not pinned to a fixed height below 44pt", () => {
   const { clipped } = clippedBoxes();
-  assert.deepEqual(clipped, [], `text that cannot grow:\n  ${clipped.join("\n  ")}`);
+  assert.deepEqual(
+    clipped,
+    [],
+    `text that cannot grow:\n  ${clipped.join("\n  ")}`,
+  );
 });
 
 test("the sweep still measures fixed heights", () => {

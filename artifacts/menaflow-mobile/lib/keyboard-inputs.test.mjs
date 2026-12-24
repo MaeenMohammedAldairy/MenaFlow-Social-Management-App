@@ -61,10 +61,13 @@ function handedToListChrome(input) {
   return input.ancestors.some((ancestor) =>
     ancestor.props.some((attr) => {
       const name = attr.name?.getText?.() ?? "";
-      if (!/^(header|ListHeaderComponent|ListFooterComponent)$/.test(name)) return false;
+      if (!/^(header|ListHeaderComponent|ListFooterComponent)$/.test(name))
+        return false;
       const initializer = attr.initializer;
       if (!initializer) return false;
-      return initializer.pos <= input.node.pos && input.node.end <= initializer.end;
+      return (
+        initializer.pos <= input.node.pos && input.node.end <= initializer.end
+      );
     }),
   );
 }
@@ -81,7 +84,9 @@ export function unguardedInputs(source, fileName = "sample.tsx") {
 
     if (chain.some((item) => KEYBOARD_AWARE.has(item.name))) continue;
 
-    const scrollHost = [...chain].reverse().find((item) => SCROLLERS.has(item.name));
+    const scrollHost = [...chain]
+      .reverse()
+      .find((item) => SCROLLERS.has(item.name));
     if (scrollHost) continue;
     if (handedToListChrome(input)) continue;
 
@@ -108,10 +113,16 @@ test("an input outside a scroll container sits in a keyboard-aware parent", () =
         offenders.push(`${file.replace(ROOT, "")} — ${problem}`);
       }
     } catch (error) {
-      offenders.push(`${file.replace(ROOT, "")} — could not parse: ${error.message}`);
+      offenders.push(
+        `${file.replace(ROOT, "")} — could not parse: ${error.message}`,
+      );
     }
   }
-  assert.deepEqual(offenders, [], `inputs a keyboard can cover:\n  ${offenders.join("\n  ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `inputs a keyboard can cover:\n  ${offenders.join("\n  ")}`,
+  );
 });
 
 test("the scan tells a dock apart from a field inside a list", () => {

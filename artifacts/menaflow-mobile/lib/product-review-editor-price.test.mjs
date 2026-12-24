@@ -280,19 +280,27 @@ test("the collapsed card says which kind of row it is", () => {
   assert.equal(reviewCardReadiness(row({ canQuickApprove: true })), "approve");
   // No blocking reason at all is the same answer, even from an older cache.
   assert.equal(
-    reviewCardReadiness(row({ reviewReasons: [reason("vision_unverified", "source", false)] })),
+    reviewCardReadiness(
+      row({ reviewReasons: [reason("vision_unverified", "source", false)] }),
+    ),
     "approve",
   );
   // Currency and availability are questions the card itself can ask.
   assert.equal(
     reviewCardReadiness(
-      row({ canQuickApprove: false, reviewReasons: [reason("missing_currency", "currency")] }),
+      row({
+        canQuickApprove: false,
+        reviewReasons: [reason("missing_currency", "currency")],
+      }),
     ),
     "answer",
   );
   assert.equal(
     reviewCardReadiness(
-      row({ canQuickApprove: false, reviewReasons: [reason("missing_price", "price")] }),
+      row({
+        canQuickApprove: false,
+        reviewReasons: [reason("missing_price", "price")],
+      }),
     ),
     "answer",
   );
@@ -300,13 +308,19 @@ test("the collapsed card says which kind of row it is", () => {
   // be judged from the card: both end in the editor.
   assert.equal(
     reviewCardReadiness(
-      row({ canQuickApprove: false, reviewReasons: [reason("variant_unverified", "price")] }),
+      row({
+        canQuickApprove: false,
+        reviewReasons: [reason("variant_unverified", "price")],
+      }),
     ),
     "editor",
   );
   assert.equal(
     reviewCardReadiness(
-      row({ canQuickApprove: false, reviewReasons: [reason("media_unreadable", "media")] }),
+      row({
+        canQuickApprove: false,
+        reviewReasons: [reason("media_unreadable", "media")],
+      }),
     ),
     "editor",
   );
@@ -315,13 +329,19 @@ test("the collapsed card says which kind of row it is", () => {
     reviewCardReadiness(
       row({
         canQuickApprove: false,
-        reviewReasons: [reason("missing_currency", "currency"), reason("missing_name", "name")],
+        reviewReasons: [
+          reason("missing_currency", "currency"),
+          reason("missing_name", "name"),
+        ],
       }),
     ),
     "editor",
   );
   // Not an open product row: nothing to say about readiness.
-  assert.equal(reviewCardReadiness(row({ classification: "not_product" })), "other");
+  assert.equal(
+    reviewCardReadiness(row({ classification: "not_product" })),
+    "other",
+  );
   assert.equal(reviewCardReadiness(row({ status: "draft_created" })), "other");
 });
 

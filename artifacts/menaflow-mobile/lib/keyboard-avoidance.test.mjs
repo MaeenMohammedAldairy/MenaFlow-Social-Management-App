@@ -52,7 +52,8 @@ function sources(dir = ROOT, out = []) {
   return out;
 }
 
-const lineOf = (source, node) => source.slice(0, node.getStart()).split("\n").length;
+const lineOf = (source, node) =>
+  source.slice(0, node.getStart()).split("\n").length;
 
 /** Rule 1 as a pure function, so the guard can be tested on a snippet. */
 export function inertAvoidingViews(source) {
@@ -60,7 +61,12 @@ export function inertAvoidingViews(source) {
     .filter((el) => el.name === "KeyboardAvoidingView")
     .filter((el) => {
       const behavior = propText(el.node, "behavior");
-      return behavior === undefined || behavior === "undefined" || behavior === "false" || behavior === "";
+      return (
+        behavior === undefined ||
+        behavior === "undefined" ||
+        behavior === "false" ||
+        behavior === ""
+      );
     })
     .map((el) => lineOf(source, el.node));
 }
@@ -72,10 +78,13 @@ export function scrollsThatEatTheTap(source) {
   for (const scroll of els) {
     if (!SCROLL_CONTAINERS.has(scroll.name)) continue;
     const inputs = els.filter(
-      (el) => TEXT_INPUTS.has(el.name) && el.ancestors.some((a) => a.node === scroll.node),
+      (el) =>
+        TEXT_INPUTS.has(el.name) &&
+        el.ancestors.some((a) => a.node === scroll.node),
     );
     if (!inputs.length) continue;
-    if (propText(scroll.node, "keyboardShouldPersistTaps") !== undefined) continue;
+    if (propText(scroll.node, "keyboardShouldPersistTaps") !== undefined)
+      continue;
     found.push(lineOf(source, scroll.node));
   }
   return found;
@@ -86,14 +95,23 @@ test("keyboard avoidance is actually wired on every view that claims it", () => 
   let avoidingViews = 0;
   for (const file of sources()) {
     const source = readFileSync(file, "utf8");
-    avoidingViews += elements(source, file).filter((el) => el.name === "KeyboardAvoidingView").length;
+    avoidingViews += elements(source, file).filter(
+      (el) => el.name === "KeyboardAvoidingView",
+    ).length;
     for (const line of inertAvoidingViews(source)) {
       offenders.push(`${file.replace(ROOT, "")}:${line}`);
     }
   }
   // floor: if the scanner ever stops seeing these, the guard must not pass on nothing
-  assert.ok(avoidingViews >= 4, `only ${avoidingViews} KeyboardAvoidingView found — scanner broken?`);
-  assert.deepEqual(offenders, [], `KeyboardAvoidingView without behavior (inert on iOS):\n  ${offenders.join("\n  ")}`);
+  assert.ok(
+    avoidingViews >= 4,
+    `only ${avoidingViews} KeyboardAvoidingView found — scanner broken?`,
+  );
+  assert.deepEqual(
+    offenders,
+    [],
+    `KeyboardAvoidingView without behavior (inert on iOS):\n  ${offenders.join("\n  ")}`,
+  );
 });
 
 test("a scrollable form keeps the keyboard up so the first tap lands", () => {
@@ -105,28 +123,53 @@ test("a scrollable form keeps the keyboard up so the first tap lands", () => {
     for (const scroll of els) {
       if (!SCROLL_CONTAINERS.has(scroll.name)) continue;
       const inputs = els.filter(
-        (el) => TEXT_INPUTS.has(el.name) && el.ancestors.some((a) => a.node === scroll.node),
+        (el) =>
+          TEXT_INPUTS.has(el.name) &&
+          el.ancestors.some((a) => a.node === scroll.node),
       );
       if (inputs.length) scrollsWithInputs++;
     }
-    for (const line of scrollsThatEatTheTap(source)) offenders.push(`${file.replace(ROOT, "")}:${line}`);
+    for (const line of scrollsThatEatTheTap(source))
+      offenders.push(`${file.replace(ROOT, "")}:${line}`);
   }
-  assert.ok(scrollsWithInputs >= 2, `only ${scrollsWithInputs} scrollable form found — scanner broken?`);
-  assert.deepEqual(offenders, [], `scroll container with inputs missing keyboardShouldPersistTaps:\n  ${offenders.join("\n  ")}`);
+  assert.ok(
+    scrollsWithInputs >= 2,
+    `only ${scrollsWithInputs} scrollable form found — scanner broken?`,
+  );
+  assert.deepEqual(
+    offenders,
+    [],
+    `scroll container with inputs missing keyboardShouldPersistTaps:\n  ${offenders.join("\n  ")}`,
+  );
 });
 
 test("both rules bite on a snippet, and forgive the fixed shape", () => {
-  assert.deepEqual(inertAvoidingViews("<KeyboardAvoidingView style={s.wrap}>{children}</KeyboardAvoidingView>"), [1]);
   assert.deepEqual(
-    inertAvoidingViews('<KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} />'),
+    inertAvoidingViews(
+      "<KeyboardAvoidingView style={s.wrap}>{children}</KeyboardAvoidingView>",
+    ),
+    [1],
+  );
+  assert.deepEqual(
+    inertAvoidingViews(
+      '<KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} />',
+    ),
     [],
   );
 
-  assert.deepEqual(scrollsThatEatTheTap("<ScrollView><TextInput value={v} /></ScrollView>"), [1]);
   assert.deepEqual(
-    scrollsThatEatTheTap('<ScrollView keyboardShouldPersistTaps="handled"><TextInput value={v} /></ScrollView>'),
+    scrollsThatEatTheTap("<ScrollView><TextInput value={v} /></ScrollView>"),
+    [1],
+  );
+  assert.deepEqual(
+    scrollsThatEatTheTap(
+      '<ScrollView keyboardShouldPersistTaps="handled"><TextInput value={v} /></ScrollView>',
+    ),
     [],
   );
   // a ScrollView with no field in it is not a form and must not be flagged
-  assert.deepEqual(scrollsThatEatTheTap("<ScrollView><Text>مرحبًا</Text></ScrollView>"), []);
+  assert.deepEqual(
+    scrollsThatEatTheTap("<ScrollView><Text>مرحبًا</Text></ScrollView>"),
+    [],
+  );
 });

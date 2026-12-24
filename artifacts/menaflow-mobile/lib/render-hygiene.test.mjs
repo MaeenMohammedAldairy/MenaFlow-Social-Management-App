@@ -30,18 +30,29 @@ function walk(dir = ROOT) {
   for (const entry of readdirSync(dir)) {
     if (entry === "node_modules" || entry.startsWith(".")) continue;
     const full = join(dir, entry);
-    out.push(...(statSync(full).isDirectory() ? walk(full) : entry.endsWith(".tsx") ? [full] : []));
+    out.push(
+      ...(statSync(full).isDirectory()
+        ? walk(full)
+        : entry.endsWith(".tsx")
+          ? [full]
+          : []),
+    );
   }
   return out;
 }
 
-const isJsx = (node) => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
+const isJsx = (node) =>
+  ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
 const nameOf = (node) =>
   node.tagName?.getText?.() ?? node.openingElement?.tagName?.getText?.() ?? "";
 const attrs = (node) =>
-  node.attributes?.properties ?? node.openingElement?.attributes?.properties ?? [];
+  node.attributes?.properties ??
+  node.openingElement?.attributes?.properties ??
+  [];
 const hasAttr = (node, name) =>
-  attrs(node).some((attr) => ts.isJsxAttribute(attr) && attr.name.getText() === name);
+  attrs(node).some(
+    (attr) => ts.isJsxAttribute(attr) && attr.name.getText() === name,
+  );
 
 function lineOf(source, node) {
   return source.slice(0, node.getStart()).split("\n").length;
@@ -64,19 +75,38 @@ function any(node, predicate) {
 }
 
 export function listProblems(source, fileName = "sample.tsx") {
-  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const file = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
   const problems = [];
   let maps = 0;
 
   const visit = (node, insideList) => {
-    if (ts.isCallExpression(node) && node.expression.getText().endsWith(".map")) {
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.getText().endsWith(".map")
+    ) {
       const callback = node.arguments[0];
-      if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) {
+      if (
+        callback &&
+        (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))
+      ) {
         const returnsJsx = any(callback.body, isJsx);
         if (returnsJsx) {
           maps += 1;
-          if (!any(callback.body, (child) => isJsx(child) && hasAttr(child, "key"))) {
-            problems.push(`${fileName}:${lineOf(source, node)} .map() returns JSX with no key`);
+          if (
+            !any(
+              callback.body,
+              (child) => isJsx(child) && hasAttr(child, "key"),
+            )
+          ) {
+            problems.push(
+              `${fileName}:${lineOf(source, node)} .map() returns JSX with no key`,
+            );
           }
         }
       }
@@ -86,19 +116,29 @@ export function listProblems(source, fileName = "sample.tsx") {
       const name = nameOf(node);
       if (name === "FlatList" || name === "SectionList") {
         if (!hasAttr(node, "keyExtractor")) {
-          problems.push(`${fileName}:${lineOf(source, node)} ${name} without keyExtractor`);
+          problems.push(
+            `${fileName}:${lineOf(source, node)} ${name} without keyExtractor`,
+          );
         }
         if (insideList) {
-          problems.push(`${fileName}:${lineOf(source, node)} ${name} nested in ${insideList}`);
+          problems.push(
+            `${fileName}:${lineOf(source, node)} ${name} nested in ${insideList}`,
+          );
         }
         ts.forEachChild(node, (child) => visit(child, name));
         return;
       }
       if (name === "Pressable") {
-        const role = attrs(node).find((a) => ts.isJsxAttribute(a) && a.name.getText() === "accessibilityRole");
+        const role = attrs(node).find(
+          (a) =>
+            ts.isJsxAttribute(a) && a.name.getText() === "accessibilityRole",
+        );
         const roleText = role?.initializer?.getText() ?? "";
         if (/"(switch|checkbox|radio|tab)"/.test(roleText)) {
-          const state = attrs(node).find((a) => ts.isJsxAttribute(a) && a.name.getText() === "accessibilityState");
+          const state = attrs(node).find(
+            (a) =>
+              ts.isJsxAttribute(a) && a.name.getText() === "accessibilityState",
+          );
           const stateText = state?.initializer?.getText() ?? "";
           if (!/checked|selected/.test(stateText)) {
             problems.push(
@@ -120,31 +160,47 @@ test("lists keep their keys and their toggles keep their state", () => {
   for (const file of walk()) {
     const source = readFileSync(file, "utf8");
     try {
-      for (const problem of listProblems(source, file.replace(ROOT, "")).problems) {
+      for (const problem of listProblems(source, file.replace(ROOT, ""))
+        .problems) {
         offenders.push(problem);
       }
     } catch (error) {
-      offenders.push(`${file.replace(ROOT, "")} — could not parse: ${error.message}`);
+      offenders.push(
+        `${file.replace(ROOT, "")} — could not parse: ${error.message}`,
+      );
     }
   }
-  assert.deepEqual(offenders, [], `render hygiene:\n  ${offenders.join("\n  ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `render hygiene:\n  ${offenders.join("\n  ")}`,
+  );
 });
 
 test("the sweep found the maps it is supposed to judge", () => {
   let maps = 0;
   for (const file of walk()) {
-    maps += listProblems(readFileSync(file, "utf8"), file.replace(ROOT, "")).maps;
+    maps += listProblems(
+      readFileSync(file, "utf8"),
+      file.replace(ROOT, ""),
+    ).maps;
   }
-  assert.ok(maps >= FLOOR_MAPS, `only ${maps} JSX maps found (floor ${FLOOR_MAPS})`);
+  assert.ok(
+    maps >= FLOOR_MAPS,
+    `only ${maps} JSX maps found (floor ${FLOOR_MAPS})`,
+  );
 });
 
 test("the rules bite", () => {
   assert.deepEqual(
-    listProblems(`const a = items.map((item) => <View>{item.name}</View>);`).problems,
+    listProblems(`const a = items.map((item) => <View>{item.name}</View>);`)
+      .problems,
     ["sample.tsx:1 .map() returns JSX with no key"],
   );
   assert.deepEqual(
-    listProblems(`const a = items.map((item) => <View key={item.id}>{item.name}</View>);`).problems,
+    listProblems(
+      `const a = items.map((item) => <View key={item.id}>{item.name}</View>);`,
+    ).problems,
     [],
   );
   assert.deepEqual(
@@ -152,8 +208,9 @@ test("the rules bite", () => {
     ["sample.tsx:1 FlatList without keyExtractor"],
   );
   assert.deepEqual(
-    listProblems(`<Pressable accessibilityRole="checkbox" onPress={x} />`).problems,
-    ["sample.tsx:1 a \"checkbox\" toggle never says checked or selected"],
+    listProblems(`<Pressable accessibilityRole="checkbox" onPress={x} />`)
+      .problems,
+    ['sample.tsx:1 a "checkbox" toggle never says checked or selected'],
   );
   assert.deepEqual(
     listProblems(

@@ -27,7 +27,10 @@ const FILES = {
 
 /** Read one `key: { ... }` block out of a file's source. */
 function styleBlock(fileName, key) {
-  const source = readFileSync(new URL(`../${fileName}`, import.meta.url), "utf8");
+  const source = readFileSync(
+    new URL(`../${fileName}`, import.meta.url),
+    "utf8",
+  );
   const start = source.search(new RegExp(`^ {2}${key}: \\{`, "m"));
   assert.ok(start >= 0, `${key} not found in ${fileName}`);
   let depth = 0;
@@ -105,5 +108,8 @@ test("the review card's details strip and footer stay thumb-sized", () => {
    */
   const block = styleBlock(FILES.review, "reviewCardFooter");
   const value = numberFrom(block, "minHeight");
-  assert.ok(value !== null && value >= 44, "reviewCardFooter lost its 44pt height");
+  assert.ok(
+    value !== null && value >= 44,
+    "reviewCardFooter lost its 44pt height",
+  );
 });

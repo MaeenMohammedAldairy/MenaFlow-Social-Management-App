@@ -24,10 +24,7 @@ import { ts } from "./jsx-scan.mjs";
 const ROOT = new URL("..", import.meta.url).pathname;
 const ARABIC_INDIC = /[\u0660-\u0669\u06F0-\u06F9]/;
 /** The digit tables themselves: the only literals whose job is Arabic-Indic. */
-const DIGIT_TABLES = new Set([
-  "٠١٢٣٤٥٦٧٨٩",
-  "۰۱۲۳۴۵۶۷۸۹",
-]);
+const DIGIT_TABLES = new Set(["٠١٢٣٤٥٦٧٨٩", "۰۱۲۳۴۵۶۷۸۹"]);
 
 function walk(dir = ROOT) {
   const out = [];
@@ -35,7 +32,10 @@ function walk(dir = ROOT) {
     if (entry === "node_modules" || entry.startsWith(".")) continue;
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) out.push(...walk(full));
-    else if ((entry.endsWith(".tsx") || entry.endsWith(".ts")) && !entry.includes(".test.")) {
+    else if (
+      (entry.endsWith(".tsx") || entry.endsWith(".ts")) &&
+      !entry.includes(".test.")
+    ) {
       out.push(full);
     }
   }
@@ -44,7 +44,13 @@ function walk(dir = ROOT) {
 
 /** String literals in a file that carry Arabic-Indic digits, with line numbers. */
 export function arabicIndicLiterals(source, fileName = "sample.ts") {
-  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const file = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
   const found = [];
   const visit = (node) => {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
@@ -64,11 +70,20 @@ export function arabicIndicLiterals(source, fileName = "sample.ts") {
 test("hand-written copy uses the same digits as the formatter", () => {
   const offenders = [];
   for (const file of walk()) {
-    for (const { line, text } of arabicIndicLiterals(readFileSync(file, "utf8"), file)) {
-      offenders.push(`${file.replace(ROOT, "")}:${line} — ${text.slice(0, 60)}`);
+    for (const { line, text } of arabicIndicLiterals(
+      readFileSync(file, "utf8"),
+      file,
+    )) {
+      offenders.push(
+        `${file.replace(ROOT, "")}:${line} — ${text.slice(0, 60)}`,
+      );
     }
   }
-  assert.deepEqual(offenders, [], `Arabic-Indic digits in copy:\n  ${offenders.join("\n  ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `Arabic-Indic digits in copy:\n  ${offenders.join("\n  ")}`,
+  );
 });
 
 test("the digit tables stay exempt, and comments are not read", () => {
@@ -77,5 +92,8 @@ test("the digit tables stay exempt, and comments are not read", () => {
     { line: 1, text: "آخر ٢٤ ساعة" },
   ]);
   // a comment may quote the policy without failing the guard
-  assert.deepEqual(arabicIndicLiterals(`// «٢٤ ساعة» used to be written here`), []);
+  assert.deepEqual(
+    arabicIndicLiterals(`// «٢٤ ساعة» used to be written here`),
+    [],
+  );
 });
