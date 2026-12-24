@@ -44,6 +44,9 @@ const mobileScreen = [
   read("../components/products/product-catalog-helpers.ts"),
 ].join("\n");
 const mobileCatalogTabs = read("../components/products/ProductCatalogTabs.tsx");
+const mobileReviewParts = read(
+  "../components/products/ProductExtractionReviewParts.tsx",
+);
 const mobileQueueStrip = read(
   "../components/products/ProductExtractionQueueStrip.tsx",
 );
@@ -644,4 +647,58 @@ test("deep queues stop with an explanation rather than repeating a page", () => 
     serverRoute,
     /desc\(productExtractionSuggestions.createdAt\), desc\(productExtractionSuggestions.id\)/,
   );
+});
+
+/**
+ * The queue is where a merchant lives for minutes at a time, and none of what
+ * follows can be caught by a type: a ScrollView that keeps mounting every card,
+ * a refresh control left on the wrong container, a preference written before it
+ * was read. Each assertion below names one of those.
+ */
+test("the review list owns its scrolling, refreshing and place-keeping", () => {
+  assert.match(
+    mobileScreen,
+    /<Page scroll=\{false\} bottomPadding=\{0\} stickyFooter=\{selectionFooter\}>/,
+  );
+  // Pull-to-refresh belongs to the list now; Page ignores it when scroll=false.
+  assert.doesNotMatch(mobileScreen, /<Page[^>]*refreshControl/);
+  assert.match(mobileScreen, /refreshControl=\{catalogRefreshControl\}/);
+  /*
+   * A decision deletes the open row. Native keeps the viewport still; web has no
+   * such prop on its ScrollView and must not receive one.
+   */
+  assert.match(
+    mobileScreen,
+    /\.\.\.\(Platform\.OS === "web"\s*\?\s*\{\}\s*:\s*\{\s*maintainVisibleContentPosition/,
+  );
+});
+
+test("the candidate-posts panel travels with the footer, not the header", () => {
+  const footer = mobileScreen.indexOf("ListFooterComponent=");
+  const panel = mobileScreen.indexOf("<ProductCandidatePostsPanel");
+  const pageEnd = mobileScreen.indexOf("</Page>", footer);
+  assert.ok(footer !== -1 && panel !== -1 && pageEnd !== -1);
+  assert.ok(footer < panel, "the panel belongs to the list footer");
+  assert.ok(panel < pageEnd, "the panel must stay inside the reviewed page");
+});
+
+test("the store price preference is read once, then written, never the reverse", () => {
+  assert.match(mobileScreen, /const pricePreferencesHydrated = useRef\(false\)/);
+  assert.match(
+    mobileScreen,
+    /if \(!pricePreferencesHydrated\.current\) return;/,
+  );
+  assert.match(
+    mobileScreen,
+    /readPriceLabelPreferences\(\)\.then\(\(stored\) =>/,
+  );
+  assert.match(
+    mobileScreen,
+    /setPriceLabelPreference\(prev, activeWorkspaceId, label\)/,
+  );
+  // The card no longer decides which labels deserve the link with its own regex.
+  assert.match(mobileReviewParts, /isPreferenceWorthyPriceLabel\(label\)/);
+  assert.doesNotMatch(mobileReviewParts, /شمال\|جنوب\|قديم/);
+  // And it no longer apologises for a preference that disappears on reload.
+  assert.doesNotMatch(mobileReviewParts, /لهذا \$\{scope\} مؤقتًا/);
 });
