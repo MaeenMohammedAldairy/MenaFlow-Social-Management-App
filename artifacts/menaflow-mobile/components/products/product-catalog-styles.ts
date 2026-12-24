@@ -12,7 +12,7 @@ export const styles = StyleSheet.create({
     gap: 7,
   },
   senderFilterChip: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: 11,
     borderWidth: 1,
@@ -723,7 +723,7 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 40,
+    minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 8,
   },
