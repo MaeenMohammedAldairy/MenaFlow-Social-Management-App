@@ -380,6 +380,11 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
   // unlinked_at distinguishes a deliberate disconnect from a broken one
   // (strict plan Phase 1); the sources screen cannot label correctly without it.
   mena_whatsapp_connections: ["phone_digits", "unlinked_at"],
+  // The evidence behind an automatic link lives on the decision, not only on the
+  // pending candidate row (which is consumed when the pair is decided). Listed
+  // so an unmigrated deploy is caught by /api/readyz instead of silently
+  // accepting links it can never explain afterwards.
+  mena_whatsapp_content_associations: ["evidence", "confidence", "rule"],
   mena_whatsapp_direct_message_media: [
     "id",
     "owner_id",

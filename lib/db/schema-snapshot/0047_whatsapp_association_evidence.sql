@@ -1,0 +1,1 @@
+ALTER TABLE "mena_whatsapp_content_associations" ADD COLUMN "evidence" jsonb;ALTER TABLE "mena_whatsapp_content_associations" ADD COLUMN "confidence" real;ALTER TABLE "mena_whatsapp_content_associations" ADD COLUMN "rule" text;

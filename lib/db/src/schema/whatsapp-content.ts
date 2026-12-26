@@ -42,6 +42,21 @@ export const menaWhatsAppContentAssociations = pgTable(
       .notNull(),
     contentBundleId: text("content_bundle_id"),
     decidedBy: text("decided_by").notNull(),
+    /**
+     * Why this decision was made, as the deciding code saw it: the rule, the
+     * confidence, the matched words and codes, the coverage, the notes.
+     *
+     * The candidate table already carried this while a pair was pending, but a
+     * pending row is consumed when the pair is decided — so an accepted edge
+     * kept only "accepted" and lost the evidence behind it. That made an
+     * automatic link unauditable: answering "why is this photo on this ad?"
+     * meant re-deriving the score by hand from fingerprints and text.
+     */
+    evidence: jsonb("evidence").$type<Record<string, unknown> | null>(),
+    /** The confidence the deciding code reported, kept next to its evidence. */
+    confidence: real("confidence"),
+    /** The rule that produced the edge (`vision`, `proximity`, `reply`, …). */
+    rule: text("rule"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
