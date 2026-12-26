@@ -62,6 +62,7 @@ import {
   prepareAlbumFoldedSources,
 } from "./whatsapp-album-vision-folding.ts";
 import { autoAcceptWhatsAppAssociationsForWorkspace } from "./whatsapp-association-auto-accept.ts";
+import { decideWhatsAppAssociationFallback } from "./whatsapp-association-fallback.ts";
 import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts";
 import {
   hasActiveExtractionQuotaPause,
@@ -186,6 +187,7 @@ import {
 } from "./whatsapp-product-extraction-maintenance.ts";
 import {
   collectStoredVisionImages,
+  emptyStoredVisionImages,
   workspaceExtractionContext,
 } from "./whatsapp-product-extraction-vision.ts";
 import { queueUnprocessedWhatsAppProductMessages } from "./whatsapp-product-queue.ts";
@@ -1030,8 +1032,19 @@ export async function processProductExtractionJob(
     return;
   }
 
+  // A conflict is a question for the merchant, and it used to be the end of the
+  // job. `decideWhatsAppAssociationFallback` answers the part that does not need
+  // them: once the review SLA has passed, the bundle is read from its undisputed
+  // text alone. Only the anchor is known before grouping, so this first decision
+  // can allow nothing more than reading the anchor's own words — the decision
+  // taken after the members are loaded (below) can narrow further, never widen.
+  const anchorFallback = decideWhatsAppAssociationFallback({
+    jobCreatedAt: job.createdAt,
+    anchorMessageId: message.id,
+    members: [{ id: message.id, hasText: messageText(message).length > 0 }],
+  });
   const group = await resolveProductGroup(job.workspaceId, message.id);
-  if (group?.conflict) {
+  if (group?.conflict && anchorFallback.action !== "text-only") {
     await updateJob(job, {
       status: "waiting_association",
       stage: "association",
@@ -1046,14 +1059,14 @@ export async function processProductExtractionJob(
   const confirmedBundle = group?.bundleId
     ? { id: group.bundleId, messageIds: group.memberIds }
     : null;
-  const sourceMessageIds = group?.memberIds ?? [message.id];
-  const sourceMessages = await db
+  const candidateIds = group?.memberIds ?? [message.id];
+  const candidateMessages = await db
     .select()
     .from(menaWhatsAppMessages)
     .where(
       and(
         eq(menaWhatsAppMessages.workspaceId, job.workspaceId),
-        inArray(menaWhatsAppMessages.id, sourceMessageIds),
+        inArray(menaWhatsAppMessages.id, candidateIds),
       ),
     )
     // Same reasoning as the batch query above: ties are the normal case inside
@@ -1063,6 +1076,35 @@ export async function processProductExtractionJob(
       asc(menaWhatsAppMessages.mediaGroupIndex),
       asc(menaWhatsAppMessages.id),
     );
+  // The authoritative decision about a governed partial reading, taken with every
+  // member in hand. When it fires, the disputed half of the bundle — the photos —
+  // is dropped *here*, before anything opens it, and only one message's text goes
+  // on to be read. Nothing about the association is decided: the review card is
+  // untouched and re-running extraction after the merchant answers reads the whole
+  // bundle properly.
+  const associationFallback = decideWhatsAppAssociationFallback({
+    jobCreatedAt: job.createdAt,
+    anchorMessageId: message.id,
+    members: candidateMessages.map((row) => ({
+      id: row.id,
+      hasText: messageText(row).length > 0,
+    })),
+  });
+  const fallbackMessages =
+    associationFallback.action === "text-only"
+      ? candidateMessages.filter(
+          (row) => row.id === associationFallback.sourceMessageId,
+        )
+      : [];
+  // A narrowing that found nothing is not a narrowing — the group may name an id
+  // the query no longer returns — so the bundle is then read exactly as before.
+  const associationFallbackApplies = fallbackMessages.length === 1;
+  const sourceMessages = associationFallbackApplies
+    ? fallbackMessages
+    : candidateMessages;
+  const sourceMessageIds = associationFallbackApplies
+    ? [fallbackMessages[0].id]
+    : candidateIds;
   if (
     sourceMessages.length > 1 ||
     sourceMessages.some(
@@ -1075,7 +1117,11 @@ export async function processProductExtractionJob(
       sourceMessageIds,
     );
     const issue = bundleConflict(sourceMessages, categories, false);
-    if (issue) {
+    // A conflict is recorded rather than obeyed when the reading is text-only: the
+    // photos that produced it are already excluded, so proceeding cannot put a
+    // disputed product in front of the merchant. The exclusion is named in the
+    // job's event context (see `associationExcludedMessageIds` below).
+    if (issue && !associationFallbackApplies) {
       await updateJob(job, {
         status: "waiting_association",
         stage: "association",
@@ -1446,7 +1492,9 @@ export async function processProductExtractionJob(
       mediaRows: mediaRowsByMessageId.get(item.id),
       sourceMediaPayload: item.sourceMediaPayload,
     });
-  if (expectedAlbumMedia > 0) {
+  // Not for a text-only reading: there is no photo to wait for, so an album
+  // deadline or a missing sibling cannot be a reason to park it.
+  if (expectedAlbumMedia > 0 && !associationFallbackApplies) {
     const mediaTimestamps = await db
       .select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia)
@@ -1576,7 +1624,12 @@ export async function processProductExtractionJob(
       hasText: messageText(item).length > 0,
       mediaAvailable: item.mediaAvailable,
       mediaDownloadStatus: item.mediaDownloadStatus,
-      visionReadable: isVisionReadableMessage(item),
+      // A text-only reading never opens this message's photos, so their download
+      // state must not park the job: `visionReadable: false` is exactly the "this
+      // media is not part of the reading" the gate already understands.
+      visionReadable: associationFallbackApplies
+        ? false
+        : isVisionReadableMessage(item),
     })),
   );
   if (mediaGate.outcome === "terminal") {
@@ -1752,10 +1805,9 @@ export async function processProductExtractionJob(
   // («محرك قوي عالي السرعة», confidence 0.40, no price). A bundle that had text
   // was not allowed to see its images at all — a caption plus photos was read as
   // a caption.
-  const visionImages = await collectStoredVisionImages(
-    job.workspaceId,
-    sources,
-  );
+  const visionImages = associationFallbackApplies
+    ? emptyStoredVisionImages()
+    : await collectStoredVisionImages(job.workspaceId, sources);
   const visionUsed = visionImages.images.length > 0;
   const sourceMessageMetaById = new Map(
     sourceMessages.map((item) => [
@@ -1959,19 +2011,34 @@ export async function processProductExtractionJob(
   // A failed download or a lost file still outranks everything else, and a
   // re-read keeps its own name, so nothing that already had a meaning changes.
   const recordedReason: ExtractionReasonCode =
-    albumCompletion === "sealed_member_deleted"
-      ? "RECORDED_ALBUM_MEMBER_DELETED"
-      : albumCompletion === "sealed_partial"
-        ? "RECORDED_ALBUM_SEALED_PARTIAL"
-        : albumCompletion === "unknown"
-          ? "RECORDED_ALBUM_MEDIA_UNKNOWN"
-          : mediaIgnored
-            ? "RECORDED_MEDIA_PARTIAL"
-            : groupGrew
-              ? "REEXTRACTED_GROUP_GROWN"
-              : albumCompletion === "complete"
-                ? "RECORDED_ALBUM_COMPLETE"
-                : "RECORDED";
+    // First, because it is the decision that allowed this reading at all, and
+    // because «الصور لم تُقرأ لأنها بانتظار قرارك» is a different sentence from
+    // every media shortfall below it: nothing was lost, mis-fetched or deleted.
+    associationFallbackApplies
+      ? "RECORDED_ASSOCIATION_PENDING"
+      : albumCompletion === "sealed_member_deleted"
+        ? "RECORDED_ALBUM_MEMBER_DELETED"
+        : albumCompletion === "sealed_partial"
+          ? "RECORDED_ALBUM_SEALED_PARTIAL"
+          : albumCompletion === "unknown"
+            ? "RECORDED_ALBUM_MEDIA_UNKNOWN"
+            : mediaIgnored
+              ? "RECORDED_MEDIA_PARTIAL"
+              : groupGrew
+                ? "REEXTRACTED_GROUP_GROWN"
+                : albumCompletion === "complete"
+                  ? "RECORDED_ALBUM_COMPLETE"
+                  : "RECORDED";
+
+  const associationFallbackEventContext =
+    associationFallbackApplies && associationFallback.action === "text-only"
+      ? {
+          associationFallback: associationFallback.cause,
+          associationSourceMessageId: associationFallback.sourceMessageId,
+          associationExcludedMessageIds: associationFallback.excludedMessageIds,
+          associationWaitedMs: associationFallback.waitedMs,
+        }
+      : {};
 
   const senderRole: SenderRole = classifySenderRole({
     fromMe: sourceMessages.some((message) => message.fromMe),
@@ -2687,6 +2754,9 @@ export async function processProductExtractionJob(
           0,
         ),
         model: extraction.model,
+        // What was deliberately not read, and why — on the job itself, where a
+        // reviewer looks after the card is answered and the job is long complete.
+        ...associationFallbackEventContext,
       },
     },
   });

@@ -43,6 +43,16 @@ export const EXTRACTION_REASON_CODES = [
   /** A readable offer exists but some of its photos are gone forever. */
   "RECORDED_MEDIA_PARTIAL",
   /**
+   * The bundle's photos that should describe the offer cannot be agreed on, so
+   * the offer was read from its undisputed text alone and the photos were left
+   * out (see `whatsapp-association-fallback.ts`). Distinct from
+   * `RECORDED_MEDIA_PARTIAL`, which says a photo is *gone*: here every photo
+   * still exists and none of them was read, because reading one would have meant
+   * choosing which half of a conflicting bundle is the product. The association
+   * question is still open — that is what the card in the review queue is for.
+   */
+  "RECORDED_ASSOCIATION_PENDING",
+  /**
    * The bundle was a confirmed album and every photo the provider declared
    * arrived. Distinct from `RECORDED` so «album finished arriving» is evidence,
    * not an assumption.
@@ -429,6 +439,8 @@ const REASON_MESSAGES: Record<ExtractionReasonCode, string> = {
   WAITING_MEDIA: "بانتظار تنزيل الصور المرفقة.",
   FAILED_MEDIA_UNRECOVERABLE: "الصور لم تعد متاحة في واتساب ولا يوجد نص يُقرأ.",
   RECORDED_MEDIA_PARTIAL: "سُجِّل المنتج مع صور ناقصة.",
+  RECORDED_ASSOCIATION_PENDING:
+    "سُجِّل العرض من نصِّه وحده، ولم تُقرأ الصور لأنها بانتظار قرارك.",
   RECORDED_ALBUM_COMPLETE: "اكتمل الألبوم ووصلت كل صوره قبل القراءة.",
   RECORDED_ALBUM_SEALED_PARTIAL:
     "لم يكتمل الألبوم بعد مهلة الانتظار؛ قُرئ العرض بالصور التي وصلت.",
@@ -456,6 +468,7 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
   switch (code) {
     case "RECORDED":
     case "RECORDED_MEDIA_PARTIAL":
+    case "RECORDED_ASSOCIATION_PENDING":
     case "RECORDED_ALBUM_COMPLETE":
     case "RECORDED_ALBUM_SEALED_PARTIAL":
     case "RECORDED_ALBUM_MEMBER_DELETED":

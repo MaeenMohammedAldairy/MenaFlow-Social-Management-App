@@ -25,17 +25,8 @@ async function readStoredVisionObject(locator: {
     : readFile(locator.locator);
 }
 
-/**
- * The images of a group, read for the same call that reads its text.
- *
- * Reports what was available as well as what was used: a suggestion written from
- * two of thirteen photos has to be able to say so, or a reviewer cannot tell
- * «the photos had nothing to read» from «we never opened them».
- */
-export async function collectStoredVisionImages(
-  workspaceId: string,
-  sources: readonly ProductExtractionSource[],
-): Promise<{
+/** What a vision read of a group reports, including the nothing-was-read case. */
+export interface StoredVisionImages {
   images: AiImage[];
   /** One message id per image, in the same order, including repeated ids. */
   sourceIds: string[];
@@ -52,11 +43,23 @@ export async function collectStoredVisionImages(
   readFailures: number;
   /** The first skipped image's failure message, when one was skipped. */
   firstReadFailureReason: string | null;
-}> {
-  const empty = {
-    images: [] as AiImage[],
-    sourceIds: [] as string[],
-    mediaIds: [] as string[],
+}
+
+/**
+ * The report of a reading that sent no image at all.
+ *
+ * Exported for the one caller that decides *not* to read a group's photos: a
+ * bundle whose photos conflict is read from its text alone (see
+ * `whatsapp-association-fallback.ts`), and it must go on to record the same
+ * fields as any other reading — `sent: 0, stored: 0, used: 0` — rather than skip
+ * the report entirely and leave the suggestion unable to say what it looked at.
+ * A fresh object each call, so one caller cannot mutate another's counts.
+ */
+export function emptyStoredVisionImages(): StoredVisionImages {
+  return {
+    images: [],
+    sourceIds: [],
+    mediaIds: [],
     sent: 0,
     stored: 0,
     used: 0,
@@ -64,9 +67,22 @@ export async function collectStoredVisionImages(
     unread: 0,
     videoThumbnails: 0,
     readFailures: 0,
-    firstReadFailureReason: null as string | null,
+    firstReadFailureReason: null,
   };
-  if (!visionProductExtractionEnabled()) return empty;
+}
+
+/**
+ * The images of a group, read for the same call that reads its text.
+ *
+ * Reports what was available as well as what was used: a suggestion written from
+ * two of thirteen photos has to be able to say so, or a reviewer cannot tell
+ * «the photos had nothing to read» from «we never opened them».
+ */
+export async function collectStoredVisionImages(
+  workspaceId: string,
+  sources: readonly ProductExtractionSource[],
+): Promise<StoredVisionImages> {
+  if (!visionProductExtractionEnabled()) return emptyStoredVisionImages();
   const rows = await db
     .select({
       id: menaWhatsAppMessageMedia.id,
