@@ -105,6 +105,18 @@ export function isWhatsAppMediaOutsideServingWindow(
   return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
 }
 
+/**
+ * The download fields of a message whose group is not selected.
+ *
+ * Nothing is queued for a dormant message, so the expiry reason decided for a
+ * queue entry does not apply to it yet: it returns to `pending` the day the
+ * merchant selects the group, and the worker is the one that decides then.
+ */
+export const DORMANT_MEDIA_DOWNLOAD_FIELDS = {
+  mediaDownloadStatus: "not_required",
+  mediaDownloadError: null,
+} as const;
+
 export type UpfrontWhatsAppMediaDownloadState = {
   mediaDownloadStatus: "pending" | "failed" | "not_required";
   mediaDownloadError: string | null;

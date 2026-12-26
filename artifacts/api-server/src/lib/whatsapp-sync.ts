@@ -124,6 +124,7 @@ import {
   resolveWhatsAppHistorySyncMode,
 } from "../lib/whatsapp-history";
 import {
+  DORMANT_MEDIA_DOWNLOAD_FIELDS,
   isExpiredWhatsAppMediaFailure,
   PRESERVED_MEDIA_DOWNLOAD_ERRORS,
   upfrontWhatsAppMediaDownloadState,
@@ -433,7 +434,6 @@ async function persistImportedMessage(
         albumContainer: isWhatsAppAlbumContainer(message),
         hasCaptionOrText: Boolean(textBody || caption),
         mediaDownloadStatus: mediaDownload.mediaDownloadStatus,
-        mediaExpiredUpFront: mediaDownload.mediaDownloadError !== null,
       },
       "WhatsApp message sync metadata received",
     );
@@ -478,8 +478,7 @@ async function persistImportedMessage(
     mediaGroupSource,
     mediaGroupExpectedCount: albumSource.mediaGroupExpectedCount,
     mediaGroupIndex: albumSource.mediaGroupIndex,
-    mediaDownloadStatus: mediaDownload.mediaDownloadStatus,
-    mediaDownloadError: mediaDownload.mediaDownloadError,
+    ...mediaDownload,
     sourceMediaPayload:
       mediaItems.length > 0 && (!archive || archive.media) ? sourceMediaPayload : null,
     messageStatus:
@@ -559,11 +558,7 @@ async function persistImportedMessage(
     } else if (!sourceSelected && mediaItems.length > 0) {
       // Dormant until the merchant selects the group: nothing is queued, so the
       // expiry reason (which was decided for a queue entry) does not apply yet.
-      effectiveRow = {
-        ...effectiveRow,
-        mediaDownloadStatus: "not_required",
-        mediaDownloadError: null,
-      };
+      effectiveRow = { ...effectiveRow, ...DORMANT_MEDIA_DOWNLOAD_FIELDS };
     }
 
     if (

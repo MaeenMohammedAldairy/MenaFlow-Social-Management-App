@@ -75,7 +75,8 @@ test("a blank rule is not stored as an empty rule name", () => {
     );
   }
   assert.equal(
-    whatsappAssociationEvidenceColumns("accepted", { rule: " proximity " }).rule,
+    whatsappAssociationEvidenceColumns("accepted", { rule: " proximity " })
+      .rule,
     "proximity",
     "surrounding whitespace is not part of the rule name",
   );
@@ -83,8 +84,10 @@ test("a blank rule is not stored as an empty rule name", () => {
 
 test("confidence is clamped into 0..1 and never stores a non-finite number", () => {
   const clamp = (confidence) =>
-    whatsappAssociationEvidenceColumns("accepted", { rule: "vision", confidence })
-      .confidence;
+    whatsappAssociationEvidenceColumns("accepted", {
+      rule: "vision",
+      confidence,
+    }).confidence;
   assert.equal(clamp(0.42), 0.42);
   assert.equal(clamp(0), 0);
   assert.equal(clamp(1), 1);
@@ -92,7 +95,11 @@ test("confidence is clamped into 0..1 and never stores a non-finite number", () 
   assert.equal(clamp(-3), 0);
   assert.equal(clamp(Number.NaN), null);
   assert.equal(clamp(Number.POSITIVE_INFINITY), null);
-  assert.equal(clamp("0.9"), null, "a stringified confidence is not a confidence");
+  assert.equal(
+    clamp("0.9"),
+    null,
+    "a stringified confidence is not a confidence",
+  );
   assert.equal(clamp(undefined), null);
 });
 
@@ -114,7 +121,9 @@ test("the stored blob is jsonb-safe: no undefined members and no NaN", () => {
 });
 
 test("an empty blob stores no evidence row value but keeps the rule", () => {
-  const columns = whatsappAssociationEvidenceColumns("accepted", { rule: "reply" });
+  const columns = whatsappAssociationEvidenceColumns("accepted", {
+    rule: "reply",
+  });
   assert.equal(columns.rule, "reply");
   assert.deepEqual(columns.evidence, { rule: "reply" });
 });

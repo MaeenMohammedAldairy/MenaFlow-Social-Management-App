@@ -166,7 +166,16 @@ const LIVE_MIGRATION_HISTORY = [
  * LIVE_MIGRATION_HISTORY under the version Supabase stamped, plus
  * APPLIED_UNDER_ANOTHER_VERSION if that version differs from the file prefix.
  */
-const PENDING_LOCAL_MIGRATIONS = {};
+const PENDING_LOCAL_MIGRATIONS = {
+  "20261226120000_whatsapp_association_evidence":
+    "20261226120000_whatsapp_association_evidence",
+  "20261226150000_extraction_association_pending_reason":
+    "20261226150000_extraction_association_pending_reason",
+  "20261226160000_extraction_media_expired_reason":
+    "20261226160000_extraction_media_expired_reason",
+  "20261226170000_attribute_numeric_lid_messages":
+    "20261226170000_attribute_numeric_lid_messages",
+};
 
 /**
  * Repository files that describe a migration the live project already records

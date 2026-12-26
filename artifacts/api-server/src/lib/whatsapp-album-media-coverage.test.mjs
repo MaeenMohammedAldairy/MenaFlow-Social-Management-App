@@ -67,7 +67,13 @@ test("a fully stored album is complete once every photo is read", () => {
       incomplete: unread.get(first.id).incomplete,
       note: unread.get(first.id).note,
     },
-    { analyzed: 0, expected: 2, expired: 0, incomplete: true, note: "incomplete_album" },
+    {
+      analyzed: 0,
+      expected: 2,
+      expired: 0,
+      incomplete: true,
+      note: "incomplete_album",
+    },
   );
 
   const read = buildAlbumMediaCoverage({
@@ -103,7 +109,11 @@ test("an album whose only shortfall is expired photos is complete, not incomplet
   for (const item of messages) {
     const entry = coverage.get(item.id);
     assert.equal(entry.expectedImages, 0, "expired photos are not awaited");
-    assert.equal(entry.expiredImages, 4, "the album's four lost photos, reported per message");
+    assert.equal(
+      entry.expiredImages,
+      4,
+      "the album's four lost photos, reported per message",
+    );
     assert.equal(entry.incomplete, false);
     assert.equal(entry.note, undefined);
   }
@@ -153,7 +163,11 @@ test("a failed row on an old message counts as expired even without a recorded r
   const entry = coverage.get(old.id);
   assert.equal(entry.expiredImages, 1);
   assert.equal(entry.expectedImages, 0);
-  assert.equal(entry.incomplete, false, "a single-photo group is never an album gap");
+  assert.equal(
+    entry.incomplete,
+    false,
+    "a single-photo group is never an album gap",
+  );
 });
 
 test("a photo already read stays evidence even when its row now reads expired", () => {
@@ -195,7 +209,11 @@ test("a declared-but-missing photo blocks a recent album and is excused on an ol
   assert.equal(recentCoverage.get(recent[0].id).incomplete, true);
 
   const old = [
-    message({ mediaGroupExpectedCount: 3, messageTimestamp: ago(45), createdAt: ago(45) }),
+    message({
+      mediaGroupExpectedCount: 3,
+      messageTimestamp: ago(45),
+      createdAt: ago(45),
+    }),
     message({ messageTimestamp: ago(45), createdAt: ago(45) }),
   ];
   const oldCoverage = buildAlbumMediaCoverage({
@@ -226,7 +244,11 @@ test("a video sibling does not count as an unread photo", () => {
     messages: [first, second],
     media: [
       image({ messageId: first.id, id: "only-image" }),
-      { ...image({ messageId: second.id, id: "clip" }), mediaType: "video", mimeType: "video/mp4" },
+      {
+        ...image({ messageId: second.id, id: "clip" }),
+        mediaType: "video",
+        mimeType: "video/mp4",
+      },
     ],
     read: new Set(["only-image"]),
     now,

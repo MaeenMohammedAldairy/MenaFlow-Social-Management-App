@@ -514,7 +514,12 @@ test("a weak lexical overlap keeps the ten-minute posting turn", () => {
 test("a strong lexical overlap reaches thirty minutes in both directions", () => {
   // The live workspace's time_gap cards cluster between ten and fifteen
   // minutes, photos before the ad as often as after it.
-  for (const gap of [minutes(-11.4), minutes(11.4), minutes(-29), minutes(29)]) {
+  for (const gap of [
+    minutes(-11.4),
+    minutes(11.4),
+    minutes(-29),
+    minutes(29),
+  ]) {
     assert.equal(
       visionAutoLinkWithinWindow({
         gapMs: gap,

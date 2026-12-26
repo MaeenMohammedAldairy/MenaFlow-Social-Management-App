@@ -1,3 +1,4 @@
+-- applied-as: 20261226150000_extraction_association_pending_reason
 -- «بانتظار قرارك» and «صور ناقصة» are two different sentences.
 --
 -- A bundle whose photos conflict — two printed model codes in one album, members

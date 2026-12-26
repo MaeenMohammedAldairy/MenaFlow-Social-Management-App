@@ -624,7 +624,12 @@ test("expired photos are named in the chips instead of reading as a failed analy
 
   const noneExpired = linkEvidenceChips({
     rule: "vision",
-    evidence: { rule: "vision", expectedImages: 2, analyzedImages: 2, expiredImages: 0 },
+    evidence: {
+      rule: "vision",
+      expectedImages: 2,
+      analyzedImages: 2,
+      expiredImages: 0,
+    },
   });
   assert.ok(!noneExpired.some((chip) => chip.includes("لم تعد متاحة")));
 });
@@ -641,7 +646,11 @@ test("a mixed album names the condition behind it instead of one vague sentence"
 
   const categories = linkEvidenceChips({
     rule: "vision",
-    evidence: { rule: "vision", note: "mixed_album", cause: "targets+categories" },
+    evidence: {
+      rule: "vision",
+      note: "mixed_album",
+      cause: "targets+categories",
+    },
   });
   assert.ok(
     categories.some((chip) => chip.includes("أكثر من إعلان")),
@@ -690,15 +699,27 @@ test("a card that has waited longer than the SLA says how long", () => {
     null,
     "the SLA boundary is exclusive: exactly two days is not yet overdue",
   );
-  const twoDays = describeLinkReviewWaitingAr(new Date(nowMs - hours(49)), nowMs);
+  const twoDays = describeLinkReviewWaitingAr(
+    new Date(nowMs - hours(49)),
+    nowMs,
+  );
   assert.equal(twoDays, "بانتظار قرارك منذ يومين");
-  const threeDays = describeLinkReviewWaitingAr(new Date(nowMs - hours(72)), nowMs);
+  const threeDays = describeLinkReviewWaitingAr(
+    new Date(nowMs - hours(72)),
+    nowMs,
+  );
   assert.match(String(threeDays), /^بانتظار قرارك منذ (٣|3) أيام$/);
-  const elevenDays = describeLinkReviewWaitingAr(new Date(nowMs - hours(24 * 11)), nowMs);
+  const elevenDays = describeLinkReviewWaitingAr(
+    new Date(nowMs - hours(24 * 11)),
+    nowMs,
+  );
   assert.match(String(elevenDays), /^بانتظار قرارك منذ (١١|11) يومًا$/);
   // Past a week the relative formatter would print a bare date; the waiting
   // count must keep counting instead.
-  const threeWeeks = describeLinkReviewWaitingAr(new Date(nowMs - hours(24 * 21)), nowMs);
+  const threeWeeks = describeLinkReviewWaitingAr(
+    new Date(nowMs - hours(24 * 21)),
+    nowMs,
+  );
   assert.match(String(threeWeeks), /^بانتظار قرارك منذ (٢١|21) يومًا$/);
 });
 
@@ -738,7 +759,11 @@ test("the aging chip is last and only appears once the card is overdue", () => {
   );
   // A card without a timestamp keeps its old chips exactly.
   assert.deepEqual(
-    linkEvidenceChips({ rule: "vision", confidence: 0.8, evidence: { rule: "vision" } }),
+    linkEvidenceChips({
+      rule: "vision",
+      confidence: 0.8,
+      evidence: { rule: "vision" },
+    }),
     linkEvidenceChips({
       rule: "vision",
       confidence: 0.8,
@@ -758,7 +783,10 @@ test("the app and the server agree on the review SLA", () => {
   );
   assert.ok(server.includes(literal), "server SLA literal");
   assert.ok(
-    readFileSync(path.join(here, "whatsapp-link-review-copy.ts"), "utf8").includes(literal),
+    readFileSync(
+      path.join(here, "whatsapp-link-review-copy.ts"),
+      "utf8",
+    ).includes(literal),
     "mobile SLA literal",
   );
   assert.equal(LINK_REVIEW_WAITING_SLA_MS, 48 * 60 * 60_000);

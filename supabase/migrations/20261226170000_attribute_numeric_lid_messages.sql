@@ -1,3 +1,4 @@
+-- applied-as: 20261226170000_attribute_numeric_lid_messages
 -- A numeric LID stored as a display name is an identity nobody can use.
 --
 -- WhatsApp reports the author of a group message in more than one shape, and the

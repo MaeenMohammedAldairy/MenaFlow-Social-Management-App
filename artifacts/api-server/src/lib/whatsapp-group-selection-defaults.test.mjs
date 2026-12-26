@@ -60,11 +60,17 @@ test("omitting the list retains what the group already had, on and off", () => {
 test("an explicit list is the whole truth, including its absences", () => {
   const on = new Set(["on@g.us"]);
   assert.equal(
-    resolveProductAutoExtractForSelection({ groupJid: "on@g.us", explicitJids: on }),
+    resolveProductAutoExtractForSelection({
+      groupJid: "on@g.us",
+      explicitJids: on,
+    }),
     true,
   );
   assert.equal(
-    resolveProductAutoExtractForSelection({ groupJid: "off@g.us", explicitJids: on }),
+    resolveProductAutoExtractForSelection({
+      groupJid: "off@g.us",
+      explicitJids: on,
+    }),
     false,
   );
   // A group that was on and is missing from the list was turned off in the

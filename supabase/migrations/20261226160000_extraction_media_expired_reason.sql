@@ -1,3 +1,4 @@
+-- applied-as: 20261226160000_extraction_media_expired_reason
 -- «واتساب لم يعد يخدم هذه الصور» ليس عطلًا في جهتنا.
 --
 -- All 136 jobs recorded as `FAILED_MEDIA_UNRECOVERABLE` read as one hundred and

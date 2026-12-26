@@ -1279,14 +1279,7 @@ export function WhatsAppGroupWorkspaceModal({
       ]
         .filter(Boolean)
         .join(" · ")
-    : [
-        `${formatArabicNumber(availableGroups.length)} مجموعة · ${formatArabicNumber(pendingBadgeCount)} اقتراح ربط`,
-        summaryOverdueTotal > 0
-          ? `${formatArabicNumber(summaryOverdueTotal)} منها بانتظارك منذ أكثر من يومين`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+    : `${formatArabicNumber(availableGroups.length)} مجموعة · ${formatArabicNumber(pendingBadgeCount)} اقتراح ربط${summaryOverdueTotal > 0 ? ` · ${formatArabicNumber(summaryOverdueTotal)} منها بانتظارك منذ أكثر من يومين` : ""}`;
 
   const shortScreen = height < 500;
   const inlineSearch = shortScreen && width >= 640 && fontScale <= 1.15;

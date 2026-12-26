@@ -16,15 +16,24 @@ test("the review SLA is two days", () => {
 });
 
 test("a card becomes overdue only after the window, not at it", () => {
-  assert.equal(isLinkReviewOverdue(new Date(now.getTime() - hours(47)), now), false);
+  assert.equal(
+    isLinkReviewOverdue(new Date(now.getTime() - hours(47)), now),
+    false,
+  );
   assert.equal(
     isLinkReviewOverdue(new Date(now.getTime() - hours(48)), now),
     false,
     "exactly at the SLA the card is still on time",
   );
-  assert.equal(isLinkReviewOverdue(new Date(now.getTime() - hours(48) - 1), now), true);
+  assert.equal(
+    isLinkReviewOverdue(new Date(now.getTime() - hours(48) - 1), now),
+    true,
+  );
   // The live inbox: 300 of 311 pending cards are older than two days.
-  assert.equal(isLinkReviewOverdue(new Date(now.getTime() - hours(24 * 11)), now), true);
+  assert.equal(
+    isLinkReviewOverdue(new Date(now.getTime() - hours(24 * 11)), now),
+    true,
+  );
 });
 
 test("an unknown or skewed age is never reported as old", () => {
@@ -39,7 +48,10 @@ test("an unknown or skewed age is never reported as old", () => {
     0,
     "a future timestamp is a card that just arrived, not a negative wait",
   );
-  assert.equal(isLinkReviewOverdue(new Date(now.getTime() + hours(3)), now), false);
+  assert.equal(
+    isLinkReviewOverdue(new Date(now.getTime() + hours(3)), now),
+    false,
+  );
 });
 
 test("the cutoff is the SLA before now, so SQL and the helper agree", () => {

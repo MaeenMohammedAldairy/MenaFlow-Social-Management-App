@@ -122,7 +122,7 @@ export async function collectStoredVisionImages(
     (row) => !isSettledWhatsAppMediaDownloadStatus(row.downloadStatus),
   ).length;
   if (storedRows.length === 0) {
-    return { ...empty, sent: allRows.length, pending };
+    return { ...emptyStoredVisionImages(), sent: allRows.length, pending };
   }
   const images: AiImage[] = [];
   const sourceIds: string[] = [];
