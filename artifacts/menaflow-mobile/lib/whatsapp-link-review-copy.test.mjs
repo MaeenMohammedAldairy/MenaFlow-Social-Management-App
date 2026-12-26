@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 import test from "node:test";
 import {
+  LINK_REVIEW_WAITING_SLA_MS,
+  describeLinkReviewWaitingAr,
   canAcceptReviews,
   reviewPhotoSelection,
   buildAcceptLinkDecisions,
@@ -666,4 +671,95 @@ test("mixedAlbumCauseAr maps each cause and rejects nonsense", () => {
   assert.equal(mixedAlbumCauseAr(undefined), null);
   assert.equal(mixedAlbumCauseAr(42), null);
   assert.equal(mixedAlbumCauseAr(""), null);
+});
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const hours = (n) => n * 60 * 60_000;
+const nowMs = new Date("2026-12-26T12:00:00Z").getTime();
+
+test("a card that has waited longer than the SLA says how long", () => {
+  // The live inbox holds 311 pending cards, 300 of them older than two days and
+  // the oldest three weeks old, each rendered exactly like a fresh suggestion.
+  assert.equal(
+    describeLinkReviewWaitingAr(new Date(nowMs - hours(24)), nowMs),
+    null,
+    "a day-old card is still new work",
+  );
+  assert.equal(
+    describeLinkReviewWaitingAr(new Date(nowMs - hours(48)), nowMs),
+    null,
+    "the SLA boundary is exclusive: exactly two days is not yet overdue",
+  );
+  const twoDays = describeLinkReviewWaitingAr(new Date(nowMs - hours(49)), nowMs);
+  assert.equal(twoDays, "بانتظار قرارك منذ يومين");
+  const threeDays = describeLinkReviewWaitingAr(new Date(nowMs - hours(72)), nowMs);
+  assert.match(String(threeDays), /^بانتظار قرارك منذ (٣|3) أيام$/);
+  const elevenDays = describeLinkReviewWaitingAr(new Date(nowMs - hours(24 * 11)), nowMs);
+  assert.match(String(elevenDays), /^بانتظار قرارك منذ (١١|11) يومًا$/);
+  // Past a week the relative formatter would print a bare date; the waiting
+  // count must keep counting instead.
+  const threeWeeks = describeLinkReviewWaitingAr(new Date(nowMs - hours(24 * 21)), nowMs);
+  assert.match(String(threeWeeks), /^بانتظار قرارك منذ (٢١|21) يومًا$/);
+});
+
+test("an unreadable age is never reported as an old card", () => {
+  // Same rule as the server: a missing field is ignorance, not age.
+  for (const value of [null, undefined, "", "not-a-date"]) {
+    assert.equal(describeLinkReviewWaitingAr(value, nowMs), null);
+  }
+  // Clock skew leaves a card that just arrived.
+  assert.equal(
+    describeLinkReviewWaitingAr(new Date(nowMs + hours(2)), nowMs),
+    null,
+  );
+});
+
+test("the aging chip is last and only appears once the card is overdue", () => {
+  const fresh = linkEvidenceChips({
+    rule: "vision",
+    confidence: 0.8,
+    evidence: { rule: "vision", gapMs: 12_000 },
+    updatedAt: new Date(nowMs - hours(3)).toISOString(),
+  });
+  assert.equal(
+    fresh.some((chip) => chip.startsWith("بانتظار قرارك")),
+    false,
+  );
+  const old = linkEvidenceChips({
+    rule: "vision",
+    confidence: 0.8,
+    evidence: { rule: "vision", gapMs: 12_000 },
+    updatedAt: new Date(nowMs - hours(24 * 9)).toISOString(),
+  });
+  assert.match(old[old.length - 1], /^بانتظار قرارك منذ/);
+  assert.equal(
+    old.filter((chip) => chip.startsWith("بانتظار قرارك")).length,
+    1,
+  );
+  // A card without a timestamp keeps its old chips exactly.
+  assert.deepEqual(
+    linkEvidenceChips({ rule: "vision", confidence: 0.8, evidence: { rule: "vision" } }),
+    linkEvidenceChips({
+      rule: "vision",
+      confidence: 0.8,
+      evidence: { rule: "vision" },
+      updatedAt: null,
+    }),
+  );
+});
+
+test("the app and the server agree on the review SLA", () => {
+  // The server counts the backlog (`overdueCount`), the app words it. Two copies
+  // of one number: if they drift, the count and the label disagree.
+  const literal = "= 48 * 60 * 60_000;";
+  const server = readFileSync(
+    path.join(here, "../../api-server/src/lib/whatsapp-link-review-sla.ts"),
+    "utf8",
+  );
+  assert.ok(server.includes(literal), "server SLA literal");
+  assert.ok(
+    readFileSync(path.join(here, "whatsapp-link-review-copy.ts"), "utf8").includes(literal),
+    "mobile SLA literal",
+  );
+  assert.equal(LINK_REVIEW_WAITING_SLA_MS, 48 * 60 * 60_000);
 });

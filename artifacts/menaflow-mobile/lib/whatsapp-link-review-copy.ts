@@ -1,5 +1,62 @@
 import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
-import { formatArabicNumber } from "./formatting.ts";
+import {
+  arabicCountPhrase,
+  formatArabicNumber,
+  formatArabicRelativeTime,
+} from "./formatting.ts";
+
+/**
+ * How long a card may wait before the app says so. Kept equal to
+ * `LINK_REVIEW_WAITING_SLA_MS` in `api-server/src/lib/whatsapp-link-review-sla.ts`
+ * by a drift test: the server counts the backlog, the app words it, and a
+ * mismatch would make the number and the labels disagree.
+ *
+ * An unanswered suggestion is never auto-decided — turning "unknown" into "no"
+ * on the merchant's behalf would be a decision nobody made. It only stops
+ * looking new.
+ */
+export const LINK_REVIEW_WAITING_SLA_MS = 48 * 60 * 60_000;
+
+function linkReviewWaitedMs(
+  waitingSince: Date | string | number | null | undefined,
+  nowMs: number,
+): number | null {
+  if (waitingSince === null || waitingSince === undefined || waitingSince === "") return null;
+  const since =
+    waitingSince instanceof Date
+      ? waitingSince.getTime()
+      : new Date(waitingSince).getTime();
+  if (!Number.isFinite(since)) return null;
+  // A future timestamp (clock skew) is a card that just arrived, not a negative wait.
+  return Math.max(0, nowMs - since);
+}
+
+/**
+ * «بانتظار قرارك منذ ١١ يومًا» — or null while the card is still fresh.
+ *
+ * Unknown or malformed ages stay silent: an unreadable timestamp must never be
+ * reported as an old one.
+ */
+export function describeLinkReviewWaitingAr(
+  waitingSince: Date | string | number | null | undefined,
+  nowMs: number = Date.now(),
+): string | null {
+  const waited = linkReviewWaitedMs(waitingSince, nowMs);
+  if (waited === null || waited <= LINK_REVIEW_WAITING_SLA_MS) return null;
+  // Past the SLA the unit is days (two at the earliest), which
+  // `formatArabicRelativeTime` stops phrasing after a week — so the count is
+  // spoken directly instead of falling back to a bare date.
+  const days = Math.floor(waited / (24 * 60 * 60_000));
+  const phrase = arabicCountPhrase(days, {
+    one: "يوم",
+    two: "يومين",
+    few: "أيام",
+    many: "يومًا",
+  });
+  return phrase
+    ? `بانتظار قرارك منذ ${phrase}`
+    : `بانتظار قرارك ${formatArabicRelativeTime(waitingSince, nowMs) ?? "منذ يومين"}`;
+}
 
 export type LinkAutomationMode = "auto" | "suggest" | "manual";
 export type SenderRole = "supplier" | "buyer" | "unknown";
@@ -420,6 +477,12 @@ export function linkEvidenceChips(input: {
   reason?: string | null;
   confidence?: number | null;
   evidence?: Record<string, unknown> | null;
+  /**
+   * When this card last changed. Callers already pass the whole review item, so
+   * this needs no new plumbing; it is what lets an old card say how long it has
+   * been waiting.
+   */
+  updatedAt?: string | Date | null;
 }): string[] {
   const evidence = input.evidence ?? {};
   const chips = [
@@ -483,6 +546,9 @@ export function linkEvidenceChips(input: {
   if (typeof input.confidence === "number" && input.confidence > 0) {
     chips.push(`درجة المطابقة ${formatArabicNumber(Math.round(input.confidence * 100))} من 100`);
   }
+  // Last, so an aging card does not displace the reason it exists.
+  const waiting = describeLinkReviewWaitingAr(input.updatedAt);
+  if (waiting) chips.push(waiting);
   return [...new Set(chips)];
 }
 

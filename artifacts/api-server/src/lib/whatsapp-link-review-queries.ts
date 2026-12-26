@@ -50,6 +50,7 @@ import {
   senderPolicyBlocksAutoLink,
   type SenderPolicy,
 } from "./whatsapp-sender-registry.ts";
+import { linkReviewOverdueCutoff } from "./whatsapp-link-review-sla.ts";
 
 // Hide distant time-only suggestions (including unconflicted album/non-conflict
 // notes); never suppress an explicit conflict review. Mirrors
@@ -643,8 +644,18 @@ export async function getWhatsAppLinkReviewSummary(
   if (notManual) {
     pendingFilters.push(notManual);
   }
+  // The same question, split by age: how many of those cards have been waiting
+  // longer than the SLA. Nothing is decided for them — an unanswered question
+  // stays unanswered — but a backlog the merchant can see as a number is
+  // triageable, while three hundred identical-looking rows are not.
+  const overdueCutoff = linkReviewOverdueCutoff().toISOString();
   const [pending] = await db
-    .select({ count: sql<number>`count(*)::int` })
+    .select({
+      count: sql<number>`count(*)::int`,
+      overdue: sql<number>`count(*) filter (
+        where ${menaWhatsAppLinkCandidates.updatedAt} < ${overdueCutoff}::timestamptz
+      )::int`,
+    })
     .from(menaWhatsAppLinkCandidates)
     .innerJoin(menaWhatsAppMessages, and(
       eq(menaWhatsAppMessages.id, menaWhatsAppLinkCandidates.sourceMessageId),
@@ -694,6 +705,7 @@ export async function getWhatsAppLinkReviewSummary(
     } : {}),
     processing,
     pendingCount: pending?.count ?? 0,
+    overdueCount: pending?.overdue ?? 0,
     autoLinksUndoneWithin24h: undone24h,
     recentAutoLinkUndoPercent,
   };

@@ -9210,6 +9210,9 @@ components:
           properties:
             pendingCount:
               type: integer
+            overdueCount:
+              type: integer
+              description: Pending suggestions that have been waiting longer than the review SLA (48h). Still open, still decidable — reported so a backlog is a number instead of an endless list.
             processing:
               type: object
               description: Group messages received in 24 hours and image fingerprint coverage and latency.

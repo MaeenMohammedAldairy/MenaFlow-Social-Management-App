@@ -277,6 +277,11 @@ export function WhatsAppGroupWorkspaceModal({
   const [summaryPendingTotal, setSummaryPendingTotal] = useState<number | null>(
     null,
   );
+  // The part of that total which has outlived the review SLA. Nothing about a
+  // card changes at this age — it is still open and still decidable — but a
+  // backlog the merchant can see as a number is triageable, while three hundred
+  // identical-looking rows are not.
+  const [summaryOverdueTotal, setSummaryOverdueTotal] = useState(0);
   const [processing, setProcessing] = useState<WhatsAppLinkReviewPageSummaryProcessing>();
   const [undoPercent, setUndoPercent] = useState<number | null>(null);
   const [autoUndone24h, setAutoUndone24h] = useState(0);
@@ -484,6 +489,7 @@ export function WhatsAppGroupWorkspaceModal({
         );
         setPendingCursor(res.nextCursor ?? null);
         setSummaryPendingTotal(res.summary.pendingCount);
+        setSummaryOverdueTotal(res.summary.overdueCount ?? 0);
       } catch (err) {
         if (reqId !== pendingReqRef.current) return;
         setPendingError(
@@ -530,6 +536,7 @@ export function WhatsAppGroupWorkspaceModal({
         );
         setHistoryCursor(res.nextCursor ?? null);
         setSummaryPendingTotal(res.summary.pendingCount);
+        setSummaryOverdueTotal(res.summary.overdueCount ?? 0);
         setProcessing(res.summary.processing);
         setUndoPercent(res.summary.recentAutoLinkUndoPercent ?? null);
         setAutoUndone24h(res.summary.autoLinksUndoneWithin24h);
@@ -1272,7 +1279,14 @@ export function WhatsAppGroupWorkspaceModal({
       ]
         .filter(Boolean)
         .join(" · ")
-    : `${formatArabicNumber(availableGroups.length)} مجموعة · ${formatArabicNumber(pendingBadgeCount)} اقتراح ربط`;
+    : [
+        `${formatArabicNumber(availableGroups.length)} مجموعة · ${formatArabicNumber(pendingBadgeCount)} اقتراح ربط`,
+        summaryOverdueTotal > 0
+          ? `${formatArabicNumber(summaryOverdueTotal)} منها بانتظارك منذ أكثر من يومين`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
 
   const shortScreen = height < 500;
   const inlineSearch = shortScreen && width >= 640 && fontScale <= 1.15;

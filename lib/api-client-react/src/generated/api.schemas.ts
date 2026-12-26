@@ -3173,6 +3173,8 @@ export type WhatsAppLinkReviewPageSummaryProcessing = {
 
 export type WhatsAppLinkReviewPageSummary = {
   pendingCount: number;
+  /** Pending suggestions that have been waiting longer than the review SLA (48h). Still open, still decidable — reported so a backlog is a number instead of an endless list. */
+  overdueCount?: number;
   /** Group messages received in 24 hours and image fingerprint coverage and latency. */
   processing?: WhatsAppLinkReviewPageSummaryProcessing;
   /**
