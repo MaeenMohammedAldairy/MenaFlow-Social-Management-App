@@ -441,6 +441,13 @@ export function linkEvidenceChips(input: {
     if (hints.length) chips.push(`محتوى محتمل: ${hints.slice(0, 3).join(" · ")}`);
   }
   if (evidence.analysisPaused === true) chips.push("التحليل متوقف مؤقتًا — ستتم إعادة المحاولة");
+  // Photos WhatsApp no longer serves. Naming them stops a thinner album from
+  // reading as a failed analysis the merchant should fix.
+  if (typeof evidence.expiredImages === "number" && evidence.expiredImages > 0) {
+    chips.push(
+      `${formatArabicNumber(evidence.expiredImages)} صورة لم تعد متاحة من واتساب`,
+    );
+  }
   if (typeof evidence.reviewSample === "number") chips.push(`استنادًا إلى ${formatArabicNumber(evidence.reviewSample)} قرار مراجعة`);
   const codes = [
     ...(Array.isArray(evidence.sharedModels) ? evidence.sharedModels : []),

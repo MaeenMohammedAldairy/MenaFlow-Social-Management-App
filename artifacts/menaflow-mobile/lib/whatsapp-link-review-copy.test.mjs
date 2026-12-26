@@ -596,3 +596,29 @@ test("the refusal code is read off an ApiError-shaped failure, nothing else", ()
   assert.equal(bundleOverrideCodeFromError(null), null);
   assert.equal(bundleOverrideCodeFromError(undefined), null);
 });
+
+test("expired photos are named in the chips instead of reading as a failed analysis", () => {
+  // The pass no longer counts photos WhatsApp stopped serving as outstanding,
+  // so an album can be complete with fewer images than it was posted with. The
+  // chip says why the album is thinner.
+  const chips = linkEvidenceChips({
+    rule: "vision",
+    confidence: 0.75,
+    evidence: {
+      rule: "vision",
+      expectedImages: 2,
+      analyzedImages: 2,
+      expiredImages: 3,
+    },
+  });
+  assert.ok(
+    chips.some((chip) => chip.includes("3") && chip.includes("لم تعد متاحة")),
+    `expected an expiry chip, got ${JSON.stringify(chips)}`,
+  );
+
+  const noneExpired = linkEvidenceChips({
+    rule: "vision",
+    evidence: { rule: "vision", expectedImages: 2, analyzedImages: 2, expiredImages: 0 },
+  });
+  assert.ok(!noneExpired.some((chip) => chip.includes("لم تعد متاحة")));
+});

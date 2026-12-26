@@ -77,6 +77,12 @@ export type WhatsAppLinkEvidence = {
   analysisPaused?: boolean;
   analyzedImages?: number;
   expectedImages?: number;
+  /**
+   * Photos WhatsApp no longer serves. Reported so the merchant can see why an
+   * album carries fewer images than it was posted with; never a reason to
+   * block a link.
+   */
+  expiredImages?: number;
   note?: string | null;
   /**
    * Content-occurrence annotation (strict plan Phase 2): set when the

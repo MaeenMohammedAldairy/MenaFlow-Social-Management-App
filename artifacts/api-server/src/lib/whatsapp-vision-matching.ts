@@ -467,7 +467,7 @@ export type VisionMatchGroup = {
   coverId?: string;
   similarPhotos?: number;
   specifications?: Record<string,number|string>;
-  coverage?: { analyzedImages: number; expectedImages: number; analysisPaused?: boolean };
+  coverage?: { analyzedImages: number; expectedImages: number; analysisPaused?: boolean; expiredImages?: number };
 };
 
 function confirmedAlbumOf(message: VisionMatchMessageRef): string | null {
