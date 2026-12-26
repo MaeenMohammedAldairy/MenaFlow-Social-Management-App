@@ -85,6 +85,12 @@ export type WhatsAppLinkEvidence = {
   expiredImages?: number;
   note?: string | null;
   /**
+   * Which condition produced a compound note, joined with `+` — e.g.
+   * `targets+categories` on a `mixed_album`. Diagnostic only: it splits one
+   * opaque reason into the four different problems it can stand for.
+   */
+  cause?: string | null;
+  /**
    * Content-occurrence annotation (strict plan Phase 2): set when the
    * source or candidate content was posted more than once, so the review UI
    * can say "this offer was posted N times" instead of making the merchant

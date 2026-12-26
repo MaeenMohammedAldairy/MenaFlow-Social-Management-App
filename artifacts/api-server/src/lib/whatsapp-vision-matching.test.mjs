@@ -15,7 +15,9 @@ import {
   VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS,
   VISION_MATCH_MIN_MARGIN,
   VISION_MATCH_MIN_SCORE,
+  VISION_STRONG_LEXICAL_AUTO_LINK_MAX_MS,
   matchWhatsAppImagesToTexts,
+  visionAutoLinkWithinWindow,
 } from "./whatsapp-vision-matching.ts";
 
 const SENDER = "967777000001@s.whatsapp.net";
@@ -460,4 +462,114 @@ test("a photo posted six minutes before a strong matching ad auto-links, and gua
   );
   assert.equal(weak.decision, "review");
   assert.equal(weak.note, "weak_match");
+});
+
+const minutes = (count) => count * 60_000;
+
+test("a weak lexical overlap keeps the ten-minute posting turn", () => {
+  // Two shared words are a start, not a link: a photo may not claim an ad from
+  // an hour ago on them alone.
+  for (const gap of [minutes(9), minutes(-9)]) {
+    assert.equal(
+      visionAutoLinkWithinWindow({
+        gapMs: gap,
+        hasPrintedIdentity: false,
+        categoryMatch: true,
+        lexical: 2,
+      }),
+      true,
+    );
+    assert.equal(
+      visionAutoLinkWithinWindow({
+        gapMs: gap > 0 ? minutes(12) : minutes(-12),
+        hasPrintedIdentity: false,
+        categoryMatch: true,
+        lexical: 2,
+      }),
+      false,
+    );
+  }
+  // A category match without the full word ceiling never earns the wider reach.
+  assert.equal(
+    visionAutoLinkWithinWindow({
+      gapMs: minutes(20),
+      hasPrintedIdentity: false,
+      categoryMatch: true,
+      lexical: 2,
+    }),
+    false,
+  );
+  // Nor does the full ceiling without the category.
+  assert.equal(
+    visionAutoLinkWithinWindow({
+      gapMs: minutes(20),
+      hasPrintedIdentity: false,
+      categoryMatch: false,
+      lexical: 3,
+    }),
+    false,
+  );
+});
+
+test("a strong lexical overlap reaches thirty minutes in both directions", () => {
+  // The live workspace's time_gap cards cluster between ten and fifteen
+  // minutes, photos before the ad as often as after it.
+  for (const gap of [minutes(-11.4), minutes(11.4), minutes(-29), minutes(29)]) {
+    assert.equal(
+      visionAutoLinkWithinWindow({
+        gapMs: gap,
+        hasPrintedIdentity: false,
+        categoryMatch: true,
+        lexical: 3,
+      }),
+      true,
+      `expected a link at ${gap / 60_000} minutes`,
+    );
+  }
+  for (const gap of [minutes(-31), minutes(31)]) {
+    assert.equal(
+      visionAutoLinkWithinWindow({
+        gapMs: gap,
+        hasPrintedIdentity: false,
+        categoryMatch: true,
+        lexical: 3,
+      }),
+      false,
+      "the wider reach still has an end",
+    );
+  }
+  assert.equal(VISION_STRONG_LEXICAL_AUTO_LINK_MAX_MS, minutes(30));
+});
+
+test("a printed identity keeps its own, wider window and ignores lexical strength", () => {
+  // The identity path is unchanged: a shared brand or model code is evidence on
+  // its own, and a photo an hour after its ad is still that ad.
+  assert.equal(
+    visionAutoLinkWithinWindow({
+      gapMs: minutes(90),
+      hasPrintedIdentity: true,
+      categoryMatch: false,
+      lexical: 0,
+    }),
+    true,
+  );
+  assert.equal(
+    visionAutoLinkWithinWindow({
+      gapMs: VISION_AUTO_LINK_MAX_AFTER_MS + 1,
+      hasPrintedIdentity: true,
+      categoryMatch: true,
+      lexical: 3,
+    }),
+    false,
+  );
+  assert.equal(
+    visionAutoLinkWithinWindow({
+      gapMs: Number.NaN,
+      hasPrintedIdentity: true,
+      categoryMatch: true,
+      lexical: 3,
+    }),
+    false,
+    "an unknown timestamp is never a link",
+  );
 });

@@ -93,6 +93,14 @@ export type VisionMatchDecision = {
   matchedWords: string[];
   /** Why a decision is not the plain one: `brand_not_in_text`, `not_product`, `different_sender`. */
   note: string | null;
+  /**
+   * Which condition produced a compound note, joined with `+`. Purely
+   * diagnostic: `mixed_album` alone says an album cannot vouch for its photos,
+   * but not whether they split across two ads, two categories, two models, a
+   * logo insert, or an unrelated conflict — and those call for different
+   * fixes, so without the cause a review card cannot tell them apart.
+   */
+  cause?: string | null;
 };
 
 /** A brand or model code found in both the photo and the ad. */
@@ -120,6 +128,61 @@ export const VISION_AUTO_LINK_MAX_BEFORE_MS = 30 * 60_000;
  */
 export const VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS = 10 * 60_000;
 export const VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS = 10 * 60_000;
+
+/**
+ * The window a strong lexical overlap earns: a shared category *and* the full
+ * three-word ceiling.
+ *
+ * Ten minutes is tighter than real posting turns. The live workspace's
+ * `time_gap` cards cluster just outside it — sixteen of nineteen between ten
+ * and fifteen minutes, both directions (photos posted before the description
+ * as often as after it) — and a knee massager posted 11.4 minutes ahead of its
+ * ad was confirmed by the merchant after the pass refused to link it. Half a
+ * minute to twenty-two minutes apart is one offer, not two.
+ *
+ * The extra reach is paid for with evidence, never with time alone: a photo
+ * must already match the ad's product class and every printed word the ad
+ * shares. A weak overlap keeps the ten-minute rule, and this is the same
+ * strength `distant` already trusts when deciding whether to keep the
+ * candidate at all.
+ */
+export const VISION_STRONG_LEXICAL_AUTO_LINK_MAX_MS = 30 * 60_000;
+
+/**
+ * Whether a photo and its best ad are close enough in time for a link.
+ *
+ * Split out from the scoring loop so the policy is one readable function
+ * rather than a nested ternary, and so the printed-identity path (a brand or
+ * model code is its own evidence, ±2h after / −30m before) stays visibly
+ * separate from the lexical path that needs the posting turn.
+ */
+export function visionAutoLinkWithinWindow(input: {
+  gapMs: number;
+  hasPrintedIdentity: boolean;
+  categoryMatch: boolean;
+  lexical: number;
+}): boolean {
+  if (!Number.isFinite(input.gapMs)) return false;
+  if (input.hasPrintedIdentity) {
+    return (
+      input.gapMs >= -VISION_AUTO_LINK_MAX_BEFORE_MS &&
+      input.gapMs <= VISION_AUTO_LINK_MAX_AFTER_MS
+    );
+  }
+  const strong =
+    input.categoryMatch && input.lexical >= VISION_MATCH_MAX_LEXICAL_SCORE;
+  // Before and after stay separate constants even while both are ten minutes:
+  // a merchant who posts the description first is the commoner case, and the
+  // pair should be tunable independently without editing this function.
+  const before = strong
+    ? VISION_STRONG_LEXICAL_AUTO_LINK_MAX_MS
+    : VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS;
+  const after = strong
+    ? VISION_STRONG_LEXICAL_AUTO_LINK_MAX_MS
+    : VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS;
+  return input.gapMs >= -before && input.gapMs <= after;
+}
+
 /** How far the best ad must be ahead of the second before a link is written. */
 export const VISION_MATCH_MIN_MARGIN = 2;
 /** Below this a photo is not offered to anyone, not even for review. */
@@ -347,13 +410,12 @@ export function matchWhatsAppImagesToTexts(
       brandMismatch && best.identity === 0 && best.lexical < VISION_MATCH_MAX_LEXICAL_SCORE;
     const bestGapMs = image.timestampMs - best.text.timestampMs;
     const hasPrintedIdentity = best.identity >= VISION_MATCH_IDENTITY_SCORE;
-    const withinAutoTimeWindow =
-      Number.isFinite(bestGapMs) &&
-      (hasPrintedIdentity
-        ? bestGapMs >= -VISION_AUTO_LINK_MAX_BEFORE_MS &&
-          bestGapMs <= VISION_AUTO_LINK_MAX_AFTER_MS
-        : bestGapMs >= -VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS &&
-          bestGapMs <= VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS);
+    const withinAutoTimeWindow = visionAutoLinkWithinWindow({
+      gapMs: bestGapMs,
+      hasPrintedIdentity,
+      categoryMatch: best.categoryMatch,
+      lexical: best.lexical,
+    });
     const modelMatch = best.exactModel && (/[a-z]/.test(modelCode ?? "") || best.categoryMatch);
     // OCR often repeats marketing phrases across different products. Never
     // make a remote ad a candidate on generic words or weak overlap alone.
@@ -548,14 +610,29 @@ export function groupVisionMatchDecisions(
     if (!album) {
       const fp = readings.get(group.imageId);
       if (fp && (fp.isLogoOnly || imageRole(fp) === "multiple") && group.decision.textId && !group.decision.note) {
-        group.decision = { ...group.decision, decision: "review", note: fp.isLogoOnly ? "brand_only" : "mixed_album" };
+        group.decision = {
+          ...group.decision,
+          decision: "review",
+          note: fp.isLogoOnly ? "brand_only" : "mixed_album",
+          cause: fp.isLogoOnly ? "logo_only" : "multiple_products",
+        };
       }
       continue;
     }
     // A winning photo cannot consent on behalf of a different product.
-    if ((categories.get(album)?.size ?? 0) > 1 || readings.get(group.imageId)?.isLogoOnly || (targets.get(group.key)?.size ?? 0) > 1 || (models.get(album)?.size ?? 0) > 1 ||
-        conflictingGroups.has(group.key)) {
-      group.decision = { ...group.decision, decision: group.decision.textId ? "review" : "orphan", note: "mixed_album" };
+    const mixedCauses: string[] = [];
+    if ((targets.get(group.key)?.size ?? 0) > 1) mixedCauses.push("targets");
+    if ((categories.get(album)?.size ?? 0) > 1) mixedCauses.push("categories");
+    if ((models.get(album)?.size ?? 0) > 1) mixedCauses.push("models");
+    if (readings.get(group.imageId)?.isLogoOnly) mixedCauses.push("logo_only");
+    if (conflictingGroups.has(group.key)) mixedCauses.push("conflict");
+    if (mixedCauses.length > 0) {
+      group.decision = {
+        ...group.decision,
+        decision: group.decision.textId ? "review" : "orphan",
+        note: "mixed_album",
+        cause: mixedCauses.join("+"),
+      };
     }
     for (const message of messages) {
       if (confirmedAlbumOf(message) === album && !group.memberIds.includes(message.id)) {
@@ -826,6 +903,7 @@ export function visionReviewSuggestions(input: {
         visionScore: group.decision.score,
         matchedWords: group.decision.matchedWords,
         note: group.decision.note,
+        ...(group.decision.cause ? { cause: group.decision.cause } : {}),
       },
     });
   }

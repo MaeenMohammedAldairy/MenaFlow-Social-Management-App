@@ -383,6 +383,27 @@ export function bundleOverrideCodeFromError(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/**
+ * Names the condition behind a `mixed_album` card.
+ *
+ * The reason alone cannot tell four different problems apart, and only one of
+ * them is about the photos: an album split across two adverts is usually a
+ * merchant who posted twice, while an album holding two categories is usually
+ * two products in one upload. Returns null for an unknown or absent cause so
+ * the caller keeps its general sentence.
+ */
+export function mixedAlbumCauseAr(cause: unknown): string | null {
+  if (typeof cause !== "string" || !cause.trim()) return null;
+  const parts = cause.split("+");
+  if (parts.includes("targets")) return "صور الألبوم تشير إلى أكثر من إعلان — حدّد الإعلان الصحيح";
+  if (parts.includes("categories")) return "الألبوم يجمع أكثر من نوع منتج — راجع كل صورة";
+  if (parts.includes("models")) return "الألبوم يحمل أكثر من موديل";
+  if (parts.includes("logo_only")) return "إحدى الصور شعار فقط وليست منتجًا";
+  if (parts.includes("multiple_products")) return "الصورة تعرض عدة منتجات لا منتجًا واحدًا";
+  if (parts.includes("conflict")) return "تعارض بصري بين صور الألبوم";
+  return null;
+}
+
 export function savedLinkWarning(reason?: string): string {
   switch (reason) {
     case "time_gap": return "أكثر من 10 دقائق بين الرسالتين";
@@ -410,7 +431,10 @@ export function linkEvidenceChips(input: {
   if (evidence.note === "weak_album_identity") {
     chips.unshift("معظم الصور بلا علامة أو نص واضح — تأكّد أنها للمنتج نفسه");
   } else if (evidence.note === "mixed_album" || evidence.note === "vision_conflict") {
-    chips.unshift("تعارض بصري — راجع كل صورة قبل الربط");
+    chips.unshift(
+      mixedAlbumCauseAr(evidence.cause) ??
+        "تعارض بصري — راجع كل صورة قبل الربط",
+    );
   } else if (evidence.note === "model_conflict") {
     chips.unshift("اختلاف في الموديل");
   }

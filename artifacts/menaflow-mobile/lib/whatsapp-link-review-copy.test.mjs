@@ -18,6 +18,7 @@ import {
   isUndoWindowOpen,
   linkAutomationLabelAr,
   linkEvidenceChips,
+  mixedAlbumCauseAr,
   undirectedMessagePairKey,
   undoSecondsRemaining,
   bundleOverrideErrorMessageAr,
@@ -621,4 +622,48 @@ test("expired photos are named in the chips instead of reading as a failed analy
     evidence: { rule: "vision", expectedImages: 2, analyzedImages: 2, expiredImages: 0 },
   });
   assert.ok(!noneExpired.some((chip) => chip.includes("لم تعد متاحة")));
+});
+
+test("a mixed album names the condition behind it instead of one vague sentence", () => {
+  const targets = linkEvidenceChips({
+    rule: "vision",
+    evidence: { rule: "vision", note: "mixed_album", cause: "targets" },
+  });
+  assert.ok(
+    targets.some((chip) => chip.includes("أكثر من إعلان")),
+    `expected the multi-ad sentence, got ${JSON.stringify(targets)}`,
+  );
+
+  const categories = linkEvidenceChips({
+    rule: "vision",
+    evidence: { rule: "vision", note: "mixed_album", cause: "targets+categories" },
+  });
+  assert.ok(
+    categories.some((chip) => chip.includes("أكثر من إعلان")),
+    "the strongest cause wins when several fired",
+  );
+
+  // Unknown or absent cause keeps the general sentence: a card must still say
+  // something true rather than falling silent.
+  for (const cause of [undefined, null, "something_new"]) {
+    const chips = linkEvidenceChips({
+      rule: "vision",
+      evidence: { rule: "vision", note: "mixed_album", cause },
+    });
+    assert.ok(
+      chips.some((chip) => chip.includes("تعارض بصري")),
+      `expected the general sentence for ${String(cause)}, got ${JSON.stringify(chips)}`,
+    );
+  }
+});
+
+test("mixedAlbumCauseAr maps each cause and rejects nonsense", () => {
+  assert.match(String(mixedAlbumCauseAr("categories")), /أكثر من نوع منتج/);
+  assert.match(String(mixedAlbumCauseAr("models")), /موديل/);
+  assert.match(String(mixedAlbumCauseAr("logo_only")), /شعار/);
+  assert.match(String(mixedAlbumCauseAr("multiple_products")), /عدة منتجات/);
+  assert.match(String(mixedAlbumCauseAr("conflict")), /تعارض/);
+  assert.equal(mixedAlbumCauseAr(undefined), null);
+  assert.equal(mixedAlbumCauseAr(42), null);
+  assert.equal(mixedAlbumCauseAr(""), null);
 });
