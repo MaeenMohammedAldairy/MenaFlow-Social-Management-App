@@ -63,6 +63,10 @@ import {
 } from "./whatsapp-album-vision-folding.ts";
 import { autoAcceptWhatsAppAssociationsForWorkspace } from "./whatsapp-association-auto-accept.ts";
 import { decideWhatsAppAssociationFallback } from "./whatsapp-association-fallback.ts";
+import {
+  classifyTerminalMediaExpiry,
+  MEDIA_UPSTREAM_EXPIRED_REASON,
+} from "./whatsapp-media-expiry-policy.ts";
 import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts";
 import {
   hasActiveExtractionQuotaPause,
@@ -1193,6 +1197,10 @@ export async function processProductExtractionJob(
       mediaType: menaWhatsAppMessageMedia.mediaType,
       mimeType: menaWhatsAppMessageMedia.mimeType,
       downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+      // Evidence for the terminal gate below: whether a download ended because
+      // WhatsApp no longer serves the object, or because it gave up. Not part of
+      // the fingerprint (`mediaSnapshotFingerprint` names its own columns).
+      failureReason: menaWhatsAppMessageMedia.failureReason,
       sha256: menaWhatsAppMessageMedia.sha256,
       sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
       storageProvider: menaWhatsAppMessageMedia.storageProvider,
@@ -1633,7 +1641,6 @@ export async function processProductExtractionJob(
     })),
   );
   if (mediaGate.outcome === "terminal") {
-    const terminalReason: ExtractionReasonCode = "FAILED_MEDIA_UNRECOVERABLE";
     // Reached only when the bundle holds neither text nor a stored photo: the
     // download worker claims only messages whose `media_download_status` is
     // `pending`, and a retryable error keeps the row `pending` with a scheduled
@@ -1642,14 +1649,38 @@ export async function processProductExtractionJob(
     // there forever: never resuming, never spending an attempt, never reaching a
     // state the merchant can see. Failing it is what makes it repairable —
     // re-running extraction resets the media and requeues the job.
+    //
+    // But not every terminal gate is a fault of ours. When every unreadable
+    // message's media was written terminal because WhatsApp no longer serves it
+    // (messages imported long after their own photos expired), nothing was
+    // attempted and nothing is repairable: the job completes, labelled with the
+    // cause instead of a failure a human would try to revive. The evidence must
+    // be complete — one unexplained message and the bundle stays a failure.
+    const terminalMedia = classifyTerminalMediaExpiry({
+      unreadableMessageIds: mediaGate.messageIds,
+      mediaRowsByMessageId,
+      messageTimestamps: new Map(
+        sourceMessages.map((item) => [item.id, item.messageTimestamp]),
+      ),
+    });
+    const terminalReason: ExtractionReasonCode = terminalMedia.expired
+      ? "SKIPPED_MEDIA_EXPIRED"
+      : "FAILED_MEDIA_UNRECOVERABLE";
     await updateJob(job, {
-      status: "failed",
+      status: terminalMedia.expired ? "complete" : "failed",
       stage: "media",
       reasonCode: terminalReason,
-      lastError: mediaGate.reason,
+      lastError: terminalMedia.expired
+        ? MEDIA_UPSTREAM_EXPIRED_REASON
+        : mediaGate.reason,
       event: {
         event: extractionEventForReason(terminalReason),
-        context: { messagesWithoutMedia: mediaGate.messageIds.length },
+        context: {
+          messagesWithoutMedia: mediaGate.messageIds.length,
+          ...(terminalMedia.expired
+            ? { expiredMessageIds: terminalMedia.expiredMessageIds }
+            : { unexplainedMessageIds: terminalMedia.unexplainedMessageIds }),
+        },
       },
     });
     logger.warn(
@@ -1657,8 +1688,11 @@ export async function processProductExtractionJob(
         workspaceId: job.workspaceId,
         jobId: job.id,
         messageIds: mediaGate.messageIds,
+        upstreamExpired: terminalMedia.expired,
       },
-      "PRODUCT_EXTRACTION_MEDIA_TERMINALLY_FAILED",
+      terminalMedia.expired
+        ? "PRODUCT_EXTRACTION_MEDIA_EXPIRED_UPSTREAM"
+        : "PRODUCT_EXTRACTION_MEDIA_TERMINALLY_FAILED",
     );
     return;
   }

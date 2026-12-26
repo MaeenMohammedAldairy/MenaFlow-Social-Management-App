@@ -139,7 +139,12 @@ export function upfrontWhatsAppMediaDownloadState(input: {
   if (!input.hasMedia) {
     return { mediaDownloadStatus: "not_required", mediaDownloadError: null };
   }
-  if (isWhatsAppMediaOutsideServingWindow(input.messageTimestamp, input.now ?? new Date())) {
+  if (
+    isWhatsAppMediaOutsideServingWindow(
+      input.messageTimestamp,
+      input.now ?? new Date(),
+    )
+  ) {
     return {
       mediaDownloadStatus: "failed",
       mediaDownloadError: MEDIA_UPSTREAM_EXPIRED_REASON,
@@ -230,6 +235,83 @@ export function isExpiredWhatsAppMediaFailure(input: {
   if (input.failureReason === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
   const age = messageAgeMs(input.messageTimestamp, input.now ?? new Date());
   return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
+}
+
+/**
+ * The download outcome of one media row, as the extraction gate sees it.
+ *
+ * Deliberately narrower than the row: only the two fields that carry evidence of
+ * *why* a download ended, so a caller cannot decide this question from anything
+ * else and a future column cannot silently change the answer.
+ */
+export interface TerminalMediaEvidenceRow {
+  downloadStatus: string | null;
+  failureReason: string | null;
+}
+
+/**
+ * Why a bundle reached the terminal media gate — upstream expiry, or an
+ * unexplained failure of ours.
+ *
+ * The gate answers one question ("is anything in this bundle readable?"). It does
+ * not answer *why* nothing is, and the two answers need different words: a photo
+ * WhatsApp no longer serves is a fact about the message's age, while a download
+ * that gave up is a fact about us. The live workspace showed the cost of the
+ * single label — all 136 jobs recorded as `FAILED_MEDIA_UNRECOVERABLE` read as one
+ * hundred and thirty-six machine faults, while 133 of them were messages imported
+ * eighty-nine to ninety-seven days after they were sent, whose media was written
+ * terminal at import and never requested at all (`WHATSAPP_MEDIA_EXPIRED_UPSTREAM`).
+ *
+ * The rule is evidence, never age alone for the bundle as a whole: a message
+ * counts as expired only when it has at least one media row and *every* row is
+ * evidence of expiry (`isExpiredWhatsAppMediaFailure`, which already refuses to
+ * call a stored row, a policy rejection, or a retryable failure expired). One
+ * unexplained message and the whole bundle stays `FAILED_MEDIA_UNRECOVERABLE`,
+ * because "we do not know" must never be reported as "WhatsApp deleted it".
+ */
+export function classifyTerminalMediaExpiry(input: {
+  /** The messages the gate found unreadable. */
+  unreadableMessageIds: readonly string[];
+  mediaRowsByMessageId: ReadonlyMap<
+    string,
+    readonly TerminalMediaEvidenceRow[]
+  >;
+  /** `message_timestamp` per message: the age is the fallback evidence. */
+  messageTimestamps: ReadonlyMap<string, Date | string | null | undefined>;
+  now?: Date;
+}): {
+  /** True only when every unreadable message is explained by expiry. */
+  expired: boolean;
+  expiredMessageIds: string[];
+  unexplainedMessageIds: string[];
+} {
+  const seen = new Set<string>();
+  const expiredMessageIds: string[] = [];
+  const unexplainedMessageIds: string[] = [];
+  for (const listed of input.unreadableMessageIds) {
+    // A blank id is a caller bug, not a message: skipping it keeps one bad entry
+    // from turning an explained bundle into an unexplained one.
+    const id = typeof listed === "string" ? listed.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const rows = input.mediaRowsByMessageId.get(id) ?? [];
+    const explained =
+      rows.length > 0 &&
+      rows.every((row) =>
+        isExpiredWhatsAppMediaFailure({
+          downloadStatus: row.downloadStatus,
+          failureReason: row.failureReason,
+          messageTimestamp: input.messageTimestamps.get(id),
+          now: input.now,
+        }),
+      );
+    (explained ? expiredMessageIds : unexplainedMessageIds).push(id);
+  }
+  return {
+    expired: expiredMessageIds.length > 0 && unexplainedMessageIds.length === 0,
+    expiredMessageIds,
+    unexplainedMessageIds,
+  };
 }
 
 /** Base delay before the first retry, doubled per attempt. */

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  classifyTerminalMediaExpiry,
   FAILED_MEDIA_REVIVAL_COOLDOWN_MS,
   MEDIA_UPSTREAM_EXPIRED_REASON,
   MEDIA_UPSTREAM_EXPIRY_AGE_MS,
@@ -246,7 +247,10 @@ test("a message past the serving window is imported terminal, never queued", () 
     mediaDownloadError: MEDIA_UPSTREAM_EXPIRED_REASON,
   });
   assert.equal(
-    isWhatsAppMediaOutsideServingWindow(new Date(now.getTime() - days(85)), now),
+    isWhatsAppMediaOutsideServingWindow(
+      new Date(now.getTime() - days(85)),
+      now,
+    ),
     true,
   );
 });
@@ -280,7 +284,9 @@ test("the window boundary is exclusive and an unknown age still asks", () => {
   assert.equal(atWindow.mediaDownloadStatus, "pending");
   const pastWindow = upfrontWhatsAppMediaDownloadState({
     hasMedia: true,
-    messageTimestamp: new Date(now.getTime() - MEDIA_UPSTREAM_EXPIRY_AGE_MS - 1),
+    messageTimestamp: new Date(
+      now.getTime() - MEDIA_UPSTREAM_EXPIRY_AGE_MS - 1,
+    ),
     now,
   });
   assert.equal(pastWindow.mediaDownloadStatus, "failed");
@@ -289,10 +295,17 @@ test("the window boundary is exclusive and an unknown age still asks", () => {
   // unknown, not larger than the window. Same rule as the attempt limit.
   for (const messageTimestamp of [null, undefined, "", "not-a-date"]) {
     assert.deepEqual(
-      upfrontWhatsAppMediaDownloadState({ hasMedia: true, messageTimestamp, now }),
+      upfrontWhatsAppMediaDownloadState({
+        hasMedia: true,
+        messageTimestamp,
+        now,
+      }),
       { mediaDownloadStatus: "pending", mediaDownloadError: null },
     );
-    assert.equal(isWhatsAppMediaOutsideServingWindow(messageTimestamp, now), false);
+    assert.equal(
+      isWhatsAppMediaOutsideServingWindow(messageTimestamp, now),
+      false,
+    );
   }
   assert.equal(
     isWhatsAppMediaOutsideServingWindow(new Date(now.getTime() + days(1)), now),
@@ -331,4 +344,119 @@ test("the terminal state agrees with the rest of the policy", () => {
     1,
     "a manual re-download of the same message still spends one attempt",
   );
+});
+
+test("a terminal gate is explained by expiry only when every unreadable message is", () => {
+  const old = new Date("2026-09-01T00:00:00Z");
+  const now = new Date("2026-12-26T00:00:00Z");
+  const timestamps = new Map([
+    ["expired", old],
+    ["retryable", now],
+  ]);
+  const rows = new Map([
+    [
+      "expired",
+      [
+        {
+          downloadStatus: "failed",
+          failureReason: MEDIA_UPSTREAM_EXPIRED_REASON,
+        },
+      ],
+    ],
+    [
+      "retryable",
+      [{ downloadStatus: "failed", failureReason: "EVOLUTION_API_HTTP_500" }],
+    ],
+  ]);
+
+  const all = classifyTerminalMediaExpiry({
+    unreadableMessageIds: ["expired"],
+    mediaRowsByMessageId: rows,
+    messageTimestamps: timestamps,
+    now,
+  });
+  assert.equal(all.expired, true);
+  assert.deepEqual(all.expiredMessageIds, ["expired"]);
+  assert.deepEqual(all.unexplainedMessageIds, []);
+
+  const mixed = classifyTerminalMediaExpiry({
+    unreadableMessageIds: ["expired", "retryable"],
+    mediaRowsByMessageId: rows,
+    messageTimestamps: timestamps,
+    now,
+  });
+  assert.equal(
+    mixed.expired,
+    false,
+    "one unexplained message keeps the bundle a failure",
+  );
+  assert.deepEqual(mixed.unexplainedMessageIds, ["retryable"]);
+});
+
+test("a message with no media row, or a stored one, is never called expired", () => {
+  const now = new Date("2026-12-26T00:00:00Z");
+  const old = new Date("2026-09-01T00:00:00Z");
+  const decision = classifyTerminalMediaExpiry({
+    unreadableMessageIds: ["no-row", "stored", "policy"],
+    mediaRowsByMessageId: new Map([
+      ["stored", [{ downloadStatus: "stored", failureReason: null }]],
+      [
+        "policy",
+        [
+          {
+            downloadStatus: "failed",
+            failureReason: "WHATSAPP_MEDIA_UNSUPPORTED_MIME_TYPE",
+          },
+        ],
+      ],
+    ]),
+    messageTimestamps: new Map([
+      ["no-row", old],
+      ["stored", old],
+      ["policy", old],
+    ]),
+    now,
+  });
+  assert.equal(decision.expired, false);
+  assert.deepEqual(decision.unexplainedMessageIds.sort(), [
+    "no-row",
+    "policy",
+    "stored",
+  ]);
+});
+
+test("age alone still explains a failed row, and duplicates count once", () => {
+  const now = new Date("2026-12-26T00:00:00Z");
+  const decision = classifyTerminalMediaExpiry({
+    unreadableMessageIds: ["old", "old", " "],
+    mediaRowsByMessageId: new Map([
+      [
+        "old",
+        [
+          {
+            downloadStatus: "failed",
+            failureReason: "EVOLUTION_API_REQUEST_FAILED",
+          },
+        ],
+      ],
+    ]),
+    messageTimestamps: new Map([["old", new Date("2026-09-01T00:00:00Z")]]),
+    now,
+  });
+  assert.equal(
+    decision.expired,
+    true,
+    "ninety days old is past the serving window",
+  );
+  assert.deepEqual(decision.expiredMessageIds, ["old"]);
+});
+
+test("nothing unreadable is not an expiry decision", () => {
+  const decision = classifyTerminalMediaExpiry({
+    unreadableMessageIds: [],
+    mediaRowsByMessageId: new Map(),
+    messageTimestamps: new Map(),
+  });
+  assert.equal(decision.expired, false);
+  assert.deepEqual(decision.expiredMessageIds, []);
 });
