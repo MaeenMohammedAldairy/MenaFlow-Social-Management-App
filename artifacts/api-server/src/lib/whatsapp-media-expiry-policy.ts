@@ -89,6 +89,66 @@ export function mediaDownloadAttemptLimit(input: {
 }
 
 /**
+ * Whether a message is already past the point where WhatsApp still serves its
+ * media — i.e. whether asking at all can succeed.
+ *
+ * `null` age (no timestamp, or an unparseable one) answers `false`: refusing to
+ * ask on the strength of a missing timestamp would drop media that is still
+ * there. The same rule governs `mediaDownloadAttemptLimit`; this is the same
+ * judgement made *before* the first request instead of after it.
+ */
+export function isWhatsAppMediaOutsideServingWindow(
+  messageTimestamp: Date | string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  const age = messageAgeMs(messageTimestamp, now);
+  return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
+}
+
+export type UpfrontWhatsAppMediaDownloadState = {
+  mediaDownloadStatus: "pending" | "failed" | "not_required";
+  mediaDownloadError: string | null;
+};
+
+/**
+ * The download state a message should be imported with, decided before anything
+ * is queued.
+ *
+ * A history import routinely brings messages that are months old — the live
+ * workspace measured a median ingestion lag of about eighty-five days — and
+ * every one of their attachments was queued `pending` so the worker could spend
+ * an attempt discovering what the age already said: 952 rows ended `failed`,
+ * 937 of them upstream-expired. The attempt itself is cheap but not free, and
+ * the queue it occupies is the one that serves photos that *can* still be read.
+ *
+ * So a message past the window is imported terminal — `failed` with a reason
+ * that names the cause rather than `pending` — and nothing is ever requested for
+ * it. The state is still honest and reversible: the payload is kept, the row
+ * shows as expired rather than as a failed download (the merchant copy reads
+ * «لم تعد متاحة من واتساب»), and an explicit re-download still spends its one
+ * attempt through `resetWhatsAppMediaForRedownload`.
+ *
+ * A message with no media is `not_required`, which is what the caller already
+ * wrote by hand everywhere.
+ */
+export function upfrontWhatsAppMediaDownloadState(input: {
+  hasMedia: boolean;
+  messageTimestamp: Date | string | null | undefined;
+  now?: Date;
+}): UpfrontWhatsAppMediaDownloadState {
+  if (!input.hasMedia) {
+    return { mediaDownloadStatus: "not_required", mediaDownloadError: null };
+  }
+  if (isWhatsAppMediaOutsideServingWindow(input.messageTimestamp, input.now ?? new Date())) {
+    return {
+      mediaDownloadStatus: "failed",
+      mediaDownloadError: MEDIA_UPSTREAM_EXPIRED_REASON,
+    };
+  }
+  return { mediaDownloadStatus: "pending", mediaDownloadError: null };
+}
+
+/**
  * The reason to record when an attempt fails.
  *
  * Old messages get the expiry reason whatever the transport said, because the

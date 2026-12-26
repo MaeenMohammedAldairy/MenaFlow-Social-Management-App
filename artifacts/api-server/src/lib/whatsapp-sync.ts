@@ -126,6 +126,7 @@ import {
 import {
   isExpiredWhatsAppMediaFailure,
   PRESERVED_MEDIA_DOWNLOAD_ERRORS,
+  upfrontWhatsAppMediaDownloadState,
 } from "../lib/whatsapp-media-expiry-policy";
 import {
   filterWhatsAppMediaItems,
@@ -363,6 +364,14 @@ async function persistImportedMessage(
       .map(parseWhatsAppHistoryTimestamp)
       .find((timestamp): timestamp is Date => timestamp !== null) ?? null;
   const messageTimestamp = explicitMessageTimestamp ?? new Date();
+  // Decided before anything is queued: a message already past WhatsApp's
+  // serving window is imported terminal instead of `pending`, so the download
+  // worker never spends an attempt (and a queue slot) on media that is gone.
+  // See `upfrontWhatsAppMediaDownloadState`.
+  const mediaDownload = upfrontWhatsAppMediaDownloadState({
+    hasMedia: mediaItems.length > 0,
+    messageTimestamp,
+  });
 
   const caption = connection.syncMessagesEnabled
     ? (extractedMediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
@@ -423,7 +432,8 @@ async function persistImportedMessage(
         groupKeyResolved: Boolean(albumSource.mediaGroupId),
         albumContainer: isWhatsAppAlbumContainer(message),
         hasCaptionOrText: Boolean(textBody || caption),
-        mediaDownloadStatus: mediaItems.length > 0 ? "pending" : "not_required",
+        mediaDownloadStatus: mediaDownload.mediaDownloadStatus,
+        mediaExpiredUpFront: mediaDownload.mediaDownloadError !== null,
       },
       "WhatsApp message sync metadata received",
     );
@@ -468,8 +478,8 @@ async function persistImportedMessage(
     mediaGroupSource,
     mediaGroupExpectedCount: albumSource.mediaGroupExpectedCount,
     mediaGroupIndex: albumSource.mediaGroupIndex,
-    mediaDownloadStatus: mediaItems.length > 0 ? "pending" : "not_required",
-    mediaDownloadError: null,
+    mediaDownloadStatus: mediaDownload.mediaDownloadStatus,
+    mediaDownloadError: mediaDownload.mediaDownloadError,
     sourceMediaPayload:
       mediaItems.length > 0 && (!archive || archive.media) ? sourceMediaPayload : null,
     messageStatus:
@@ -547,7 +557,13 @@ async function persistImportedMessage(
         sourceMediaPayload: null,
       };
     } else if (!sourceSelected && mediaItems.length > 0) {
-      effectiveRow = { ...effectiveRow, mediaDownloadStatus: "not_required" };
+      // Dormant until the merchant selects the group: nothing is queued, so the
+      // expiry reason (which was decided for a queue entry) does not apply yet.
+      effectiveRow = {
+        ...effectiveRow,
+        mediaDownloadStatus: "not_required",
+        mediaDownloadError: null,
+      };
     }
 
     if (

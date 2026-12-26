@@ -13,6 +13,8 @@ import {
   MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS,
   messageAgeMs,
   shouldReviveFailedMedia,
+  isWhatsAppMediaOutsideServingWindow,
+  upfrontWhatsAppMediaDownloadState,
 } from "./whatsapp-media-expiry-policy.ts";
 
 const now = new Date("2026-11-25T12:00:00Z");
@@ -229,4 +231,104 @@ test("a storage-quota upload refusal parks for hours instead of failing terminal
     now.getTime() + MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS,
   );
   assert.equal(MEDIA_STORAGE_QUOTA_RETRY_DELAY_MS, 6 * 60 * 60_000);
+});
+
+test("a message past the serving window is imported terminal, never queued", () => {
+  // The live import had a median lag of about eighty-five days: every one of
+  // these was queued `pending` for a download that could not succeed.
+  const old = upfrontWhatsAppMediaDownloadState({
+    hasMedia: true,
+    messageTimestamp: new Date(now.getTime() - days(85)),
+    now,
+  });
+  assert.deepEqual(old, {
+    mediaDownloadStatus: "failed",
+    mediaDownloadError: MEDIA_UPSTREAM_EXPIRED_REASON,
+  });
+  assert.equal(
+    isWhatsAppMediaOutsideServingWindow(new Date(now.getTime() - days(85)), now),
+    true,
+  );
+});
+
+test("a message inside the window still queues, and no media needs neither", () => {
+  assert.deepEqual(
+    upfrontWhatsAppMediaDownloadState({
+      hasMedia: true,
+      messageTimestamp: new Date(now.getTime() - days(2)),
+      now,
+    }),
+    { mediaDownloadStatus: "pending", mediaDownloadError: null },
+  );
+  assert.deepEqual(
+    upfrontWhatsAppMediaDownloadState({
+      hasMedia: false,
+      // Age is irrelevant here: no attachment, nothing to request.
+      messageTimestamp: new Date(now.getTime() - days(85)),
+      now,
+    }),
+    { mediaDownloadStatus: "not_required", mediaDownloadError: null },
+  );
+});
+
+test("the window boundary is exclusive and an unknown age still asks", () => {
+  const atWindow = upfrontWhatsAppMediaDownloadState({
+    hasMedia: true,
+    messageTimestamp: new Date(now.getTime() - MEDIA_UPSTREAM_EXPIRY_AGE_MS),
+    now,
+  });
+  assert.equal(atWindow.mediaDownloadStatus, "pending");
+  const pastWindow = upfrontWhatsAppMediaDownloadState({
+    hasMedia: true,
+    messageTimestamp: new Date(now.getTime() - MEDIA_UPSTREAM_EXPIRY_AGE_MS - 1),
+    now,
+  });
+  assert.equal(pastWindow.mediaDownloadStatus, "failed");
+
+  // A missing or malformed timestamp must never refuse a download: the age is
+  // unknown, not larger than the window. Same rule as the attempt limit.
+  for (const messageTimestamp of [null, undefined, "", "not-a-date"]) {
+    assert.deepEqual(
+      upfrontWhatsAppMediaDownloadState({ hasMedia: true, messageTimestamp, now }),
+      { mediaDownloadStatus: "pending", mediaDownloadError: null },
+    );
+    assert.equal(isWhatsAppMediaOutsideServingWindow(messageTimestamp, now), false);
+  }
+  assert.equal(
+    isWhatsAppMediaOutsideServingWindow(new Date(now.getTime() + days(1)), now),
+    false,
+    "a clock-skewed future timestamp is not expired",
+  );
+});
+
+test("the terminal state agrees with the rest of the policy", () => {
+  // An imported-expired row must read as expired to the card, must not be
+  // revived by the worker, and must still owe an explicit re-download one try.
+  const state = upfrontWhatsAppMediaDownloadState({
+    hasMedia: true,
+    messageTimestamp: new Date(now.getTime() - days(30)),
+    now,
+  });
+  assert.equal(
+    isExpiredWhatsAppMediaFailure({
+      downloadStatus: state.mediaDownloadStatus,
+      failureReason: state.mediaDownloadError,
+      messageTimestamp: new Date(now.getTime() - days(30)),
+      now,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldReviveFailedMedia({
+      retryable: true,
+      messageAgeMs: days(30),
+      failedForMs: days(1),
+    }),
+    false,
+  );
+  assert.equal(
+    mediaDownloadAttemptLimit({ messageAgeMs: days(30), defaultLimit: 5 }),
+    1,
+    "a manual re-download of the same message still spends one attempt",
+  );
 });
