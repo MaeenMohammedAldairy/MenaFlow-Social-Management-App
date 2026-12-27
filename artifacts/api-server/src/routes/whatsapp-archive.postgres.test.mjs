@@ -72,7 +72,7 @@ test(
       "owner-access": `export const requestOwnerId=()=>"o";export const requireOwnerId=requestOwnerId;export const canWriteProducts=(role)=>role==="owner"||role==="admin";export const isLocalAuthDisabled=()=>false;`,
       "workspace-context": `export const requireWorkspace=(q,r,n)=>n();export const requestWorkspaceId=()=>"w";export const requestWorkspaceContext=()=>({userId:"o",workspaceId:"w",workspaceName:"W",role:"owner"});`,
       logger: `export const logger={info(){},warn(){},debug(){},error(e){globalThis.archiveTest.errors.push(e.error?.stack??e)}}`,
-      "whatsapp-sender-registry": `export const recordWhatsAppSenderObservation=async()=>{},getWhatsAppSenderAliasMap=async()=>new Map(),getWhatsAppSenderPolicies=getWhatsAppSenderAliasMap,senderPolicyBlocksAutoLink=()=>false,resolveWhatsAppSenderByNumericLid=async()=>null;`,
+      "whatsapp-sender-registry": `export const recordWhatsAppSenderObservation=async()=>{},getWhatsAppSenderAliasMap=async()=>new Map(),getWhatsAppSenderPolicies=getWhatsAppSenderAliasMap,senderPolicyBlocksAutoLink=()=>false,resolveWhatsAppSenderByNumericLid=async()=>null,resolveWhatsAppSenderByNumericLidIdentity=async()=>null,whatsAppRegistryDisplayName=(name)=>name;`,
     };
     const bundle = await build({
       stdin: {

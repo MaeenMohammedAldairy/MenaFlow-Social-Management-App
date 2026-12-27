@@ -118,10 +118,12 @@ test(
         ],
       });
       assert.equal(extended.get("g@wa"), true);
-      // Phase 5 owner decision: a group first appearing in a legacy save
-      // (no explicit auto list) defaults to automatic extraction ON; the
-      // toggle exists to turn it back off.
-      assert.equal(extended.get("new@wa"), true);
+      // Manual first (see whatsapp-group-selection-defaults.ts): a group first
+      // appearing in a list-free save takes the documented default rather than
+      // turning automatic extraction on for a group nobody turned it on for.
+      // `g@wa` keeps the `true` it already had, because omitting the list means
+      // «retain existing settings» — only a brand-new group reads the default.
+      assert.equal(extended.get("new@wa"), false);
       await pool.query(
         "ALTER TABLE mena_whatsapp_group_selections ADD CONSTRAINT fail_insert CHECK (group_jid <> 'bad@wa')",
       );
