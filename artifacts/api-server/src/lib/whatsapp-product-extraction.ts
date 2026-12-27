@@ -62,6 +62,14 @@ import {
   prepareAlbumFoldedSources,
 } from "./whatsapp-album-vision-folding.ts";
 import { autoAcceptWhatsAppAssociationsForWorkspace } from "./whatsapp-association-auto-accept.ts";
+import {
+  planWhatsAppAssociationFallbackForAnchor,
+  planWhatsAppBundleReading,
+} from "./whatsapp-product-bundle-gate.ts";
+import {
+  classifyTerminalMediaExpiry,
+  MEDIA_UPSTREAM_EXPIRED_REASON,
+} from "./whatsapp-media-expiry-policy.ts";
 import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts";
 import {
   hasActiveExtractionQuotaPause,
@@ -108,15 +116,12 @@ import {
   requiresReasonForTransition,
   type ExtractionReasonCode,
 } from "./product-extraction-reasons.ts";
-import {
-  connectedWhatsAppMessageIds,
-  whatsappProductExtractionGroupKey,
-} from "./whatsapp-content-association-logic.ts";
+import { whatsappProductExtractionGroupKey } from "./whatsapp-content-association-logic.ts";
 import {
   resolveProductGroup,
   type ProductGroupResolution,
 } from "./whatsapp-product-group.ts";
-import { loadAssociationContextRows } from "./whatsapp-association-context.ts";
+import { hasUnresolvedAssociation } from "./whatsapp-product-association-questions.ts";
 import {
   WHATSAPP_MEDIA_GROUP_SOURCES,
   isConfirmedWhatsAppMediaGroupSource,
@@ -144,18 +149,8 @@ import {
   selectPrimaryProductOfferSender,
 } from "./product-supplier-service.ts";
 import { recordExtractionEvent } from "./product-intake-service.ts";
-import {
-  getWhatsAppContentAssociationDecisions,
-  getWhatsAppContentBundle,
-  whatsappAssociationPairKey,
-} from "./whatsapp-content-associations.ts";
-import {
-  findWhatsAppProductBundleSuggestions,
-  isSkippedWhatsAppAlbumVideo,
-  selectAutoAcceptableProductBundleSuggestions,
-  WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
-  WHATSAPP_BUNDLE_REASON,
-} from "./whatsapp-association-suggestions.ts";
+import { getWhatsAppContentBundle } from "./whatsapp-content-associations.ts";
+import { isSkippedWhatsAppAlbumVideo } from "./whatsapp-association-suggestions.ts";
 import type { ProductAvailability } from "./product-validation.ts";
 import { normalizedProductName } from "./product-utils.ts";
 import { shouldAutoCreateProductDraft } from "./product-draft-policy.ts";
@@ -186,6 +181,7 @@ import {
 } from "./whatsapp-product-extraction-maintenance.ts";
 import {
   collectStoredVisionImages,
+  emptyStoredVisionImages,
   workspaceExtractionContext,
 } from "./whatsapp-product-extraction-vision.ts";
 import { queueUnprocessedWhatsAppProductMessages } from "./whatsapp-product-queue.ts";
@@ -538,80 +534,6 @@ export async function requeueWhatsAppProductBundle(
   }
   await requeueWhatsAppProductMessage(workspaceId, messageId, bundle);
   return released + 1;
-}
-
-async function hasUnresolvedAssociation(
-  message: {
-    id: string;
-    workspaceId: string;
-    instanceName: string;
-    groupId: string | null;
-    remoteMessageId: string;
-    replyToRemoteId: string | null;
-    messageTimestamp: Date | null;
-    createdAt: Date;
-  },
-  confirmedMembers: ReadonlySet<string>,
-): Promise<boolean> {
-  if (!message.groupId) return false;
-  const rows = await loadAssociationContextRows(
-    message,
-    WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
-  );
-  const suggestions = findWhatsAppProductBundleSuggestions(rows);
-  const candidates = selectAutoAcceptableProductBundleSuggestions(suggestions)
-    .concat(
-      [...suggestions.values()]
-        .flat()
-        .filter(
-          (item) =>
-            item.reason === WHATSAPP_BUNDLE_REASON.reply &&
-            item.evidence?.autoAcceptable === false,
-        ),
-    )
-    .filter(
-    (suggestion) =>
-      suggestion.sourceMessageId === message.id ||
-      suggestion.candidateMessageId === message.id,
-  );
-  if (candidates.length === 0) return false;
-  const decisions = await getWhatsAppContentAssociationDecisions({
-    workspaceId: message.workspaceId,
-    instanceName: message.instanceName,
-    groupId: message.groupId,
-  });
-  const edges = [...decisions].map(([pair, decision]) => {
-    const [leftMessageId, rightMessageId] = pair.split("\u0000");
-    return { leftMessageId, rightMessageId, decision };
-  });
-  return candidates.some((candidate) => {
-    if (
-      confirmedMembers.has(candidate.sourceMessageId) &&
-      confirmedMembers.has(candidate.candidateMessageId)
-    )
-      return false;
-    if (
-      decisions.has(
-        whatsappAssociationPairKey(
-          candidate.sourceMessageId,
-          candidate.candidateMessageId,
-        ),
-      )
-    )
-      return false;
-    const outsideId = confirmedMembers.has(candidate.sourceMessageId)
-      ? candidate.candidateMessageId
-      : candidate.sourceMessageId;
-    const outside = connectedWhatsAppMessageIds(outsideId, edges);
-    // An earlier explicit rejection across components prevents automatic
-    // linking. Do not wait forever for a decision the auto-linker cannot make.
-    return ![...confirmedMembers].some((id) =>
-      outside.some(
-        (other) =>
-          decisions.get(whatsappAssociationPairKey(id, other)) === "rejected",
-      ),
-    );
-  });
 }
 
 async function releaseSupersededGeneration(
@@ -1030,8 +952,19 @@ export async function processProductExtractionJob(
     return;
   }
 
+  // A conflict is a question for the merchant, and it used to be the end of the
+  // job. `decideWhatsAppAssociationFallback` answers the part that does not need
+  // them: once the review SLA has passed, the bundle is read from its words with
+  // the disputed photos left out. Before the members are loaded only the anchor is
+  // known, so this first decision can allow nothing more than reading the anchor's
+  // own text.
+  const anchorFallback = planWhatsAppAssociationFallbackForAnchor({
+    jobCreatedAt: job.createdAt,
+    anchorMessageId: message.id,
+    anchorHasText: messageText(message).length > 0,
+  });
   const group = await resolveProductGroup(job.workspaceId, message.id);
-  if (group?.conflict) {
+  if (group?.conflict && anchorFallback.action !== "text-only") {
     await updateJob(job, {
       status: "waiting_association",
       stage: "association",
@@ -1046,14 +979,14 @@ export async function processProductExtractionJob(
   const confirmedBundle = group?.bundleId
     ? { id: group.bundleId, messageIds: group.memberIds }
     : null;
-  const sourceMessageIds = group?.memberIds ?? [message.id];
-  const sourceMessages = await db
+  const candidateIds = group?.memberIds ?? [message.id];
+  const candidateMessages = await db
     .select()
     .from(menaWhatsAppMessages)
     .where(
       and(
         eq(menaWhatsAppMessages.workspaceId, job.workspaceId),
-        inArray(menaWhatsAppMessages.id, sourceMessageIds),
+        inArray(menaWhatsAppMessages.id, candidateIds),
       ),
     )
     // Same reasoning as the batch query above: ties are the normal case inside
@@ -1063,30 +996,39 @@ export async function processProductExtractionJob(
       asc(menaWhatsAppMessages.mediaGroupIndex),
       asc(menaWhatsAppMessages.id),
     );
-  if (
-    sourceMessages.length > 1 ||
-    sourceMessages.some(
-      (row) => row.mediaAvailable && (row.caption || row.textBody),
-    )
-  ) {
-    const categories = await storedPhotoEvidence(
-      db,
-      job.workspaceId,
-      sourceMessageIds,
-    );
-    const issue = bundleConflict(sourceMessages, categories, false);
-    if (issue) {
-      await updateJob(job, {
-        status: "waiting_association",
-        stage: "association",
-        reasonCode: "WAITING_ASSOCIATION",
-        lastError: `WHATSAPP_BUNDLE_${issue.toUpperCase()}`,
-        nextRunAt: waitingAssociationNextRunAt(job.createdAt),
-        attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
-        event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
-      });
-      return;
-    }
+  // Whether this bundle conflicts at all — the property the fallback exists to
+  // govern — and, if it conflicts and has waited long enough, which of its messages
+  // may be read. See `whatsapp-product-bundle-gate.ts` for why this is settled
+  // before anything is narrowed.
+  const bundlePlan = planWhatsAppBundleReading({
+    jobCreatedAt: job.createdAt,
+    anchorMessageId: message.id,
+    candidates: candidateMessages,
+    groupConflict: group?.conflict === true,
+    categories:
+      candidateMessages.length > 1 ||
+      candidateMessages.some(
+        (row) => row.mediaAvailable && (row.caption || row.textBody),
+      )
+        ? await storedPhotoEvidence(db, job.workspaceId, candidateIds)
+        : new Map(),
+  });
+  const associationFallback = bundlePlan.fallback;
+  const associationFallbackApplies = bundlePlan.applies;
+  const associationConflict = bundlePlan.conflict;
+  const sourceMessages = bundlePlan.sourceMessages;
+  const sourceMessageIds = bundlePlan.sourceMessageIds;
+  if (associationConflict && !associationFallbackApplies) {
+    await updateJob(job, {
+      status: "waiting_association",
+      stage: "association",
+      reasonCode: "WAITING_ASSOCIATION",
+      lastError: associationConflict,
+      nextRunAt: waitingAssociationNextRunAt(job.createdAt),
+      attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+      event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
+    });
+    return;
   }
   // A live album may gain a read-only archive sibling. Never send that
   // sibling as implicit context until the merchant has queued it explicitly.
@@ -1147,6 +1089,10 @@ export async function processProductExtractionJob(
       mediaType: menaWhatsAppMessageMedia.mediaType,
       mimeType: menaWhatsAppMessageMedia.mimeType,
       downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+      // Evidence for the terminal gate below: whether a download ended because
+      // WhatsApp no longer serves the object, or because it gave up. Not part of
+      // the fingerprint (`mediaSnapshotFingerprint` names its own columns).
+      failureReason: menaWhatsAppMessageMedia.failureReason,
       sha256: menaWhatsAppMessageMedia.sha256,
       sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
       storageProvider: menaWhatsAppMessageMedia.storageProvider,
@@ -1446,7 +1392,9 @@ export async function processProductExtractionJob(
       mediaRows: mediaRowsByMessageId.get(item.id),
       sourceMediaPayload: item.sourceMediaPayload,
     });
-  if (expectedAlbumMedia > 0) {
+  // Not for a text-only reading: there is no photo to wait for, so an album
+  // deadline or a missing sibling cannot be a reason to park it.
+  if (expectedAlbumMedia > 0 && !associationFallbackApplies) {
     const mediaTimestamps = await db
       .select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia)
@@ -1576,11 +1524,15 @@ export async function processProductExtractionJob(
       hasText: messageText(item).length > 0,
       mediaAvailable: item.mediaAvailable,
       mediaDownloadStatus: item.mediaDownloadStatus,
-      visionReadable: isVisionReadableMessage(item),
+      // A text-only reading never opens this message's photos, so their download
+      // state must not park the job: `visionReadable: false` is exactly the "this
+      // media is not part of the reading" the gate already understands.
+      visionReadable: associationFallbackApplies
+        ? false
+        : isVisionReadableMessage(item),
     })),
   );
   if (mediaGate.outcome === "terminal") {
-    const terminalReason: ExtractionReasonCode = "FAILED_MEDIA_UNRECOVERABLE";
     // Reached only when the bundle holds neither text nor a stored photo: the
     // download worker claims only messages whose `media_download_status` is
     // `pending`, and a retryable error keeps the row `pending` with a scheduled
@@ -1589,14 +1541,38 @@ export async function processProductExtractionJob(
     // there forever: never resuming, never spending an attempt, never reaching a
     // state the merchant can see. Failing it is what makes it repairable —
     // re-running extraction resets the media and requeues the job.
+    //
+    // But not every terminal gate is a fault of ours. When every unreadable
+    // message's media was written terminal because WhatsApp no longer serves it
+    // (messages imported long after their own photos expired), nothing was
+    // attempted and nothing is repairable: the job completes, labelled with the
+    // cause instead of a failure a human would try to revive. The evidence must
+    // be complete — one unexplained message and the bundle stays a failure.
+    const terminalMedia = classifyTerminalMediaExpiry({
+      unreadableMessageIds: mediaGate.messageIds,
+      mediaRowsByMessageId,
+      messageTimestamps: new Map(
+        sourceMessages.map((item) => [item.id, item.messageTimestamp]),
+      ),
+    });
+    const terminalReason: ExtractionReasonCode = terminalMedia.expired
+      ? "SKIPPED_MEDIA_EXPIRED"
+      : "FAILED_MEDIA_UNRECOVERABLE";
     await updateJob(job, {
-      status: "failed",
+      status: terminalMedia.expired ? "complete" : "failed",
       stage: "media",
       reasonCode: terminalReason,
-      lastError: mediaGate.reason,
+      lastError: terminalMedia.expired
+        ? MEDIA_UPSTREAM_EXPIRED_REASON
+        : mediaGate.reason,
       event: {
         event: extractionEventForReason(terminalReason),
-        context: { messagesWithoutMedia: mediaGate.messageIds.length },
+        context: {
+          messagesWithoutMedia: mediaGate.messageIds.length,
+          ...(terminalMedia.expired
+            ? { expiredMessageIds: terminalMedia.expiredMessageIds }
+            : { unexplainedMessageIds: terminalMedia.unexplainedMessageIds }),
+        },
       },
     });
     logger.warn(
@@ -1604,8 +1580,11 @@ export async function processProductExtractionJob(
         workspaceId: job.workspaceId,
         jobId: job.id,
         messageIds: mediaGate.messageIds,
+        upstreamExpired: terminalMedia.expired,
       },
-      "PRODUCT_EXTRACTION_MEDIA_TERMINALLY_FAILED",
+      terminalMedia.expired
+        ? "PRODUCT_EXTRACTION_MEDIA_EXPIRED_UPSTREAM"
+        : "PRODUCT_EXTRACTION_MEDIA_TERMINALLY_FAILED",
     );
     return;
   }
@@ -1752,10 +1731,9 @@ export async function processProductExtractionJob(
   // («محرك قوي عالي السرعة», confidence 0.40, no price). A bundle that had text
   // was not allowed to see its images at all — a caption plus photos was read as
   // a caption.
-  const visionImages = await collectStoredVisionImages(
-    job.workspaceId,
-    sources,
-  );
+  const visionImages = associationFallbackApplies
+    ? emptyStoredVisionImages()
+    : await collectStoredVisionImages(job.workspaceId, sources);
   const visionUsed = visionImages.images.length > 0;
   const sourceMessageMetaById = new Map(
     sourceMessages.map((item) => [
@@ -1959,19 +1937,35 @@ export async function processProductExtractionJob(
   // A failed download or a lost file still outranks everything else, and a
   // re-read keeps its own name, so nothing that already had a meaning changes.
   const recordedReason: ExtractionReasonCode =
-    albumCompletion === "sealed_member_deleted"
-      ? "RECORDED_ALBUM_MEMBER_DELETED"
-      : albumCompletion === "sealed_partial"
-        ? "RECORDED_ALBUM_SEALED_PARTIAL"
-        : albumCompletion === "unknown"
-          ? "RECORDED_ALBUM_MEDIA_UNKNOWN"
-          : mediaIgnored
-            ? "RECORDED_MEDIA_PARTIAL"
-            : groupGrew
-              ? "REEXTRACTED_GROUP_GROWN"
-              : albumCompletion === "complete"
-                ? "RECORDED_ALBUM_COMPLETE"
-                : "RECORDED";
+    // First, because it is the decision that allowed this reading at all, and
+    // because «الصور لم تُقرأ لأنها بانتظار قرارك» is a different sentence from
+    // every media shortfall below it: nothing was lost, mis-fetched or deleted.
+    associationFallbackApplies
+      ? "RECORDED_ASSOCIATION_PENDING"
+      : albumCompletion === "sealed_member_deleted"
+        ? "RECORDED_ALBUM_MEMBER_DELETED"
+        : albumCompletion === "sealed_partial"
+          ? "RECORDED_ALBUM_SEALED_PARTIAL"
+          : albumCompletion === "unknown"
+            ? "RECORDED_ALBUM_MEDIA_UNKNOWN"
+            : mediaIgnored
+              ? "RECORDED_MEDIA_PARTIAL"
+              : groupGrew
+                ? "REEXTRACTED_GROUP_GROWN"
+                : albumCompletion === "complete"
+                  ? "RECORDED_ALBUM_COMPLETE"
+                  : "RECORDED";
+
+  const associationFallbackEventContext =
+    associationFallbackApplies && associationFallback.action === "text-only"
+      ? {
+          associationFallback: associationFallback.cause,
+          associationConflict,
+          associationSourceMessageIds: associationFallback.sourceMessageIds,
+          associationExcludedMessageIds: associationFallback.excludedMessageIds,
+          associationWaitedMs: associationFallback.waitedMs,
+        }
+      : {};
 
   const senderRole: SenderRole = classifySenderRole({
     fromMe: sourceMessages.some((message) => message.fromMe),
@@ -2687,6 +2681,9 @@ export async function processProductExtractionJob(
           0,
         ),
         model: extraction.model,
+        // What was deliberately not read, and why — on the job itself, where a
+        // reviewer looks after the card is answered and the job is long complete.
+        ...associationFallbackEventContext,
       },
     },
   });

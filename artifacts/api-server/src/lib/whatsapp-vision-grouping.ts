@@ -65,15 +65,13 @@ import {
   conflictingOfferPrices,
   explicitCategory, extractProductIdentifiers, printedModelCode,
   isOfferDetail,
-  isSkippedWhatsAppAlbumVideo,
-  incompleteWhatsAppAlbumMembers,
-  whatsAppSuggestionGroupKey,
   whatsAppSuggestionMessageTimeMs,
   whatsAppSuggestionMessageText,
   type WhatsAppLinkEvidence,
   type WhatsAppAssociationSuggestion,
   type WhatsAppSuggestionMessage,
 } from "./whatsapp-association-suggestions.ts";
+import { buildAlbumMediaCoverage } from "./whatsapp-album-media-coverage.ts";
 import { toWhatsAppSuggestionMessage } from "./whatsapp-association-context.ts";
 import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
 import {
@@ -221,6 +219,7 @@ type MediaRow = {
   mimeType: string | null;
   sizeBytes: number | null;
   downloadStatus: string;
+  failureReason: string | null;
   storageProvider: string;
   storageKey: string;
   storagePath: string;
@@ -351,6 +350,7 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         mimeType: menaWhatsAppMessageMedia.mimeType,
         sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
         downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+        failureReason: menaWhatsAppMessageMedia.failureReason,
         storageProvider: menaWhatsAppMessageMedia.storageProvider,
         storageKey: menaWhatsAppMessageMedia.storageKey,
         storagePath: menaWhatsAppMessageMedia.storagePath,
@@ -380,87 +380,25 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           left.id.localeCompare(right.id),
       );
     result.images = rows.length;
-    const missingAttachments = incompleteWhatsAppAlbumMembers(input.messages);
     const recordCoverage = (
       read: ReadonlyMap<string, Reading>,
       paused = false,
     ) => {
       result.visualEvidence = new Map();
       result.reviewOnlyIds = new Set();
-      const byMessage = new Map(input.messages.map((m) => [m.id, m]));
-      const counts = new Map<
-        string,
-        { analyzedImages: number; expectedImages: number }
-      >();
-      const tracked = new Set(media.map((row) => row.messageId));
-      const nonImageAlbumItems = new Map<string, number>();
-      for (const row of media) {
-        const msg = byMessage.get(row.messageId);
-        if (!msg) continue;
-        const key = whatsAppSuggestionGroupKey(msg);
-        const isImage =
-          row.mediaType?.toLowerCase() === "image" ||
-          row.mimeType?.toLowerCase().startsWith("image/");
-        if (!isImage) {
-          if (key.startsWith("album:")) {
-            nonImageAlbumItems.set(key, (nonImageAlbumItems.get(key) ?? 0) + 1);
-          }
-          continue;
-        }
-        const count = counts.get(key) ?? {
-          analyzedImages: 0,
-          expectedImages: 0,
-        };
-        count.expectedImages++;
-        if (read.has(row.id)) count.analyzedImages++;
-        counts.set(key, count);
-      }
-      // An announced attachment can precede its media row. Metadata-only
-      // album containers have no mediaAvailable flag and do not count.
-      const declaredAlbumExpected = new Map<string, number>();
-      for (const msg of input.messages) {
-        const key = whatsAppSuggestionGroupKey(msg);
-        if (key.startsWith("album:")) {
-          declaredAlbumExpected.set(
-            key,
-            Math.max(declaredAlbumExpected.get(key) ?? 0, msg.mediaGroupExpectedCount ?? 0),
-          );
-          if (isSkippedWhatsAppAlbumVideo(msg)) {
-            nonImageAlbumItems.set(key, (nonImageAlbumItems.get(key) ?? 0) + 1);
-          }
-        }
-        if (!msg.mediaAvailable || tracked.has(msg.id)) continue;
-        const count = counts.get(key) ?? {
-          analyzedImages: 0,
-          expectedImages: 0,
-        };
-        count.expectedImages++;
-        counts.set(key, count);
-      }
-      // Reflect missing protocol-declared album attachments in `expectedImages`
-      // so an album missing 1 of 4 photos reports `3/4` instead of `3/3` with
-      // `incomplete_album` (excluding stored or skipped non-image siblings).
-      for (const [key, declared] of declaredAlbumExpected) {
-        const count = counts.get(key);
-        if (!count || declared <= 0) continue;
-        const expectedImageSlots = Math.max(0, declared - (nonImageAlbumItems.get(key) ?? 0));
-        count.expectedImages = Math.max(count.expectedImages, expectedImageSlots);
-      }
-      for (const msg of input.messages) {
-        const key = whatsAppSuggestionGroupKey(msg);
-        const count = counts.get(key);
-        if (!count) continue;
-        const incomplete =
-          key.startsWith("album:") &&
-          (missingAttachments.has(msg.id) || count.expectedImages > count.analyzedImages);
-        if (incomplete) result.reviewOnlyIds.add(msg.id);
-        result.visualEvidence.set(msg.id, {
-          ...count,
-          ...(paused && count.analyzedImages < count.expectedImages
-            ? { analysisPaused: true }
-            : {}),
-          ...(incomplete ? { note: "incomplete_album" } : {}),
-        });
+      // Photos WhatsApp no longer serves are reported, never waited on: an
+      // album whose only shortfall is expired media is complete, so the pass
+      // may link it instead of asking the merchant to adjudicate photos that
+      // can never arrive.
+      const coverage = buildAlbumMediaCoverage({
+        messages: input.messages,
+        media,
+        read: new Set(read.keys()),
+        paused,
+      });
+      for (const [messageId, entry] of coverage) {
+        if (entry.incomplete) result.reviewOnlyIds.add(messageId);
+        result.visualEvidence.set(messageId, entry);
       }
     };
     recordCoverage(new Map());
@@ -1109,6 +1047,9 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           expectedImages: evidence.expectedImages,
           analyzedImages: evidence.analyzedImages ?? 0,
           analysisPaused: evidence.analysisPaused,
+          // Photos that will never arrive. Shown so a thinner album reads as
+          // explained rather than as a failed analysis.
+          ...(evidence.expiredImages ? { expiredImages: evidence.expiredImages } : {}),
         };
       const ad =
         group.decision.textId && messageById.get(group.decision.textId);

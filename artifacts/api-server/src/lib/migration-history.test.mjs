@@ -37,6 +37,10 @@ import {
  * production on 2026-12-11. The out-of-band inbox/auto-reply index migration,
  * the analytics publication-date repair and its durability guard were verified
  * against `supabase_migrations.schema_migrations` on 2026-12-11 as well.
+ *
+ * The four 2026-12-26 files were applied to the live project on 2026-12-27,
+ * in filename order, through the Supabase migration runner. It stamps its own
+ * version, so each is mapped in `APPLIED_UNDER_ANOTHER_VERSION` below.
  */
 const LIVE_MIGRATION_HISTORY = [
   "20261019000000:initial_schema",
@@ -151,6 +155,11 @@ const LIVE_MIGRATION_HISTORY = [
   "20261222193629:group_auto_extract_default_on",
   "20261222193644:product_regional_prices",
   "20261223223450:whatsapp_provider_edited_at",
+  "20261227213025:whatsapp_association_evidence",
+  "20261227213044:extraction_association_pending_reason",
+  "20261227213054:extraction_media_expired_reason",
+  "20261227213104:attribute_numeric_lid_messages",
+  "20261227213935:replace_numeric_lid_display_names",
 ];
 
 /**
@@ -194,6 +203,11 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261222015000_group_auto_extract_default_on": "20261222193629",
   "20261222016000_product_regional_prices": "20261222193644",
   "20261223000000_whatsapp_provider_edited_at": "20261223223450",
+  "20261226120000_whatsapp_association_evidence": "20261227213025",
+  "20261226150000_extraction_association_pending_reason": "20261227213044",
+  "20261226160000_extraction_media_expired_reason": "20261227213054",
+  "20261226170000_attribute_numeric_lid_messages": "20261227213104",
+  "20261226180000_replace_numeric_lid_display_names": "20261227213935",
 };
 
 const liveByVersion = new Map(

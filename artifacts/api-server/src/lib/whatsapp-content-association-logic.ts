@@ -16,6 +16,71 @@ type AssociationEdge = {
   decision: WhatsAppContentAssociationDecision;
 };
 
+/**
+ * The part of a suggestion's evidence a decision can record: the rule that
+ * fired, the confidence it reported, and the rest of the blob (matched words,
+ * codes, coverage, note, cause, gap).
+ *
+ * Structural rather than imported so this module stays free of the heavier
+ * suggestion/vision imports, and so a caller can pass a partial blob.
+ */
+export type WhatsAppAssociationEvidenceLike = {
+  rule?: string | null;
+  confidence?: number | null;
+  [key: string]: unknown;
+};
+
+export type WhatsAppAssociationEvidenceColumns = {
+  evidence: Record<string, unknown> | null;
+  confidence: number | null;
+  rule: string | null;
+};
+
+/**
+ * What to store alongside a decision so the decision can still be explained
+ * later — the fields written to `evidence`, `confidence` and `rule`.
+ *
+ * Only an *acceptance* carries why-two-messages-belong-together: a rejected or
+ * dismissed pair has no such justification, and clearing the columns on one is
+ * deliberate — a merchant who overturns an automatic link must not leave the
+ * machine's reasons attached to a link that no longer exists.
+ *
+ * Everything is nullable and total: a blob with a missing/NaN confidence or an
+ * empty rule still records whatever it does have, and no blob records nothing.
+ * Storing a half-filled reason beats throwing away the acceptance path because
+ * a diagnostic field was absent.
+ */
+export function whatsappAssociationEvidenceColumns(
+  decision: WhatsAppContentAssociationDecision,
+  evidence?: WhatsAppAssociationEvidenceLike | null,
+): WhatsAppAssociationEvidenceColumns {
+  if (decision !== "accepted" || !evidence) {
+    return { evidence: null, confidence: null, rule: null };
+  }
+  const rule =
+    typeof evidence.rule === "string" && evidence.rule.trim() !== ""
+      ? evidence.rule.trim()
+      : null;
+  const confidence =
+    typeof evidence.confidence === "number" && Number.isFinite(evidence.confidence)
+      ? Math.min(1, Math.max(0, evidence.confidence))
+      : null;
+  // JSON round-trip rather than the object itself: the column is `jsonb`, so
+  // `undefined` members and `NaN`s must not reach the driver, which would either
+  // reject the row or write an invalid JSON literal and fail the whole link.
+  let payload: Record<string, unknown> | null = null;
+  try {
+    const serialized = JSON.stringify(evidence);
+    payload =
+      serialized && serialized !== "{}"
+        ? (JSON.parse(serialized) as Record<string, unknown>)
+        : null;
+  } catch {
+    payload = null;
+  }
+  return { evidence: payload, confidence, rule };
+}
+
 export function areWhatsAppMessagesInSameContentScope(
   first: {
     workspaceId: string;

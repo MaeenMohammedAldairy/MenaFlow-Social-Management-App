@@ -41,7 +41,9 @@ mock.module("@workspace/db/schema", {
 const {
   dedupeWhatsAppSenderRows,
   resolveWhatsAppSenderByNumericLid,
+  resolveWhatsAppSenderByNumericLidIdentity,
   senderPolicyBlocksAutoLink,
+  whatsAppRegistryDisplayName,
 } = await import("./whatsapp-sender-registry.ts");
 
 const t = (iso) => new Date(iso);
@@ -327,4 +329,132 @@ test("resolveWhatsAppSenderByNumericLid resolves unambiguous 14-15 digit LIDs an
     }),
     "lid:12345678901234",
   );
+});
+
+test("a resolved LID brings its name with it, so no number stays on the row", async () => {
+  // The defect this covers: the identity was resolved from the LID and the LID
+  // itself stayed in `sender_name`, so 984 messages showed a merchant a number.
+  const base = { workspaceId: "ws-1", instanceName: "inst", groupId: "g-1" };
+  mockedSenderRows = [
+    {
+      senderKey: "phone:967777000001",
+      phoneDigits: "967777000001",
+      displayName: "ابو محمد",
+    },
+  ];
+  assert.deepEqual(
+    await resolveWhatsAppSenderByNumericLidIdentity({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    { senderId: "phone:967777000001", displayName: "ابو محمد" },
+  );
+  // The id alone is what existing callers need, and it does not change.
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLid({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    "phone:967777000001",
+  );
+});
+
+test("an ambiguous phone still yields the name the registry agrees on", async () => {
+  const base = { workspaceId: "ws-1", instanceName: "inst", groupId: "g-1" };
+  mockedSenderRows = [
+    {
+      senderKey: "phone:967777000001",
+      phoneDigits: "967777000001",
+      displayName: "ابو محمد",
+    },
+    {
+      senderKey: "phone:967777000002",
+      phoneDigits: "967777000002",
+      displayName: "ابو محمد",
+    },
+  ];
+  assert.deepEqual(
+    await resolveWhatsAppSenderByNumericLidIdentity({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    // Who is who fails closed; what they are called is not a guess, because both
+    // rows say the same thing.
+    { senderId: null, displayName: "ابو محمد" },
+  );
+});
+
+test("two different names are ambiguity, and the number stays", async () => {
+  const base = { workspaceId: "ws-1", instanceName: "inst", groupId: "g-1" };
+  mockedSenderRows = [
+    {
+      senderKey: "phone:967777000001",
+      phoneDigits: "967777000001",
+      displayName: "ابو محمد",
+    },
+    {
+      senderKey: "lid:123456789012345",
+      phoneDigits: null,
+      displayName: "أبو أحمد",
+    },
+  ];
+  assert.deepEqual(
+    await resolveWhatsAppSenderByNumericLidIdentity({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    { senderId: "phone:967777000001", displayName: null },
+  );
+});
+
+test("a numeric name in the registry is not a name", async () => {
+  const base = { workspaceId: "ws-1", instanceName: "inst", groupId: "g-1" };
+  mockedSenderRows = [
+    {
+      senderKey: "phone:967777000001",
+      phoneDigits: "967777000001",
+      displayName: "123456789012345",
+    },
+  ];
+  assert.deepEqual(
+    await resolveWhatsAppSenderByNumericLidIdentity({
+      ...base,
+      numericLid: "123456789012345",
+    }),
+    { senderId: "phone:967777000001", displayName: null },
+  );
+});
+
+test("a LID nobody has recorded resolves to nothing at all", async () => {
+  mockedSenderRows = [];
+  assert.equal(
+    await resolveWhatsAppSenderByNumericLidIdentity({
+      workspaceId: "ws-1",
+      instanceName: "inst",
+      groupId: "g-1",
+      numericLid: "123456789012345",
+    }),
+    null,
+  );
+});
+
+test("the registry's display name is chosen only when it is one real name", () => {
+  assert.equal(
+    whatsAppRegistryDisplayName([
+      { displayName: "  ابو محمد " },
+      { displayName: "ابو محمد" },
+      { displayName: null },
+      { displayName: "123456789012345" },
+    ]),
+    "ابو محمد",
+  );
+  assert.equal(
+    whatsAppRegistryDisplayName([
+      { displayName: "ابو محمد" },
+      { displayName: "أبو أحمد" },
+    ]),
+    null,
+  );
+  assert.equal(whatsAppRegistryDisplayName([{ displayName: "   " }]), null);
+  assert.equal(whatsAppRegistryDisplayName([]), null);
 });

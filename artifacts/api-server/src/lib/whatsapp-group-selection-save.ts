@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db, menaWhatsAppGroupSelections } from "@workspace/db";
+import { resolveProductAutoExtractForSelection } from "./whatsapp-group-selection-defaults.ts";
 
 type SelectionToSave = { groupId: string; groupJid: string; name: string };
 
@@ -37,11 +38,17 @@ export async function saveWhatsAppGroupSelections(input: {
     );
     const explicitAuto =
       input.autoJids === undefined ? null : new Set(input.autoJids);
-    // New groups default to automatic extraction (Phase 5 owner decision):
-    // the merchant selecting a group for product work is the opt-in; the
-    // toggle exists to turn it back off. An explicit client list always wins.
+    // Manual first: selecting a group for product work is not consent to spend
+    // AI credit on every message in it. An explicit client list states the
+    // merchant's intent completely; without one the stored value is kept, and a
+    // brand-new group gets the documented default rather than an inferred yes.
+    // See `whatsapp-group-selection-defaults.ts` for the evidence behind it.
     const autoFor = (jid: string) =>
-      explicitAuto ? explicitAuto.has(jid) : (savedAuto.get(jid) ?? true);
+      resolveProductAutoExtractForSelection({
+        groupJid: jid,
+        savedValue: savedAuto.get(jid),
+        explicitJids: explicitAuto,
+      });
     const linkColumn = await transaction.execute(sql`
       SELECT 1 AS present FROM information_schema.columns
       WHERE table_schema = current_schema()

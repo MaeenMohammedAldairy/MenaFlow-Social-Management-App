@@ -49,12 +49,14 @@ import {
 } from "./whatsapp-link-candidates.ts";
 import { menaProductExtractionEvents, menaWhatsAppBundleMemberOverrides as overrides } from "@workspace/db/schema";
 import { logger } from "./logger.ts";
+import { whatsappAssociationEvidenceColumns } from "./whatsapp-content-association-logic.ts";
 
 export {
   areWhatsAppMessagesInSameContentScope,
   connectedWhatsAppMessageIds,
   normalizeWhatsAppAssociationPair,
   whatsappAssociationPairKey,
+  whatsappAssociationEvidenceColumns,
   whatsappProductBundleId,
 } from "./whatsapp-content-association-logic.ts";
 export type { WhatsAppContentAssociationDecision } from "./whatsapp-content-association-logic.ts";
@@ -683,6 +685,16 @@ export async function decideWhatsAppContentAssociation(input: {
   );
   const systemActor = isSystemAssociationActor(input.decidedBy);
   const candidateTableAvailable = await isWhatsAppLinkCandidateTableAvailable();
+  // Why this decision was made, written with it: the candidate row that carried
+  // the evidence is consumed by this decision, so without this an automatic link
+  // keeps «accepted» and loses the reason. Only the machine's evidence is
+  // recorded — a human click needs no reconstruction, and `decidedBy` names it.
+  // The columns are in REQUIRED_SCHEMA_COLUMNS, so /api/readyz and the worker
+  // gate stop a deploy that arrives before the migration.
+  const evidenceValues = whatsappAssociationEvidenceColumns(
+    input.decision,
+    systemActor ? input.acceptedEvidence : undefined,
+  );
   // Counts bundles absorbed into the survivor by an accepted edge. It is written
   // inside the transaction and read after it commits, so it is declared outside:
   // a value scoped to the callback would be gone by the time the merge is
@@ -986,6 +998,7 @@ export async function decideWhatsAppContentAssociation(input: {
           contentBundleId,
           decidedBy: input.decidedBy,
           updatedAt: new Date(),
+          ...evidenceValues,
         })
         .where(pairFilter);
     } else {
@@ -1002,6 +1015,7 @@ export async function decideWhatsAppContentAssociation(input: {
           decision: input.decision,
           contentBundleId,
           decidedBy: input.decidedBy,
+          ...evidenceValues,
         });
     }
     const affected = await affectedAssociationMessageIds(transaction, scope, [leftMessageId, rightMessageId]);
@@ -1138,7 +1152,19 @@ async function retractAcceptedAssociationEdge(
 ): Promise<{
   changed: boolean;
   groupMembershipChanged: boolean;
-  autoLinkUndoneWithin24h?: { ageMs: number; originalActor: string };
+  autoLinkUndoneWithin24h?: {
+    ageMs: number;
+    originalActor: string;
+    /**
+     * The grounds the machine recorded when it made the link, replayed onto the
+     * undo KPI: `rule`/`confidence` say which rule keeps producing links a human
+     * overturns, and `cause` says which condition was already complaining. Without
+     * them the KPI can only count undos, never explain them.
+     */
+    rule?: string | null;
+    confidence?: number | null;
+    cause?: string | null;
+  };
 }> {
   const { scope, leftMessageId, rightMessageId } = input;
   const pairFilter = and(
@@ -1199,7 +1225,13 @@ async function retractAcceptedAssociationEdge(
     isSystemAssociationActor(existing.decidedBy) &&
     !isSystemAssociationActor(input.decidedBy) &&
     now.getTime() - existing.createdAt.getTime() <= 24 * 60 * 60 * 1000
-      ? { ageMs: Math.max(0, now.getTime() - existing.createdAt.getTime()), originalActor: existing.decidedBy }
+      ? {
+          ageMs: Math.max(0, now.getTime() - existing.createdAt.getTime()),
+          originalActor: existing.decidedBy,
+          rule: existing.rule,
+          confidence: existing.confidence,
+          cause: typeof existing.evidence?.cause === "string" ? existing.evidence.cause : null,
+        }
       : undefined;
   if (existing.decision !== "accepted") {
     if (input.nextDecision === null) {
@@ -1325,7 +1357,13 @@ async function recordAutoLinkUndoKpi(
   workspaceId: string,
   result: {
     changed: boolean;
-    autoLinkUndoneWithin24h?: { ageMs: number; originalActor: string };
+    autoLinkUndoneWithin24h?: {
+      ageMs: number;
+      originalActor: string;
+      rule?: string | null;
+      confidence?: number | null;
+      cause?: string | null;
+    };
   },
   pair: { leftMessageId: string; rightMessageId: string; groupId: string },
 ): Promise<void> {
@@ -1342,6 +1380,10 @@ async function recordAutoLinkUndoKpi(
         groupId: pair.groupId,
         ageMs: result.autoLinkUndoneWithin24h.ageMs,
         originalActor: result.autoLinkUndoneWithin24h.originalActor,
+        // Null on links made before evidence was stored — absent, not unknown.
+        rule: result.autoLinkUndoneWithin24h.rule ?? null,
+        confidence: result.autoLinkUndoneWithin24h.confidence ?? null,
+        cause: result.autoLinkUndoneWithin24h.cause ?? null,
       },
     });
   } catch (error) {

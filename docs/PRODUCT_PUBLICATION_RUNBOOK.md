@@ -45,6 +45,13 @@ Table `mena_whatsapp_product_extraction_jobs`, one row per message
 | `review` | Reserved for suggestions that need attention | — |
 | `failed` | 5 attempts exhausted | Read `last_error`, fix the cause, then requeue (§5) |
 
+A message whose photos are older than WhatsApp's serving window ends as `complete`
+with `SKIPPED_MEDIA_EXPIRED`, not as `failed`: the import already wrote its media
+terminal (`WHATSAPP_MEDIA_EXPIRED_UPSTREAM`), nothing was requested, and no retry
+can bring the object back. The distinction is evidence-based — one unreadable
+message of the bundle whose media failed for an unexplained reason keeps the whole
+bundle `FAILED_MEDIA_UNRECOVERABLE`.
+
 `stage` records how far the job got: `received` → `media` → `association` →
 `extraction` → `persistence`. A job that fails at `extraction` reached the AI
 call; one that fails at `persistence` got a usable answer and could not write
@@ -60,6 +67,7 @@ cannot create the same draft.
 refused: `RECORDED`, `RECORDED_MEDIA_PARTIAL`, `REEXTRACTED_GROUP_GROWN`,
 `SKIPPED_MESSAGE_UNRECEIVABLE`, `SKIPPED_ALREADY_COVERED`, `NEEDS_TEXT`,
 `WAITING_MEDIA`, `WAITING_ASSOCIATION`, `FAILED_MEDIA_UNRECOVERABLE`,
+`SKIPPED_MEDIA_EXPIRED`, `RECORDED_ASSOCIATION_PENDING`,
 `FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE`, `FAILED_MODEL_RESPONSE`,
 `FAILED_PERSISTENCE`, `PAUSED_AI_QUOTA`.
 

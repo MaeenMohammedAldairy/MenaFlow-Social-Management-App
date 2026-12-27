@@ -91,7 +91,7 @@ async function bundleHelpers(tempDir) {
   return { schema, mod };
 }
 
-test("H4-d / P3-M1: Drizzle products.ts reason_code CHECK matches migrations and EXTRACTION_REASON_CODES (18 codes)", () => {
+test("H4-d / P3-M1: Drizzle products.ts reason_code CHECK matches migrations and EXTRACTION_REASON_CODES (20 codes)", () => {
   const productsSrc = readFileSync(
     path.join(REPO_ROOT, "lib/db/src/schema/products.ts"),
     "utf8",
@@ -111,7 +111,7 @@ test("H4-d / P3-M1: Drizzle products.ts reason_code CHECK matches migrations and
   );
   const appCodes = [...EXTRACTION_REASON_CODES].sort();
 
-  assert.equal(drizzleCodes.length, 18);
+  assert.equal(drizzleCodes.length, 20);
   assert.deepEqual(drizzleCodes, [...migrationCodes].sort());
   assert.deepEqual(drizzleCodes, appCodes);
 });

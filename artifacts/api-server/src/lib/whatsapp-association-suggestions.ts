@@ -77,7 +77,19 @@ export type WhatsAppLinkEvidence = {
   analysisPaused?: boolean;
   analyzedImages?: number;
   expectedImages?: number;
+  /**
+   * Photos WhatsApp no longer serves. Reported so the merchant can see why an
+   * album carries fewer images than it was posted with; never a reason to
+   * block a link.
+   */
+  expiredImages?: number;
   note?: string | null;
+  /**
+   * Which condition produced a compound note, joined with `+` — e.g.
+   * `targets+categories` on a `mixed_album`. Diagnostic only: it splits one
+   * opaque reason into the four different problems it can stand for.
+   */
+  cause?: string | null;
   /**
    * Content-occurrence annotation (strict plan Phase 2): set when the
    * source or candidate content was posted more than once, so the review UI

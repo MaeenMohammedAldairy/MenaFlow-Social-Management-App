@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canonicalWhatsAppSenderId,
+  chooseStoredSenderName,
+  isWhatsAppNumericLid,
   resolveMessageSenderId,
   sameWhatsAppSender,
 } from "./whatsapp-message-sender.ts";
@@ -122,5 +124,71 @@ test("sameWhatsAppSender never equates unknown senders or different authors", ()
       new Map([["lid:184920173645", "phone:967777187184"]]),
     ),
     true,
+  );
+});
+
+test("a bare 14-15 digit LID is an identity, and only that shape counts", () => {
+  // The shape Evolution puts in `pushName` when it omits `key.participant`.
+  assert.equal(isWhatsAppNumericLid("12345678901234"), true);
+  assert.equal(isWhatsAppNumericLid("123456789012345"), true);
+  assert.equal(isWhatsAppNumericLid("  123456789012345  "), true);
+  // A phone number, a short id, a name, or a LID JID are not this shape: a
+  // 9-13 digit value may be a real number, and treating it as a LID would strip
+  // a merchant's own phone out of a name column.
+  assert.equal(isWhatsAppNumericLid("967777187184"), false);
+  assert.equal(isWhatsAppNumericLid("1234567890123"), false);
+  assert.equal(isWhatsAppNumericLid("1234567890123456"), false);
+  assert.equal(isWhatsAppNumericLid("123456789012345@lid"), false);
+  assert.equal(isWhatsAppNumericLid("ابو محمد"), false);
+  assert.equal(isWhatsAppNumericLid(""), false);
+  assert.equal(isWhatsAppNumericLid(null), false);
+  assert.equal(isWhatsAppNumericLid(undefined), false);
+  assert.equal(isWhatsAppNumericLid(123456789012345), false);
+});
+
+test("the name stored for a message is the registry's, the payload's, or none", () => {
+  // The registry knows what to call this LID: a number must not survive.
+  assert.equal(
+    chooseStoredSenderName({
+      rawName: "123456789012345",
+      identity: { displayName: "ابو محمد" },
+    }),
+    "ابو محمد",
+  );
+  // The registry knows the LID but not a name: the number stays, because it is
+  // the only trace a later pass can attribute the row from.
+  assert.equal(
+    chooseStoredSenderName({
+      rawName: "123456789012345",
+      identity: { displayName: null },
+    }),
+    "123456789012345",
+  );
+  // No registry answer at all — same rule.
+  assert.equal(
+    chooseStoredSenderName({ rawName: "123456789012345", identity: null }),
+    "123456789012345",
+  );
+  // A real name from the payload is kept as sent and trimmed.
+  assert.equal(
+    chooseStoredSenderName({
+      rawName: "  متجر صنعاء ",
+      identity: { displayName: "متجر صنعاء" },
+    }),
+    "متجر صنعاء",
+  );
+  assert.equal(
+    chooseStoredSenderName({ rawName: "متجر صنعاء", identity: null }),
+    "متجر صنعاء",
+  );
+  // Nothing to store is stored as nothing, not as an empty string.
+  assert.equal(
+    chooseStoredSenderName({ rawName: "   ", identity: null }),
+    null,
+  );
+  assert.equal(chooseStoredSenderName({ rawName: null, identity: null }), null);
+  assert.equal(
+    chooseStoredSenderName({ rawName: null, identity: { displayName: "  " } }),
+    null,
   );
 });

@@ -24,12 +24,13 @@ queues on a frozen runtime* below. The standalone command `pnpm --filter @worksp
 remains available for isolated use; do not run it alongside the API process,
 because both processes would consume the same queues. `MENA_WORKER_NAME` only
 selects a worker when using that standalone command; the API starts all enabled
-workers. Its supported values are `"all"` (default) or any of the 32 worker
+workers. Its supported values are `"all"` (default) or any of the 33 worker
 names registered in `artifacts/api-server/src/lib/app-workers.ts`:
 `subscription-warning`, `whatsapp-webhook-inbox`, `whatsapp-webhook-inbox-retention`, `scheduled-posts`,
 `post-metrics`, `approved-posts`, `post-publish-recovery`, `product-publication`,
 `workspace-deletion`, `clerk-account-deletion`, `auto-reply-recovery`,
-`whatsapp-direct-message-retention`, `inbound-webhook-retention`,
+`whatsapp-direct-message-retention`, `whatsapp-sender-reconciliation`,
+`inbound-webhook-retention`,
 `client-error-report-retention`,
 `meta-auto-replies`, `meta-order-confirmations`, `whatsapp-auto-replies`,
 `whatsapp-webhook-self-heal`, `whatsapp-order-confirmations`,

@@ -40,8 +40,29 @@ export const EXTRACTION_REASON_CODES = [
   "WAITING_MEDIA",
   /** A download gave up for good, and nothing else in the bundle is readable. */
   "FAILED_MEDIA_UNRECOVERABLE",
+  /**
+   * Nothing in the bundle is readable because WhatsApp no longer serves the
+   * media, and there is no text either — the message arrived long after its own
+   * photos expired upstream, so nothing was ever requested for it. Distinct from
+   * `FAILED_MEDIA_UNRECOVERABLE`, which says something of ours gave up: this is a
+   * fact about the message's age, not a fault, and counting the two together
+   * turned 133 expired imports into "one hundred and thirty-six machine faults".
+   * Nothing was spent and nothing is repairable, so the job completes rather than
+   * failing: a failure is a row a human can revive, and this one is finished.
+   */
+  "SKIPPED_MEDIA_EXPIRED",
   /** A readable offer exists but some of its photos are gone forever. */
   "RECORDED_MEDIA_PARTIAL",
+  /**
+   * The bundle's photos that should describe the offer cannot be agreed on, so
+   * the offer was read from its undisputed text alone and the photos were left
+   * out (see `whatsapp-association-fallback.ts`). Distinct from
+   * `RECORDED_MEDIA_PARTIAL`, which says a photo is *gone*: here every photo
+   * still exists and none of them was read, because reading one would have meant
+   * choosing which half of a conflicting bundle is the product. The association
+   * question is still open — that is what the card in the review queue is for.
+   */
+  "RECORDED_ASSOCIATION_PENDING",
   /**
    * The bundle was a confirmed album and every photo the provider declared
    * arrived. Distinct from `RECORDED` so «album finished arriving» is evidence,
@@ -428,7 +449,11 @@ const REASON_MESSAGES: Record<ExtractionReasonCode, string> = {
     "وصلت صورة ضمن ألبوم تعذّر تحديد صاحبه، فلم تُربط بأي منتج.",
   WAITING_MEDIA: "بانتظار تنزيل الصور المرفقة.",
   FAILED_MEDIA_UNRECOVERABLE: "الصور لم تعد متاحة في واتساب ولا يوجد نص يُقرأ.",
+  SKIPPED_MEDIA_EXPIRED:
+    "صور الرسالة أقدم من نافذة خدمة واتساب، ولا نص فيها يُقرأ.",
   RECORDED_MEDIA_PARTIAL: "سُجِّل المنتج مع صور ناقصة.",
+  RECORDED_ASSOCIATION_PENDING:
+    "سُجِّل العرض من نصِّه وحده، ولم تُقرأ الصور لأنها بانتظار قرارك.",
   RECORDED_ALBUM_COMPLETE: "اكتمل الألبوم ووصلت كل صوره قبل القراءة.",
   RECORDED_ALBUM_SEALED_PARTIAL:
     "لم يكتمل الألبوم بعد مهلة الانتظار؛ قُرئ العرض بالصور التي وصلت.",
@@ -456,6 +481,7 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
   switch (code) {
     case "RECORDED":
     case "RECORDED_MEDIA_PARTIAL":
+    case "RECORDED_ASSOCIATION_PENDING":
     case "RECORDED_ALBUM_COMPLETE":
     case "RECORDED_ALBUM_SEALED_PARTIAL":
     case "RECORDED_ALBUM_MEMBER_DELETED":
@@ -470,6 +496,7 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
       return "EXTRACTION_NEEDS_TEXT";
     case "SKIPPED_ALREADY_COVERED":
     case "SKIPPED_ALBUM_MEDIA_ORPHANED":
+    case "SKIPPED_MEDIA_EXPIRED":
       return "EXTRACTION_SKIPPED";
     case "SKIPPED_MESSAGE_UNRECEIVABLE":
       return "EXTRACTION_SKIPPED";

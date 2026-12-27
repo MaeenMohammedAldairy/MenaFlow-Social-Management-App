@@ -89,6 +89,83 @@ export function mediaDownloadAttemptLimit(input: {
 }
 
 /**
+ * Whether a message is already past the point where WhatsApp still serves its
+ * media — i.e. whether asking at all can succeed.
+ *
+ * `null` age (no timestamp, or an unparseable one) answers `false`: refusing to
+ * ask on the strength of a missing timestamp would drop media that is still
+ * there. The same rule governs `mediaDownloadAttemptLimit`; this is the same
+ * judgement made *before* the first request instead of after it.
+ */
+export function isWhatsAppMediaOutsideServingWindow(
+  messageTimestamp: Date | string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  const age = messageAgeMs(messageTimestamp, now);
+  return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
+}
+
+/**
+ * The download fields of a message whose group is not selected.
+ *
+ * Nothing is queued for a dormant message, so the expiry reason decided for a
+ * queue entry does not apply to it yet: it returns to `pending` the day the
+ * merchant selects the group, and the worker is the one that decides then.
+ */
+export const DORMANT_MEDIA_DOWNLOAD_FIELDS = {
+  mediaDownloadStatus: "not_required",
+  mediaDownloadError: null,
+} as const;
+
+export type UpfrontWhatsAppMediaDownloadState = {
+  mediaDownloadStatus: "pending" | "failed" | "not_required";
+  mediaDownloadError: string | null;
+};
+
+/**
+ * The download state a message should be imported with, decided before anything
+ * is queued.
+ *
+ * A history import routinely brings messages that are months old — the live
+ * workspace measured a median ingestion lag of about eighty-five days — and
+ * every one of their attachments was queued `pending` so the worker could spend
+ * an attempt discovering what the age already said: 952 rows ended `failed`,
+ * 937 of them upstream-expired. The attempt itself is cheap but not free, and
+ * the queue it occupies is the one that serves photos that *can* still be read.
+ *
+ * So a message past the window is imported terminal — `failed` with a reason
+ * that names the cause rather than `pending` — and nothing is ever requested for
+ * it. The state is still honest and reversible: the payload is kept, the row
+ * shows as expired rather than as a failed download (the merchant copy reads
+ * «لم تعد متاحة من واتساب»), and an explicit re-download still spends its one
+ * attempt through `resetWhatsAppMediaForRedownload`.
+ *
+ * A message with no media is `not_required`, which is what the caller already
+ * wrote by hand everywhere.
+ */
+export function upfrontWhatsAppMediaDownloadState(input: {
+  hasMedia: boolean;
+  messageTimestamp: Date | string | null | undefined;
+  now?: Date;
+}): UpfrontWhatsAppMediaDownloadState {
+  if (!input.hasMedia) {
+    return { mediaDownloadStatus: "not_required", mediaDownloadError: null };
+  }
+  if (
+    isWhatsAppMediaOutsideServingWindow(
+      input.messageTimestamp,
+      input.now ?? new Date(),
+    )
+  ) {
+    return {
+      mediaDownloadStatus: "failed",
+      mediaDownloadError: MEDIA_UPSTREAM_EXPIRED_REASON,
+    };
+  }
+  return { mediaDownloadStatus: "pending", mediaDownloadError: null };
+}
+
+/**
  * The reason to record when an attempt fails.
  *
  * Old messages get the expiry reason whatever the transport said, because the
@@ -170,6 +247,83 @@ export function isExpiredWhatsAppMediaFailure(input: {
   if (input.failureReason === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
   const age = messageAgeMs(input.messageTimestamp, input.now ?? new Date());
   return age !== null && age > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
+}
+
+/**
+ * The download outcome of one media row, as the extraction gate sees it.
+ *
+ * Deliberately narrower than the row: only the two fields that carry evidence of
+ * *why* a download ended, so a caller cannot decide this question from anything
+ * else and a future column cannot silently change the answer.
+ */
+export interface TerminalMediaEvidenceRow {
+  downloadStatus: string | null;
+  failureReason: string | null;
+}
+
+/**
+ * Why a bundle reached the terminal media gate — upstream expiry, or an
+ * unexplained failure of ours.
+ *
+ * The gate answers one question ("is anything in this bundle readable?"). It does
+ * not answer *why* nothing is, and the two answers need different words: a photo
+ * WhatsApp no longer serves is a fact about the message's age, while a download
+ * that gave up is a fact about us. The live workspace showed the cost of the
+ * single label — all 136 jobs recorded as `FAILED_MEDIA_UNRECOVERABLE` read as one
+ * hundred and thirty-six machine faults, while 133 of them were messages imported
+ * eighty-nine to ninety-seven days after they were sent, whose media was written
+ * terminal at import and never requested at all (`WHATSAPP_MEDIA_EXPIRED_UPSTREAM`).
+ *
+ * The rule is evidence, never age alone for the bundle as a whole: a message
+ * counts as expired only when it has at least one media row and *every* row is
+ * evidence of expiry (`isExpiredWhatsAppMediaFailure`, which already refuses to
+ * call a stored row, a policy rejection, or a retryable failure expired). One
+ * unexplained message and the whole bundle stays `FAILED_MEDIA_UNRECOVERABLE`,
+ * because "we do not know" must never be reported as "WhatsApp deleted it".
+ */
+export function classifyTerminalMediaExpiry(input: {
+  /** The messages the gate found unreadable. */
+  unreadableMessageIds: readonly string[];
+  mediaRowsByMessageId: ReadonlyMap<
+    string,
+    readonly TerminalMediaEvidenceRow[]
+  >;
+  /** `message_timestamp` per message: the age is the fallback evidence. */
+  messageTimestamps: ReadonlyMap<string, Date | string | null | undefined>;
+  now?: Date;
+}): {
+  /** True only when every unreadable message is explained by expiry. */
+  expired: boolean;
+  expiredMessageIds: string[];
+  unexplainedMessageIds: string[];
+} {
+  const seen = new Set<string>();
+  const expiredMessageIds: string[] = [];
+  const unexplainedMessageIds: string[] = [];
+  for (const listed of input.unreadableMessageIds) {
+    // A blank id is a caller bug, not a message: skipping it keeps one bad entry
+    // from turning an explained bundle into an unexplained one.
+    const id = typeof listed === "string" ? listed.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const rows = input.mediaRowsByMessageId.get(id) ?? [];
+    const explained =
+      rows.length > 0 &&
+      rows.every((row) =>
+        isExpiredWhatsAppMediaFailure({
+          downloadStatus: row.downloadStatus,
+          failureReason: row.failureReason,
+          messageTimestamp: input.messageTimestamps.get(id),
+          now: input.now,
+        }),
+      );
+    (explained ? expiredMessageIds : unexplainedMessageIds).push(id);
+  }
+  return {
+    expired: expiredMessageIds.length > 0 && unexplainedMessageIds.length === 0,
+    expiredMessageIds,
+    unexplainedMessageIds,
+  };
 }
 
 /** Base delay before the first retry, doubled per attempt. */

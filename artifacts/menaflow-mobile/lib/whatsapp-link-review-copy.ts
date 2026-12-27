@@ -1,5 +1,62 @@
 import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
-import { formatArabicNumber } from "./formatting.ts";
+import {
+  arabicCountPhrase,
+  formatArabicNumber,
+  formatArabicRelativeTime,
+} from "./formatting.ts";
+
+/**
+ * How long a card may wait before the app says so. Kept equal to
+ * `LINK_REVIEW_WAITING_SLA_MS` in `api-server/src/lib/whatsapp-link-review-sla.ts`
+ * by a drift test: the server counts the backlog, the app words it, and a
+ * mismatch would make the number and the labels disagree.
+ *
+ * An unanswered suggestion is never auto-decided — turning "unknown" into "no"
+ * on the merchant's behalf would be a decision nobody made. It only stops
+ * looking new.
+ */
+export const LINK_REVIEW_WAITING_SLA_MS = 48 * 60 * 60_000;
+
+function linkReviewWaitedMs(
+  waitingSince: Date | string | number | null | undefined,
+  nowMs: number,
+): number | null {
+  if (waitingSince === null || waitingSince === undefined || waitingSince === "") return null;
+  const since =
+    waitingSince instanceof Date
+      ? waitingSince.getTime()
+      : new Date(waitingSince).getTime();
+  if (!Number.isFinite(since)) return null;
+  // A future timestamp (clock skew) is a card that just arrived, not a negative wait.
+  return Math.max(0, nowMs - since);
+}
+
+/**
+ * «بانتظار قرارك منذ ١١ يومًا» — or null while the card is still fresh.
+ *
+ * Unknown or malformed ages stay silent: an unreadable timestamp must never be
+ * reported as an old one.
+ */
+export function describeLinkReviewWaitingAr(
+  waitingSince: Date | string | number | null | undefined,
+  nowMs: number = Date.now(),
+): string | null {
+  const waited = linkReviewWaitedMs(waitingSince, nowMs);
+  if (waited === null || waited <= LINK_REVIEW_WAITING_SLA_MS) return null;
+  // Past the SLA the unit is days (two at the earliest), which
+  // `formatArabicRelativeTime` stops phrasing after a week — so the count is
+  // spoken directly instead of falling back to a bare date.
+  const days = Math.floor(waited / (24 * 60 * 60_000));
+  const phrase = arabicCountPhrase(days, {
+    one: "يوم",
+    two: "يومين",
+    few: "أيام",
+    many: "يومًا",
+  });
+  return phrase
+    ? `بانتظار قرارك منذ ${phrase}`
+    : `بانتظار قرارك ${formatArabicRelativeTime(waitingSince, nowMs) ?? "منذ يومين"}`;
+}
 
 export type LinkAutomationMode = "auto" | "suggest" | "manual";
 export type SenderRole = "supplier" | "buyer" | "unknown";
@@ -383,6 +440,27 @@ export function bundleOverrideCodeFromError(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/**
+ * Names the condition behind a `mixed_album` card.
+ *
+ * The reason alone cannot tell four different problems apart, and only one of
+ * them is about the photos: an album split across two adverts is usually a
+ * merchant who posted twice, while an album holding two categories is usually
+ * two products in one upload. Returns null for an unknown or absent cause so
+ * the caller keeps its general sentence.
+ */
+export function mixedAlbumCauseAr(cause: unknown): string | null {
+  if (typeof cause !== "string" || !cause.trim()) return null;
+  const parts = cause.split("+");
+  if (parts.includes("targets")) return "صور الألبوم تشير إلى أكثر من إعلان — حدّد الإعلان الصحيح";
+  if (parts.includes("categories")) return "الألبوم يجمع أكثر من نوع منتج — راجع كل صورة";
+  if (parts.includes("models")) return "الألبوم يحمل أكثر من موديل";
+  if (parts.includes("logo_only")) return "إحدى الصور شعار فقط وليست منتجًا";
+  if (parts.includes("multiple_products")) return "الصورة تعرض عدة منتجات لا منتجًا واحدًا";
+  if (parts.includes("conflict")) return "تعارض بصري بين صور الألبوم";
+  return null;
+}
+
 export function savedLinkWarning(reason?: string): string {
   switch (reason) {
     case "time_gap": return "أكثر من 10 دقائق بين الرسالتين";
@@ -399,6 +477,12 @@ export function linkEvidenceChips(input: {
   reason?: string | null;
   confidence?: number | null;
   evidence?: Record<string, unknown> | null;
+  /**
+   * When this card last changed. Callers already pass the whole review item, so
+   * this needs no new plumbing; it is what lets an old card say how long it has
+   * been waiting.
+   */
+  updatedAt?: string | Date | null;
 }): string[] {
   const evidence = input.evidence ?? {};
   const chips = [
@@ -410,7 +494,10 @@ export function linkEvidenceChips(input: {
   if (evidence.note === "weak_album_identity") {
     chips.unshift("معظم الصور بلا علامة أو نص واضح — تأكّد أنها للمنتج نفسه");
   } else if (evidence.note === "mixed_album" || evidence.note === "vision_conflict") {
-    chips.unshift("تعارض بصري — راجع كل صورة قبل الربط");
+    chips.unshift(
+      mixedAlbumCauseAr(evidence.cause) ??
+        "تعارض بصري — راجع كل صورة قبل الربط",
+    );
   } else if (evidence.note === "model_conflict") {
     chips.unshift("اختلاف في الموديل");
   }
@@ -441,6 +528,13 @@ export function linkEvidenceChips(input: {
     if (hints.length) chips.push(`محتوى محتمل: ${hints.slice(0, 3).join(" · ")}`);
   }
   if (evidence.analysisPaused === true) chips.push("التحليل متوقف مؤقتًا — ستتم إعادة المحاولة");
+  // Photos WhatsApp no longer serves. Naming them stops a thinner album from
+  // reading as a failed analysis the merchant should fix.
+  if (typeof evidence.expiredImages === "number" && evidence.expiredImages > 0) {
+    chips.push(
+      `${formatArabicNumber(evidence.expiredImages)} صورة لم تعد متاحة من واتساب`,
+    );
+  }
   if (typeof evidence.reviewSample === "number") chips.push(`استنادًا إلى ${formatArabicNumber(evidence.reviewSample)} قرار مراجعة`);
   const codes = [
     ...(Array.isArray(evidence.sharedModels) ? evidence.sharedModels : []),
@@ -452,6 +546,9 @@ export function linkEvidenceChips(input: {
   if (typeof input.confidence === "number" && input.confidence > 0) {
     chips.push(`درجة المطابقة ${formatArabicNumber(Math.round(input.confidence * 100))} من 100`);
   }
+  // Last, so an aging card does not displace the reason it exists.
+  const waiting = describeLinkReviewWaitingAr(input.updatedAt);
+  if (waiting) chips.push(waiting);
   return [...new Set(chips)];
 }
 

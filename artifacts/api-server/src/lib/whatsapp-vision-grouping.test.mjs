@@ -1626,3 +1626,86 @@ test("an index alone is not a paid fingerprint; explicit non-product readings re
   assert.equal(readings[1].isProduct, false);
   assert.equal(readings[2].category, "حقيبة");
 });
+
+test("a mixed album records which condition made it mixed", () => {
+  // The note alone cannot tell four different problems apart: photos split
+  // across two ads needs the merchant to pick an ad, two categories needs a
+  // per-photo look, and a logo insert is neither. The cause says which.
+  const ad = {
+    id: "ad",
+    timestampMs: at(100),
+    text: "عرض خاص فرن غاز متنقل مع ملحقات كامل السعر 27000 ريال",
+  };
+  const images = [
+    ["فرن متنقل", "البيت الراقي"],
+    ["فرن متنقل", "البيت الراقي"],
+    ["مكنسة كهربائية", "البيت الراقي"],
+  ].map(([category, brand], i) =>
+    photo(`p${i}`, 100, {
+      brand,
+      model: null,
+      visibleText: `${brand} ${category}`,
+      category,
+      isProduct: true,
+      isLogoOnly: false,
+      colors: [],
+    }),
+  );
+  const refs = images.map(({ id }) => ({
+    id,
+    mediaGroupId: "ovens",
+    mediaGroupSource: "protocol_association",
+  }));
+  const [group] = groupVisionMatchDecisions(
+    matchWhatsAppImagesToTexts([ad], images),
+    refs,
+    images,
+  );
+  assert.equal(group.decision.note, "mixed_album");
+  assert.match(String(group.decision.cause), /categories/);
+});
+
+test("an album whose photos point at two ads names the targets, not the categories", () => {
+  // One upload, two adverts. Half the photos print the first code, half the
+  // second, so the album cannot vouch for one ad -- and the fix is for the
+  // merchant to pick the ad, which is nothing like an album holding two
+  // products. A Latin code is used because colour words are generic tokens.
+  const first = {
+    id: "ad-1",
+    timestampMs: at(100),
+    text: "فرن غاز متنقل مع ملحقات البيبت الراقي الحديث موديل AX200 السعر 27000 ريال",
+  };
+  const second = {
+    id: "ad-2",
+    timestampMs: at(101),
+    text: "فرن غاز متنقل مع ملحقات البيبت الراقي الحديث موديل BX300 السعر 29000 ريال",
+  };
+  const images = [
+    "البيت الراقي الحديث فرن متنقل ملحقات AX200",
+    "البيت الراقي الحديث فرن متنقل ملحقات AX200",
+    "البيت الراقي الحديث فرن متنقل ملحقات BX300",
+    "البيت الراقي الحديث فرن متنقل ملحقات BX300",
+  ].map((visibleText, i) =>
+    photo(`p${i}`, 100, {
+      brand: null,
+      model: null,
+      visibleText,
+      category: "فرن متنقل",
+      isProduct: true,
+      isLogoOnly: false,
+      colors: [],
+    }),
+  );
+  const refs = images.map(({ id }) => ({
+    id,
+    mediaGroupId: "ovens",
+    mediaGroupSource: "protocol_association",
+  }));
+  const [group] = groupVisionMatchDecisions(
+    matchWhatsAppImagesToTexts([first, second], images),
+    refs,
+    images,
+  );
+  assert.equal(group.decision.note, "mixed_album");
+  assert.match(String(group.decision.cause), /targets/);
+});
