@@ -22,6 +22,7 @@ import {
 } from "@workspace/db/schema";
 import {
   canonicalWhatsAppSenderId,
+  isWhatsAppNumericLid,
   parseWhatsAppSenderIdentity,
   resolveMessageSenderId,
 } from "./whatsapp-message-sender.ts";
@@ -182,29 +183,70 @@ export async function getWhatsAppSenderAliasMap(
   return map;
 }
 
-const NUMERIC_LID_PATTERN = /^[0-9]{14,15}$/;
+/**
+ * The registry's answer about a numeric LID: who it is, and what to call them.
+ *
+ * Both halves come from one query because they are the same question. The LID
+ * arrives in `pushName` — a number where a name belongs — so resolving the
+ * identity without resolving the name is what left 984 messages attributed to
+ * `phone:…` while still displaying a bare 14–15 digit number to the merchant.
+ */
+export type WhatsAppNumericLidIdentity = {
+  /** `phone:<digits>`, `lid:<id>`, or null when this group cannot say. */
+  senderId: string | null;
+  /** The registry's display name for that LID, when it knows exactly one. */
+  displayName: string | null;
+};
 
 /**
- * Resolve a sender when Evolution's history endpoint omits `key.participant`
- * and puts the raw 14–15 digit LID into `pushName` (`senderName`). Only returns
- * a canonical sender ID when the exact `(workspaceId, instanceName, groupId)`
- * registry resolves to a single unambiguous `phone:<digits>` (or, if no phone
- * has ever been observed for that LID in this group, `lid:<digits>`).
+ * A display name is prose. A LID written in a name column is an identity that
+ * has not been resolved yet, and choosing between two recorded names would be a
+ * guess — so an ambiguous or numeric-only set resolves to `null`, never to one
+ * of them.
  */
-export async function resolveWhatsAppSenderByNumericLid(input: {
+export function whatsAppRegistryDisplayName(
+  rows: readonly { displayName?: string | null }[],
+): string | null {
+  const names = new Set<string>();
+  for (const row of rows) {
+    const name = typeof row.displayName === "string" ? row.displayName.trim() : "";
+    if (!name || isWhatsAppNumericLid(name)) continue;
+    names.add(name);
+  }
+  return names.size === 1 ? [...names][0]! : null;
+}
+
+/**
+ * Resolve a sender — and the name to show for them — when Evolution's history
+ * endpoint omits `key.participant` and puts the raw 14–15 digit LID into
+ * `pushName` (`senderName`).
+ *
+ * The sender ID is returned only when the exact
+ * `(workspaceId, instanceName, groupId)` registry resolves to a single
+ * unambiguous `phone:<digits>` (or, if no phone has ever been observed for that
+ * LID in this group, `lid:<digits>`). The name is independent of that: a LID
+ * whose phone is still unknown can already have a name, and a LID with a known
+ * phone may have none. `null` means "nothing better than the number".
+ */
+export async function resolveWhatsAppSenderByNumericLidIdentity(input: {
   workspaceId: string;
   instanceName: string;
   groupId: string;
   numericLid: string;
-}): Promise<string | null> {
+}): Promise<WhatsAppNumericLidIdentity | null> {
   const trimmed = input.numericLid.trim();
-  if (!NUMERIC_LID_PATTERN.test(trimmed)) return null;
-  let rows: { senderKey: string; phoneDigits: string | null }[];
+  if (!isWhatsAppNumericLid(trimmed)) return null;
+  let rows: {
+    senderKey: string;
+    phoneDigits: string | null;
+    displayName: string | null;
+  }[];
   try {
     rows = await db
       .select({
         senderKey: menaWhatsAppSenders.senderKey,
         phoneDigits: menaWhatsAppSenders.phoneDigits,
+        displayName: menaWhatsAppSenders.displayName,
       })
       .from(menaWhatsAppSenders)
       .where(and(
@@ -223,12 +265,27 @@ export async function resolveWhatsAppSenderByNumericLid(input: {
       .map((row) => row.phoneDigits)
       .filter((phone): phone is string => Boolean(phone)),
   );
-  if (distinctPhones.size === 1) {
-    return `phone:${[...distinctPhones][0]}`;
-  }
-  if (distinctPhones.size > 1) return null;
   const lidKey = `lid:${trimmed}`;
-  return rows.some((row) => row.senderKey === lidKey) ? lidKey : null;
+  const senderId =
+    distinctPhones.size === 1
+      ? `phone:${[...distinctPhones][0]}`
+      : distinctPhones.size > 1
+        ? null
+        : rows.some((row) => row.senderKey === lidKey)
+          ? lidKey
+          : null;
+  return { senderId, displayName: whatsAppRegistryDisplayName(rows) };
+}
+
+/** The identity alone, for callers that only need to compare authors. */
+export async function resolveWhatsAppSenderByNumericLid(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  numericLid: string;
+}): Promise<string | null> {
+  const identity = await resolveWhatsAppSenderByNumericLidIdentity(input);
+  return identity?.senderId ?? null;
 }
 
 export type SenderPolicy = {

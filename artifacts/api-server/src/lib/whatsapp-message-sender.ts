@@ -32,6 +32,24 @@ export function normalizeWhatsAppPhoneDigits(value: string): string | null {
   return digits.replace(/^0(?=[1-9])/, "");
 }
 
+/**
+ * A privacy identifier, not a name.
+ *
+ * Evolution's history endpoint sometimes omits the author JID entirely and puts
+ * the raw 14–15 digit LID in `pushName`, so the importer had to store it in
+ * `sender_name` to keep the only trace of who spoke. Once the group registry
+ * knows that LID, the number is no longer evidence — it is a number where the
+ * merchant expects a name. `isWhatsAppNumericLid` is the one definition of that
+ * shape, used by the resolver, the importer and the backfill migration's guard.
+ */
+export const WHATSAPP_NUMERIC_LID_PATTERN = /^[0-9]{14,15}$/;
+
+export function isWhatsAppNumericLid(value: unknown): value is string {
+  return (
+    typeof value === "string" && WHATSAPP_NUMERIC_LID_PATTERN.test(value.trim())
+  );
+}
+
 export function parseWhatsAppSenderIdentity(raw: unknown): WhatsAppSenderIdentity | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();

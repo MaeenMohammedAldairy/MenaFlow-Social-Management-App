@@ -159,6 +159,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261227213044:extraction_association_pending_reason",
   "20261227213054:extraction_media_expired_reason",
   "20261227213104:attribute_numeric_lid_messages",
+  "20261227213935:replace_numeric_lid_display_names",
 ];
 
 /**
@@ -206,6 +207,7 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261226150000_extraction_association_pending_reason": "20261227213044",
   "20261226160000_extraction_media_expired_reason": "20261227213054",
   "20261226170000_attribute_numeric_lid_messages": "20261227213104",
+  "20261226180000_replace_numeric_lid_display_names": "20261227213935",
 };
 
 const liveByVersion = new Map(

@@ -93,10 +93,7 @@ import {
 import {
   describeWhatsAppAutoReplySkip,
   describeWhatsAppInboundOutcome,
-  logInboundWebhookOutcome,
-  type InboundWebhookOutcome,
 } from "../lib/inbound-webhook-diagnostics";
-import { recordInboundWebhookAttempt } from "../lib/inbound-delivery-log";
 import { isActiveWhatsAppConnectionStatus } from "../lib/whatsapp-phone-ownership.ts";
 import { mayReactivateWhatsAppConnection } from "../lib/whatsapp-connection-reactivation.ts";
 import { processWhatsAppOrderIntake } from "../lib/whatsapp-order-intake";
@@ -164,10 +161,18 @@ import {
   whatsappDirectMessagePlaceholder,
 } from "../lib/whatsapp-direct-messages";
 import { asRecord, queryString } from "./value-utils.ts";
-import { resolveMessageSenderId } from "./whatsapp-message-sender.ts";
+import {
+  arrayFromUnknown,
+  persistedWhatsAppCursor,
+} from "./whatsapp-sync-values.ts";
+import { recordWhatsAppInboundOutcome } from "./whatsapp-inbound-outcome.ts";
+import {
+  isWhatsAppNumericLid,
+  resolveMessageSenderId,
+} from "./whatsapp-message-sender.ts";
 import {
   recordWhatsAppSenderObservation,
-  resolveWhatsAppSenderByNumericLid,
+  resolveWhatsAppSenderByNumericLidIdentity,
 } from "./whatsapp-sender-registry.ts";
 import * as waDelete from "./whatsapp-message-deletion";
 import type { WhatsAppDeleteRequeueBatch } from "./whatsapp-message-deletion";
@@ -200,17 +205,6 @@ export {
 export const DEFAULT_WHATSAPP_HISTORY_IMPORT_LIMIT = 500;
 export const MAX_WHATSAPP_HISTORY_IMPORT_LIMIT = 10_000;
 const whatsappAutoReplyLeaseMs = 60_000;
-
-function persistedWhatsAppCursor(value: unknown): Date | null {
-  if (value === null || value === undefined) return null;
-  const cursor = parseWhatsAppHistoryTimestamp(value);
-  if (!cursor) throw new Error("WHATSAPP_SYNC_CURSOR_INVALID");
-  return cursor;
-}
-
-function arrayFromUnknown(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
 
 async function persistImportedMessage(
   workspaceId: string,
@@ -312,7 +306,7 @@ async function persistImportedMessage(
   // Always pass the linked line's phone: companion-device posts from the
   // merchant sometimes arrive with fromMe=false but carry the same phone JID.
   const businessPhone = connection.phoneNumber ?? null;
-  const senderName =
+  const rawSenderName =
     typeof payload.pushName === "string"
       ? payload.pushName
       : typeof payload.senderName === "string"
@@ -320,7 +314,18 @@ async function persistImportedMessage(
         : null;
   // Evolution's `chat/findMessages` omits `key.participant` on history rows and
   // places the raw 14–15 digit LID in `pushName`. Resolve it strictly through
-  // this group's sender registry to an unambiguous `phone:<digits>` (or `lid:`).
+  // this group's sender registry to an unambiguous `phone:<digits>` (or `lid:`),
+  // and ask the same registry what to *call* that LID: a number is an identity,
+  // not a name, so a resolved LID never stays in `sender_name` as a number.
+  const lidIdentity =
+    !fromBusiness && groupId && isWhatsAppNumericLid(rawSenderName)
+      ? await resolveWhatsAppSenderByNumericLidIdentity({
+          workspaceId,
+          instanceName,
+          groupId,
+          numericLid: rawSenderName.trim(),
+        })
+      : null;
   const senderId =
     resolveMessageSenderId(
       {
@@ -332,14 +337,13 @@ async function persistImportedMessage(
       },
       businessPhone,
     ) ??
-    (!fromBusiness && groupId && senderName
-      ? await resolveWhatsAppSenderByNumericLid({
-          workspaceId,
-          instanceName,
-          groupId,
-          numericLid: senderName,
-        })
-      : null);
+    lidIdentity?.senderId ??
+    null;
+  // When the registry cannot name the LID, the number stays: it is the only
+  // trace of who spoke, and a later pass can attribute the row (that is how the
+  // 1,161 messages of `20261226170000` were recovered). It is replaced only by a
+  // name the registry actually holds.
+  const senderName = lidIdentity?.displayName ?? rawSenderName;
   const messageType = missingAlbumParentKey
     ? "albumMediaUnresolved"
     : typeof payload.messageType === "string"
@@ -2388,35 +2392,6 @@ async function countRecentWhatsAppAutoReplies(input: {
       ),
     );
   return row?.total ?? 0;
-}
-
-/**
- * Logs one inbound outcome and keeps it in the delivery log.
- *
- * A log line disappears with the deployment; the merchant's question — "did
- * Evolution ever call us?" — needs the answer to still exist hours later. The
- * persisted contexts here carry event names, instance names and hashed
- * conversation keys only, never message text.
- *
- * Recording is fire-and-forget: `recordInboundWebhookAttempt` swallows its own
- * failures, so a broken delivery log can never turn a received message into a
- * failed webhook.
- */
-function recordWhatsAppInboundOutcome(
-  outcome: InboundWebhookOutcome,
-  context: Record<string, unknown> = {},
-): void {
-  logInboundWebhookOutcome(logger, outcome, context);
-  void recordInboundWebhookAttempt({
-    platform: "whatsapp",
-    event: outcome.event,
-    deliveryConfirmed: outcome.deliveryConfirmed,
-    workspaceId:
-      typeof context.workspaceId === "string" ? context.workspaceId : null,
-    instanceName:
-      typeof context.instanceName === "string" ? context.instanceName : null,
-    context,
-  });
 }
 
 /** Internal consumer for events authenticated before their durable enqueue. */

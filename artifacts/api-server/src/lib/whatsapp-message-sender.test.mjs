@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canonicalWhatsAppSenderId,
+  isWhatsAppNumericLid,
   resolveMessageSenderId,
   sameWhatsAppSender,
 } from "./whatsapp-message-sender.ts";
@@ -123,4 +124,23 @@ test("sameWhatsAppSender never equates unknown senders or different authors", ()
     ),
     true,
   );
+});
+
+test("a bare 14-15 digit LID is an identity, and only that shape counts", () => {
+  // The shape Evolution puts in `pushName` when it omits `key.participant`.
+  assert.equal(isWhatsAppNumericLid("12345678901234"), true);
+  assert.equal(isWhatsAppNumericLid("123456789012345"), true);
+  assert.equal(isWhatsAppNumericLid("  123456789012345  "), true);
+  // A phone number, a short id, a name, or a LID JID are not this shape: a
+  // 9-13 digit value may be a real number, and treating it as a LID would strip
+  // a merchant's own phone out of a name column.
+  assert.equal(isWhatsAppNumericLid("967777187184"), false);
+  assert.equal(isWhatsAppNumericLid("1234567890123"), false);
+  assert.equal(isWhatsAppNumericLid("1234567890123456"), false);
+  assert.equal(isWhatsAppNumericLid("123456789012345@lid"), false);
+  assert.equal(isWhatsAppNumericLid("ابو محمد"), false);
+  assert.equal(isWhatsAppNumericLid(""), false);
+  assert.equal(isWhatsAppNumericLid(null), false);
+  assert.equal(isWhatsAppNumericLid(undefined), false);
+  assert.equal(isWhatsAppNumericLid(123456789012345), false);
 });
