@@ -1,4 +1,7 @@
 -- applied-as: 20261226150000_extraction_association_pending_reason
+-- Applied to the live project on 2026-12-27 under version 20261227213044: the
+-- Supabase migration runner stamps its own timestamp, so the mapping lives in
+-- APPLIED_UNDER_ANOTHER_VERSION in migration-history.test.mjs.
 -- «بانتظار قرارك» and «صور ناقصة» are two different sentences.
 --
 -- A bundle whose photos conflict — two printed model codes in one album, members

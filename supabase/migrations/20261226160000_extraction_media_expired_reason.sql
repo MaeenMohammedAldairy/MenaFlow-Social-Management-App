@@ -1,4 +1,7 @@
 -- applied-as: 20261226160000_extraction_media_expired_reason
+-- Applied to the live project on 2026-12-27 under version 20261227213054: the
+-- Supabase migration runner stamps its own timestamp, so the mapping lives in
+-- APPLIED_UNDER_ANOTHER_VERSION in migration-history.test.mjs.
 -- «واتساب لم يعد يخدم هذه الصور» ليس عطلًا في جهتنا.
 --
 -- All 136 jobs recorded as `FAILED_MEDIA_UNRECOVERABLE` read as one hundred and
