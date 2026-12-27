@@ -215,6 +215,26 @@ test(
         // (applied live as 20261222193644). Sentinels: price_north et al.
         "20261222016000_product_regional_prices.sql",
         "20261223000000_whatsapp_provider_edited_at.sql",
+        // The evidence behind an automatic link (rule, confidence, the readable
+        // reasoning) as its own columns, so a link can be explained without
+        // re-deriving it. Applied live as 20261227213025.
+        // Sentinels: mena_whatsapp_content_associations.evidence/confidence/rule.
+        "20261226120000_whatsapp_association_evidence.sql",
+        // Names the two endings that were being misreported: a bundle still
+        // waiting on the 48 h association SLA, and media whose download window
+        // closed. Both widen the extraction reason CHECK, so the gate has to
+        // name them here or they slip past unnoticed.
+        // Applied live as 20261227213044 and 20261227213054.
+        "20261226150000_extraction_association_pending_reason.sql",
+        "20261226160000_extraction_media_expired_reason.sql",
+        // Backfills: attribute a numeric-LID message to the sender row the
+        // registry already knows, then replace the number used as a display name
+        // with the registry's name. No DDL — past the cutoff only because they
+        // arrived after it, and they still must be listed so the recovery step
+        // and this assertion cannot drift apart.
+        // Applied live as 20261227213104 and 20261227213935.
+        "20261226170000_attribute_numeric_lid_messages.sql",
+        "20261226180000_replace_numeric_lid_display_names.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -252,6 +272,11 @@ test(
     const missingBefore = await findMissingSchemaRequirements();
     for (const expected of [
       "mena_whatsapp_messages.provider_edited_at",
+      // The automatic-link evidence columns: a database that predates them
+      // cannot say why something was linked, so the gate must hold the workers.
+      "mena_whatsapp_content_associations.evidence",
+      "mena_whatsapp_content_associations.confidence",
+      "mena_whatsapp_content_associations.rule",
       "mena_product_extraction_suggestions.dismissed_from_status",
       "mena_whatsapp_webhook_inbox.dead_lettered_at",
       "mena_whatsapp_group_selections.link_automation",
