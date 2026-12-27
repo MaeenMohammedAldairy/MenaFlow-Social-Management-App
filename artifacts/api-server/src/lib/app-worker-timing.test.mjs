@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 /**
- * Timing of the 32 in-process workers, read from the registration.
+ * Timing of the 33 in-process workers, read from the registration.
  *
  * `lib/background-worker-loop.test.mjs` already drives the loop machinery with
  * real timers, and `app-worker-pass.test.mjs` drives one pass. What neither can

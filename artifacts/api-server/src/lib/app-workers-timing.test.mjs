@@ -3,7 +3,7 @@ import { mock, test } from "node:test";
 import "./test-support/ts-extension-hooks.mjs";
 
 /**
- * The 32 workers, really started, against a fake clock.
+ * The 33 workers, really started, against a fake clock.
  *
  * `app-worker-timing.test.mjs` reads the registration's numbers; this file runs
  * the registration. `lib/app-workers.ts` pulls in the whole server graph and its
@@ -38,6 +38,7 @@ const STUB_PASSES = [
   "meta-order-confirmation-queue.ts",
   "whatsapp-auto-reply-recovery.ts",
   "whatsapp-direct-message-retention.ts",
+  "whatsapp-sender-reconciliation.ts",
   "inbound-delivery-log.ts",
   "client-error-reports.ts",
   "scheduled-posts.ts",
@@ -113,6 +114,10 @@ Object.assign(mockGraph["order-buyer-notifications.ts"].namedExports, {
 });
 Object.assign(mockGraph["whatsapp-media-retention.ts"].namedExports, {
   runWhatsAppMediaRetention: async () => record("whatsapp-media-retention"),
+});
+Object.assign(mockGraph["whatsapp-sender-reconciliation.ts"].namedExports, {
+  reconcileWhatsAppSenderIdentities: async () =>
+    record("whatsapp-sender-reconciliation"),
 });
 Object.assign(mockGraph["product-publishing.ts"].namedExports, {
   processProductPublicationQueue: async () => record("product-publication"),
@@ -239,6 +244,7 @@ const ENABLED_DEFAULT = new Set([
   "workspace-deletion",
   "auto-reply-recovery",
   "whatsapp-direct-message-retention",
+  "whatsapp-sender-reconciliation",
   "inbound-webhook-retention",
   "client-error-report-retention",
   "meta-auto-replies",

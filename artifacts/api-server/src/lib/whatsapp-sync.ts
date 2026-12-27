@@ -167,6 +167,7 @@ import {
 } from "./whatsapp-sync-values.ts";
 import { recordWhatsAppInboundOutcome } from "./whatsapp-inbound-outcome.ts";
 import {
+  chooseStoredSenderName,
   isWhatsAppNumericLid,
   resolveMessageSenderId,
 } from "./whatsapp-message-sender.ts";
@@ -343,7 +344,10 @@ async function persistImportedMessage(
   // trace of who spoke, and a later pass can attribute the row (that is how the
   // 1,161 messages of `20261226170000` were recovered). It is replaced only by a
   // name the registry actually holds.
-  const senderName = lidIdentity?.displayName ?? rawSenderName;
+  const senderName = chooseStoredSenderName({
+    rawName: rawSenderName,
+    identity: lidIdentity,
+  });
   const messageType = missingAlbumParentKey
     ? "albumMediaUnresolved"
     : typeof payload.messageType === "string"

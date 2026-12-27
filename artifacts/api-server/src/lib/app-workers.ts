@@ -38,6 +38,7 @@ import { refreshPostMetricsPass } from "./post-metrics.ts";
 import { processMetaAutoReplyQueue } from "./meta-auto-reply-worker";
 import { processMetaOrderConfirmationsQueue } from "./meta-order-confirmation-queue";
 import { markStaleWhatsAppAutoRepliesUnknown } from "./whatsapp-auto-reply-recovery";
+import { reconcileWhatsAppSenderIdentities } from "./whatsapp-sender-reconciliation.ts";
 import { purgeExpiredWhatsAppDirectMessages } from "./whatsapp-direct-message-retention";
 import { purgeOldInboundWebhookEvents } from "./inbound-delivery-log";
 import { purgeOldClientErrorReports } from "./client-error-reports.ts";
@@ -88,7 +89,8 @@ type WorkerName =
   | "push-token-retention"
   | "push-notification-retention"
   | "rate-limit-retention"
-  | "subscription-warning";
+  | "subscription-warning"
+  | "whatsapp-sender-reconciliation";
 
 type WorkerDefinition = {
   name: WorkerName;
@@ -216,6 +218,20 @@ const workers: WorkerDefinition[] = [
     run: markStaleWhatsAppAutoRepliesUnknown,
     disabledMessage: "",
     errorMessage: "Stale WhatsApp auto-reply reconciliation failed",
+  },
+  {
+    // Attribution goes stale in the other direction too: the registry learns a
+    // LID's phone from a later message, and nothing revisits the rows it would now
+    // resolve. That is how 1,161 messages waited for a hand-written migration.
+    // Six-hourly is far coarser than the rate at which a pair is learned, and the
+    // pass is bounded to the rows whose name is still a bare LID — a handful.
+    name: "whatsapp-sender-reconciliation",
+    intervalMs: 6 * 60 * 60_000,
+    enabled: () =>
+      process.env.WHATSAPP_SENDER_RECONCILIATION_WORKER_ENABLED !== "false",
+    run: reconcileWhatsAppSenderIdentities,
+    disabledMessage: "WhatsApp sender reconciliation worker disabled",
+    errorMessage: "WhatsApp sender reconciliation failed",
   },
   {
     name: "whatsapp-direct-message-retention",

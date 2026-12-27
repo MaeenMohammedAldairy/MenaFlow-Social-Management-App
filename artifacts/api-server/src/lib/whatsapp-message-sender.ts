@@ -50,6 +50,34 @@ export function isWhatsAppNumericLid(value: unknown): value is string {
   );
 }
 
+/**
+ * What to store in `sender_name` for one imported message.
+ *
+ * The name a payload carries is not always a name: Evolution puts the raw LID in
+ * `pushName` when it omits the author JID, so the value is an identity wearing a
+ * name's clothes. Three outcomes, and each is a decision rather than a fallback:
+ *
+ * - the registry knows what to call this LID → that name, because a number where
+ *   a merchant expects a name is the defect 984 messages carried;
+ * - the registry knows the LID but not a name → the number stays, because it is
+ *   the only trace a later pass can attribute the row from (`20261226170000`
+ *   recovered 1,161 rows exactly that way);
+ * - the payload carried a real name → it is kept as sent, trimmed, and never
+ *   replaced by the registry's older spelling of it.
+ */
+export function chooseStoredSenderName(input: {
+  rawName: string | null | undefined;
+  identity?: { displayName: string | null } | null;
+}): string | null {
+  const registryName =
+    typeof input.identity?.displayName === "string"
+      ? input.identity.displayName.trim()
+      : "";
+  if (registryName) return registryName;
+  const rawName = typeof input.rawName === "string" ? input.rawName.trim() : "";
+  return rawName || null;
+}
+
 export function parseWhatsAppSenderIdentity(raw: unknown): WhatsAppSenderIdentity | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
