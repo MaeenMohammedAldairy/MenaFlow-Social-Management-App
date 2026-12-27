@@ -4693,6 +4693,7 @@ export const ListWhatsAppLinkReviewsResponse = zod.object({
   "nextCursor": zod.string().nullable(),
   "summary": zod.object({
   "pendingCount": zod.number().int(),
+  "overdueCount": zod.number().int().optional().describe('Pending suggestions that have been waiting longer than the review SLA (48h). Still open, still decidable — reported so a backlog is a number instead of an endless list.'),
   "processing": zod.object({
   "received": zod.number().int(),
   "stored": zod.number().int(),
